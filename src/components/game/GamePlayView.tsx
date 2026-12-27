@@ -283,16 +283,12 @@ export function GamePlayView({
     setStarted(true);
     setPaused(false);
     setCountdown(3);
+    sharedAudioEngine.playClickSfx(false);
 
-    // Pre-seek YouTube player cleanly during countdown (strictly muted if custom AudioBuffer provides audio!)
+    // Keep YouTube strictly paused & muted during 3-2-1 countdown (seekTo auto-plays YT, so do NOT seek yet!)
     if (hasYouTube && ytRef.current?.isReady()) {
-      ytRef.current.seekTo(chart.startTimeSec);
-      if (muteYouTubeForVisualOnly) {
-        ytRef.current.setMuted(true);
-      } else {
-        ytRef.current.setMuted(false);
-        ytRef.current.setVolume(settings.musicVolume * 100);
-      }
+      ytRef.current.pause();
+      ytRef.current.setMuted(true);
     }
 
     let step = 3;
@@ -302,6 +298,7 @@ export function GamePlayView({
         clearCountdown();
         if (!engineRef.current) return; // guard if exited mid-countdown
         setCountdown(null);
+        sharedAudioEngine.playClickSfx(true);
         sessionActiveRef.current = true;
         monoClockRef.current = {
           running: true,
@@ -346,8 +343,9 @@ export function GamePlayView({
         engine.start();
       } else {
         setCountdown(step);
+        sharedAudioEngine.playClickSfx(false);
       }
-    }, 650);
+    }, 750);
   }, [
     chart,
     clearCountdown,

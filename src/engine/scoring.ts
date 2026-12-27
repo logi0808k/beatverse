@@ -91,7 +91,8 @@ export function getNextComboState(
   maxCombo: number,
   judgement: JudgementType
 ): { combo: number; maxCombo: number; milestone: number | null } {
-  if (judgement === 'MISS') {
+  // Break combo on any wrong or health-draining judgement (MISS or OFFBEAT)
+  if (judgement === 'MISS' || judgement === 'OFFBEAT') {
     return { combo: 0, maxCombo, milestone: null };
   }
   const combo = currentCombo + 1;

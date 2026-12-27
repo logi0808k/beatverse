@@ -57,11 +57,12 @@ describe('scoring & judgement engine', () => {
     expect(calculateGrade(50, false)).toBe('F');
   });
 
-  it('resets combo on MISS and triggers milestones at 50 / 100 / 300', () => {
+  it('resets combo on MISS and OFFBEAT (health-draining judgements) and triggers milestones at 50 / 100 / 300', () => {
     expect(getNextComboState(49, 49, 'PERFECT')).toEqual({ combo: 50, maxCombo: 50, milestone: 50 });
     expect(getNextComboState(99, 99, 'GOOD')).toEqual({ combo: 100, maxCombo: 100, milestone: 100 });
     expect(getNextComboState(299, 299, 'PERFECT')).toEqual({ combo: 300, maxCombo: 300, milestone: 300 });
     expect(getNextComboState(120, 120, 'MISS')).toEqual({ combo: 0, maxCombo: 120, milestone: null });
+    expect(getNextComboState(85, 85, 'OFFBEAT')).toEqual({ combo: 0, maxCombo: 85, milestone: null });
   });
 
   it('drains health on MISS/OFFBEAT, recovers on PERFECT/GOOD, and triggers OUT at 0 HP', () => {

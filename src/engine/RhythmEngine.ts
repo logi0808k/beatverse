@@ -76,6 +76,7 @@ export class RhythmEngine {
   private floatingJudge: FloatingJudge | null = null;
 
   private rafId: number | null = null;
+  private started = false;
   private paused = false;
   private ended = false;
   private failed = false;
@@ -138,6 +139,7 @@ export class RhythmEngine {
 
   start() {
     if (this.disposed) return;
+    this.started = true;
     const now = performance.now();
     this.lastFrameMs = now;
     this.fpsLastSample = now;
@@ -210,7 +212,7 @@ export class RhythmEngine {
   }
 
   triggerPointerLane(lane: number, down: boolean) {
-    if (this.paused || this.ended) return;
+    if (!this.started || this.paused || this.ended) return;
     if (lane < 0 || lane >= this.cfg.chart.keyCount) return;
     if (down) {
       if (!this.keyPressed[lane]) {
@@ -264,7 +266,7 @@ export class RhythmEngine {
   }
 
   private handleKeyDown(e: KeyboardEvent) {
-    if (e.repeat || this.paused || this.ended) return;
+    if (e.repeat || !this.started || this.paused || this.ended) return;
     const target = e.target as HTMLElement | null;
     if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')) {
       return;
@@ -283,7 +285,7 @@ export class RhythmEngine {
     if (lane === -1 || lane >= this.cfg.chart.keyCount) return;
     e.preventDefault();
     this.keyPressed[lane] = false;
-    if (!this.paused && !this.ended) {
+    if (this.started && !this.paused && !this.ended) {
       this.processLaneRelease(lane, this.getChartTimeMs());
     }
   }
@@ -292,12 +294,14 @@ export class RhythmEngine {
     const judgeTime = timeMs - this.cfg.judgeOffsetMs;
     const w = this.cfg.windows;
 
-    // Allow re-grabbing a hold that was paused mid-hold
+    // Allow re-grabbing a hold that was paused mid-hold (or ignore if already holding)
     for (let i = this.firstActiveIdx; i < this.notes.length; i++) {
       const n = this.notes[i];
       if (n.timeMs > judgeTime + w.missMs) break;
-      if (n.lane === lane && n.state === 'holding' && n.wasPausedWhileHolding) {
-        n.wasPausedWhileHolding = false;
+      if (n.lane === lane && n.state === 'holding') {
+        if (n.wasPausedWhileHolding) {
+          n.wasPausedWhileHolding = false;
+        }
         return;
       }
     }
@@ -318,7 +322,13 @@ export class RhythmEngine {
       }
     }
 
-    if (!best) return;
+    // Pressing a lane with NO note present after the song has started counts as MISS (drains HP & breaks combo)
+    if (!best) {
+      if (timeMs >= 50) {
+        this.recordJudgement(lane, 'MISS');
+      }
+      return;
+    }
 
     const delta = judgeTime - best.timeMs;
     const judgement = judgeTiming(delta, w);
@@ -328,7 +338,9 @@ export class RhythmEngine {
       best.state = 'missed';
       if (best.type === 'hold' && best.durationMs > 0) {
         this.recordJudgement(lane, 'MISS', delta);
-        this.recordJudgement(lane, 'MISS');
+        if (!this.ended) {
+          this.recordJudgement(lane, 'MISS', undefined, true);
+        }
       } else {
         this.recordJudgement(lane, 'MISS', delta);
       }
