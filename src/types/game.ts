@@ -4,6 +4,10 @@ export type DifficultyKey = 'easy' | 'normal' | 'hard' | 'expert';
 
 export type ScrollDirection = 'down' | 'up';
 
+export type LaneEffector = 'none' | 'mirror' | 'random' | 'half_random';
+
+export type GaugeMode = 'standard' | 'hard' | 'no_fail';
+
 export type JudgementType = 'PERFECT' | 'GOOD' | 'OFFBEAT' | 'MISS';
 
 export type NoteType = 'tap' | 'hold';
@@ -182,6 +186,12 @@ export interface GameSettings {
   theme: 'dark' | 'light';
   uiScale: number; // 0.85 .. 1.15
   stageAspect: 'auto' | 'compact' | 'wide';
+  laneEffector?: LaneEffector;
+  gaugeMode?: GaugeMode;
+  showFastLate?: boolean;
+  uiSfxEnabled?: boolean;
+  djTitleId?: string;
+  djPlateId?: string;
   equippedSkins: EquippedSkins;
 }
 
@@ -259,6 +269,8 @@ export type AppRoute =
   | 'home'
   | 'play'
   | 'pvp'
+  | 'mission'
+  | 'collection'
   | 'song'
   | 'studio'
   | 'community'

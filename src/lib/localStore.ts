@@ -20,6 +20,9 @@ const KEYS = {
   betaNoticeAck: 'beatverse.betaNoticeAck.v1',
   submittedFeedback: 'beatverse.submittedFeedback.v1',
   pvpHistory: 'beatverse.pvpHistory.v1',
+  pvpLadderLp: 'beatverse.pvpLadderLp.v1',
+  clearedMissions: 'beatverse.clearedMissions.v1',
+  claimedQuests: 'beatverse.claimedQuests.v1',
 } as const;
 
 export const DEFAULT_SETTINGS: GameSettings = {
@@ -48,6 +51,12 @@ export const DEFAULT_SETTINGS: GameSettings = {
   theme: 'dark',
   uiScale: 1.0,
   stageAspect: 'auto',
+  laneEffector: 'none',
+  gaugeMode: 'standard',
+  showFastLate: true,
+  uiSfxEnabled: true,
+  djTitleId: 'title_rookie',
+  djPlateId: 'plate_violet',
   equippedSkins: {
     note: 'default',
     judgeLine: 'default',
@@ -105,6 +114,37 @@ export function appendPvpHistory(record: PvpLocalRecord): PvpLocalRecord[] {
   const existing = loadPvpHistory().filter((r) => r.matchId !== record.matchId);
   const next = [record, ...existing].slice(0, 80);
   writeJson(KEYS.pvpHistory, next);
+  return next;
+}
+
+export function loadLadderLp(): number {
+  const val = readJson<number>(KEYS.pvpLadderLp, 1050);
+  return Number.isFinite(val) ? Math.max(0, Math.round(val)) : 1050;
+}
+
+export function saveLadderLp(lp: number): number {
+  const clean = Math.max(0, Math.round(lp));
+  writeJson(KEYS.pvpLadderLp, clean);
+  return clean;
+}
+
+export function loadClearedMissions(): string[] {
+  return readJson<string[]>(KEYS.clearedMissions, []);
+}
+
+export function markMissionCleared(missionId: string): string[] {
+  const next = Array.from(new Set([...loadClearedMissions(), missionId]));
+  writeJson(KEYS.clearedMissions, next);
+  return next;
+}
+
+export function loadClaimedQuests(): string[] {
+  return readJson<string[]>(KEYS.claimedQuests, []);
+}
+
+export function markQuestClaimed(questKey: string): string[] {
+  const next = Array.from(new Set([...loadClaimedQuests(), questKey])).slice(-120);
+  writeJson(KEYS.claimedQuests, next);
   return next;
 }
 

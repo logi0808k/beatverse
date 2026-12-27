@@ -174,4 +174,94 @@ describe('Real-time 1:1 PvP RoomManager', () => {
     mgr.handleMessage(newcomerWs, { type: 'join_room', code, username: 'NewChallenger' });
     expect((newcomerWs.lastOf('room_state') as { room: { players: unknown[] } }).room.players).toHaveLength(2);
   });
+
+  it('pairs two players automatically via DJMAX Ladder Queue and runs match_loaded -> match_go sync barrier', () => {
+    const mgr = new PvpRoomManager();
+    const p1Ws = createMockSocket();
+    const p2Ws = createMockSocket();
+    mgr.registerClient(p1Ws);
+    mgr.registerClient(p2Ws);
+
+    // P1 enters Ladder Queue
+    mgr.handleMessage(p1Ws, {
+      type: 'join_queue',
+      username: 'LadderAlpha',
+      level: 8,
+      lp: 1410,
+      title: '골드 챌린저',
+      plateId: 'plate_gold',
+      preferredKeys: 4,
+      chartPool: [
+        { chartId: 'chart_aurora-pulse_4k_normal', title: 'Aurora Pulse', difficulty: 'normal', keyCount: 4, bpm: 140, noteCount: 210 },
+      ],
+    });
+    expect((p1Ws.lastOf('queue_status') as { queued: boolean }).queued).toBe(true);
+
+    // P2 enters Ladder Queue -> instant match!
+    mgr.handleMessage(p2Ws, {
+      type: 'join_queue',
+      username: 'LadderBravo',
+      level: 9,
+      lp: 1450,
+      preferredKeys: 'all',
+      chartPool: [],
+    });
+
+    expect(p1Ws.lastOf('match_start')).not.toBeNull();
+    expect(p2Ws.lastOf('match_start')).not.toBeNull();
+    expect(p1Ws.lastOf('match_go')).toBeNull(); // Barrier holds until both loaded!
+
+    mgr.handleMessage(p1Ws, { type: 'match_loaded' });
+    expect(p1Ws.lastOf('match_go')).toBeNull();
+
+    mgr.handleMessage(p2Ws, { type: 'match_loaded' });
+    expect(p1Ws.lastOf('match_go')).not.toBeNull();
+    expect(p2Ws.lastOf('match_go')).not.toBeNull();
+  });
+
+  it('spawns AI Rival bot, swaps bot out cleanly when a real human joins in lobby, and recovers dropped reconnectToken sessions', () => {
+    const mgr = new PvpRoomManager();
+    const hostWs = createMockSocket();
+    const humanWs = createMockSocket();
+    const reboundWs = createMockSocket();
+    const hostId = mgr.registerClient(hostWs);
+    mgr.registerClient(humanWs);
+
+    mgr.handleMessage(hostWs, { type: 'bind_session', reconnectToken: 'tok_persistent_host_12345' });
+    mgr.handleMessage(hostWs, {
+      type: 'create_room',
+      roomName: 'Open Arena',
+      username: 'HostDJ',
+      pickMode: 'roulette',
+      judgeMode: 'hard',
+    });
+    const code = (hostWs.lastOf('room_state') as { room: { code: string } }).room.code;
+
+    // Add AI Rival Bot -> room has 2 players (1 human + 1 bot)
+    mgr.handleMessage(hostWs, { type: 'add_ai_bot', botTier: 'diamond' });
+    const withBot = (hostWs.lastOf('room_state') as { room: { players: { isBot: boolean }[] } }).room;
+    expect(withBot.players).toHaveLength(2);
+    expect(withBot.players[1].isBot).toBe(true);
+
+    // Real human joins by code -> AI bot automatically steps aside!
+    mgr.handleMessage(humanWs, { type: 'join_room', code, username: 'RealFriend' });
+    const withHuman = (hostWs.lastOf('room_state') as { room: { players: { username: string; isBot: boolean }[] } }).room;
+    expect(withHuman.players).toHaveLength(2);
+    expect(withHuman.players.some((p) => p.isBot)).toBe(false);
+    expect(withHuman.players[1].username).toBe('RealFriend');
+
+    // Ping / Pong telemetry & Emote stamp broadcast
+    mgr.handleMessage(hostWs, { type: 'ping', clientTs: 1000 });
+    expect(hostWs.lastOf('pong')).not.toBeNull();
+    mgr.handleMessage(hostWs, { type: 'send_emote', emoteId: 'lets_go' });
+    expect((humanWs.lastOf('emote_burst') as { emoteId: string }).emoteId).toBe('lets_go');
+
+    // Host experiences momentary Wi-Fi drop -> reconnects with same token within 7s -> keeps room & hostId!
+    mgr.handleDisconnect(hostWs);
+    mgr.registerClient(reboundWs);
+    mgr.handleMessage(reboundWs, { type: 'bind_session', reconnectToken: 'tok_persistent_host_12345' });
+    const reboundWelcome = reboundWs.lastOf('welcome') as { clientId: string; reboundRoom: boolean };
+    expect(reboundWelcome.clientId).toBe(hostId);
+    expect(reboundWelcome.reboundRoom).toBe(true);
+  });
 });

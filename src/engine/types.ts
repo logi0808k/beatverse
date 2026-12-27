@@ -40,6 +40,9 @@ export interface EngineRunConfig {
   keyBindings: string[];
   effectsEnabled: boolean;
   enableFail?: boolean;
+  hardGauge?: boolean;
+  autoPlay?: boolean;
+  showFastLate?: boolean;
   showSyncDebug?: boolean;
   windows: {
     perfectMs: number;

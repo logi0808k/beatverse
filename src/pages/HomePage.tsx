@@ -3,15 +3,21 @@ import {
   ArrowRight,
   Clock,
   Disc3,
+  Headphones,
   Heart,
   Layers,
   Play,
   Sparkles,
+  Swords,
+  Target,
   TrendingUp,
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
+import { useSettings } from '../contexts/SettingsContext';
+import { sharedAudioEngine } from '../lib/audioSynth';
+import { DJ_TITLES, getPlateById, getTierByLp } from '../lib/pvpLadder';
 import { formatNumber, formatRelativeDate, formatTime } from '../lib/utils';
-import type { Chart, PlayResult } from '../types/game';
+import type { AppRoute, Chart, PlayResult } from '../types/game';
 import { Button } from '../components/ui/Button';
 import { Card } from '../components/ui/Card';
 import { DifficultyBadge, SourceBadge } from '../components/ui/Badge';
@@ -91,17 +97,24 @@ function ChartCard({
 export function HomePage({
   charts,
   recentRecords,
+  ladderLp = 1050,
   onSelectChart,
   onQuickPlay,
   onNavigate,
 }: {
   charts: Chart[];
   recentRecords: PlayResult[];
+  ladderLp?: number;
   onSelectChart: (c: Chart) => void;
   onQuickPlay: (c: Chart) => void;
-  onNavigate: (r: 'play' | 'studio' | 'community' | 'profile') => void;
+  onNavigate: (r: AppRoute) => void;
 }) {
   const { profile, unlockedSkins } = useAuth();
+  const { settings } = useSettings();
+  const myPlate = getPlateById(settings.djPlateId);
+  const myTitle =
+    DJ_TITLES.find((t) => t.id === settings.djTitleId)?.label ?? '신입 비트러너';
+  const myTier = getTierByLp(ladderLp);
 
   const featured =
     charts.find((c) => c.featured) ??
@@ -185,30 +198,47 @@ export function HomePage({
           </motion.section>
         )}
 
-        {/* My Info Card */}
-        <Card className="flex flex-col justify-between p-6">
+        {/* My Info DJ Battle Plate Card */}
+        <div
+          className="relative flex flex-col justify-between overflow-hidden rounded-3xl border-2 p-6"
+          style={{
+            background: myPlate.gradient,
+            borderColor: myPlate.borderColor,
+            boxShadow: `0 0 28px ${myTier.tier.glow}`,
+          }}
+        >
           <div className="flex items-center gap-4">
             {profile.avatarUrl ? (
               <img
                 src={profile.avatarUrl}
                 alt={profile.username}
-                className="h-14 w-14 shrink-0 rounded-2xl border border-[var(--bv-border-strong)] object-cover shadow-[var(--bv-glow-primary)]"
+                className="h-14 w-14 shrink-0 rounded-2xl border border-white/25 object-cover shadow-lg"
               />
             ) : (
-              <div className="bv-gradient-bg flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl text-xl font-black text-white shadow-[var(--bv-glow-primary)]">
+              <div
+                className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl text-xl font-black text-white shadow-lg"
+                style={{ background: myTier.tier.bgGradient }}
+              >
                 {profile.username.slice(0, 1).toUpperCase()}
               </div>
             )}
             <div className="min-w-0 flex-1">
-              <div className="truncate text-lg font-extrabold text-[var(--bv-text)]">
+              <div className="text-[11px] font-bold" style={{ color: myPlate.accentColor }}>
+                {myTitle}
+              </div>
+              <div className="truncate text-lg font-extrabold text-white">
                 {profile.username}
               </div>
-              <div className="mt-0.5 flex items-center gap-2 text-xs">
-                <span className="font-display font-bold text-[var(--bv-secondary)]">
-                  Lv.{profile.level}
-                </span>
-                <span className="text-[var(--bv-text-subtle)]">
-                  {profile.isLocalGuest ? '로컬 기록' : '클라우드 동기화'}
+              <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs">
+                <span className="font-display font-bold text-[#00D9FF]">Lv.{profile.level}</span>
+                <span
+                  className="rounded px-1.5 py-0.5 font-display text-[10px] font-black"
+                  style={{
+                    backgroundColor: `${myTier.tier.color}24`,
+                    color: myTier.tier.color,
+                  }}
+                >
+                  {myTier.divisionLabel}
                 </span>
               </div>
             </div>
@@ -216,8 +246,8 @@ export function HomePage({
 
           <div className="my-5 space-y-2">
             <div className="flex justify-between text-xs">
-              <span className="text-[var(--bv-text-muted)]">경험치 진행도</span>
-              <span className="font-display font-semibold text-[var(--bv-text)]">
+              <span className="text-white/70">경험치 진행도</span>
+              <span className="font-display font-semibold text-white">
                 {formatNumber(profile.currentXp)} / {formatNumber(profile.xpToNextLevel)} XP
               </span>
             </div>
@@ -228,22 +258,22 @@ export function HomePage({
             />
           </div>
 
-          <div className="grid grid-cols-3 gap-2 rounded-2xl bg-[var(--bv-bg-elevated)] p-3 text-center text-xs">
+          <div className="grid grid-cols-3 gap-2 rounded-2xl bg-black/35 p-3 text-center text-xs">
             <div>
-              <div className="text-[var(--bv-text-subtle)]">플레이</div>
-              <div className="mt-0.5 font-display text-base font-bold text-[var(--bv-text)]">
+              <div className="text-white/55">플레이</div>
+              <div className="mt-0.5 font-display text-base font-bold text-white">
                 {profile.totalPlays}
               </div>
             </div>
             <div>
-              <div className="text-[var(--bv-text-subtle)]">보유 스킨</div>
-              <div className="mt-0.5 font-display text-base font-bold text-[var(--bv-primary)]">
+              <div className="text-white/55">보유 스킨</div>
+              <div className="mt-0.5 font-display text-base font-bold text-[#C1A3FF]">
                 {unlockedSkins.length}
               </div>
             </div>
             <div>
-              <div className="text-[var(--bv-text-subtle)]">평균 정확도</div>
-              <div className="mt-0.5 font-display text-base font-bold text-[var(--bv-secondary)]">
+              <div className="text-white/55">평균 정확도</div>
+              <div className="mt-0.5 font-display text-base font-bold text-[#00D9FF]">
                 {profile.averageAccuracy.toFixed(1)}%
               </div>
             </div>
@@ -252,13 +282,83 @@ export function HomePage({
           <Button
             variant="ghost"
             size="sm"
-            className="mt-4 w-full justify-between"
-            onClick={() => onNavigate('profile')}
+            className="mt-4 w-full justify-between text-white/85 hover:text-white"
+            onClick={() => onNavigate('collection')}
           >
-            <span>프로필 · 스킨 · 업적 보기</span>
+            <span>실력 레이더 · 플레이트 · 칭호 꾸미기</span>
             <ArrowRight className="h-4 w-4" />
           </Button>
-        </Card>
+        </div>
+      </div>
+
+      {/* Arcade Mode Quick-Launch Deck */}
+      <div className="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-4">
+        {[
+          {
+            route: 'pvp' as AppRoute,
+            badge: 'ONLINE VERSUS',
+            title: 'DJ ARENA (1:1 PvP)',
+            desc: '실시간 래더 매치 · 오픈 대기실 · AI 라이벌 대결',
+            icon: Swords,
+            color: '#00D9FF',
+          },
+          {
+            route: 'mission' as AppRoute,
+            badge: 'LICENSE & QUEST',
+            title: '미션 & 라이선스',
+            desc: '일일 리듬 퀘스트 보상 및 6단계 DJ 승급 시험',
+            icon: Target,
+            color: '#FFE066',
+          },
+          {
+            route: 'collection' as AppRoute,
+            badge: 'RADAR & JUKEBOX',
+            title: '컬렉션 & 주크박스',
+            desc: '5축 실력 분석 레이더 · DJ 칭호 · OST 감상',
+            icon: Headphones,
+            color: '#C1A3FF',
+          },
+          {
+            route: 'studio' as AppRoute,
+            badge: 'GEMINI AI STUDIO',
+            title: 'AI 채보 스튜디오',
+            desc: 'YouTube 링크 하나로 풀트랙 자동 채보 제작',
+            icon: Sparkles,
+            color: '#2DE0A0',
+          },
+        ].map((item) => {
+          const Icon = item.icon;
+          return (
+            <motion.button
+              key={item.route}
+              type="button"
+              whileHover={{ y: -4, scale: 1.01 }}
+              whileTap={{ scale: 0.98 }}
+              onClick={() => {
+                sharedAudioEngine.playUiNavSfx();
+                onNavigate(item.route);
+              }}
+              className="bv-panel group relative overflow-hidden p-4 text-left hover:border-[var(--bv-border-strong)]"
+            >
+              <div className="flex items-center justify-between">
+                <span
+                  className="font-display text-[10px] font-black tracking-wider"
+                  style={{ color: item.color }}
+                >
+                  {item.badge}
+                </span>
+                <div
+                  className="flex h-8 w-8 items-center justify-center rounded-xl transition group-hover:scale-110"
+                  style={{ backgroundColor: `${item.color}20`, color: item.color }}
+                >
+                  <Icon className="h-4 w-4" />
+                </div>
+              </div>
+              <div className="mt-2 text-base font-black text-[var(--bv-text)]">{item.title}</div>
+              <p className="mt-0.5 text-xs text-[var(--bv-text-muted)]">{item.desc}</p>
+            </motion.button>
+          );
+        })}
       </div>
 
       {/* Recent Plays */}

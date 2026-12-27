@@ -1,8 +1,11 @@
-import { useMemo, useState } from 'react';
-import { Heart, Play, Search, SlidersHorizontal } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Dices, Heart, Pause, Play, Search, SlidersHorizontal, Volume2 } from 'lucide-react';
 import { DIFFICULTY_META, KEY_COUNT_OPTIONS } from '../data/keyLayouts';
+import { BeatverseAudioEngine, sharedAudioEngine } from '../lib/audioSynth';
+import { useSettings } from '../contexts/SettingsContext';
 import { formatTime } from '../lib/utils';
 import type { Chart, ChartSource, DifficultyKey, KeyCount } from '../types/game';
+import { Button } from '../components/ui/Button';
 import { Card } from '../components/ui/Card';
 import { DifficultyBadge, SourceBadge } from '../components/ui/Badge';
 
@@ -19,11 +22,40 @@ export function PlayPage({
   onSelectChart: (c: Chart) => void;
   onQuickPlay: (c: Chart) => void;
 }) {
+  const { settings } = useSettings();
   const [query, setQuery] = useState('');
   const [difficulty, setDifficulty] = useState<DifficultyKey | 'all'>('all');
   const [keyCount, setKeyCount] = useState<KeyCount | 'all'>('all');
   const [source, setSource] = useState<ChartSource | 'all'>('all');
   const [sortBy, setSortBy] = useState<SortKey>('latest');
+  const [previewChartId, setPreviewChartId] = useState<string | null>(null);
+  const previewEngineRef = useRef<BeatverseAudioEngine | null>(null);
+
+  useEffect(() => {
+    return () => {
+      previewEngineRef.current?.dispose();
+      previewEngineRef.current = null;
+    };
+  }, []);
+
+  const stopPreview = () => {
+    previewEngineRef.current?.stop();
+    setPreviewChartId(null);
+  };
+
+  const togglePreview = (chart: Chart) => {
+    if (!chart.song?.synthSpec) return;
+    if (previewChartId === chart.id) {
+      stopPreview();
+      return;
+    }
+    if (!previewEngineRef.current) {
+      previewEngineRef.current = new BeatverseAudioEngine();
+    }
+    previewEngineRef.current.setVolumes(settings.musicVolume, settings.sfxVolume);
+    previewEngineRef.current.startSynth(chart.song.synthSpec, 0);
+    setPreviewChartId(chart.id);
+  };
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -61,8 +93,25 @@ export function PlayPage({
             제목 · 아티스트 · 제작자 · 태그로 실시간 검색하고 난이도와 키 모드를 선택하세요.
           </p>
         </div>
-        <div className="text-xs font-semibold text-[var(--bv-secondary)]">
-          검색 결과 {filtered.length}개
+        <div className="flex items-center gap-3">
+          <div className="text-xs font-semibold text-[var(--bv-secondary)]">
+            검색 결과 {filtered.length}개
+          </div>
+          {filtered.length > 0 && (
+            <Button
+              size="sm"
+              variant="secondary"
+              icon={<Dices className="h-3.5 w-3.5 text-[#00D9FF]" />}
+              onClick={() => {
+                stopPreview();
+                sharedAudioEngine.playClickSfx(true);
+                const pick = filtered[Math.floor(Math.random() * filtered.length)];
+                if (pick) onQuickPlay(pick);
+              }}
+            >
+              랜덤 선곡 (RANDOM)
+            </Button>
+          )}
         </div>
       </div>
 
@@ -212,17 +261,37 @@ export function PlayPage({
                     {chart.keyCount}K
                   </span>
                 </div>
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onQuickPlay(chart);
-                  }}
-                  aria-label={`${chart.title} 바로 플레이`}
-                  className="absolute bottom-2.5 right-2.5 flex h-10 w-10 items-center justify-center rounded-full bv-gradient-bg text-white shadow-lg transition group-hover:scale-110"
-                >
-                  <Play className="ml-0.5 h-4 w-4 fill-current" />
-                </button>
+                <div className="absolute bottom-2.5 right-2.5 flex items-center gap-1.5">
+                  {chart.song?.synthSpec && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        togglePreview(chart);
+                      }}
+                      title="오디오 미리듣기"
+                      className="flex h-9 w-9 items-center justify-center rounded-full border border-white/20 bg-black/70 text-[#00D9FF] backdrop-blur-md transition hover:scale-105 hover:bg-black"
+                    >
+                      {previewChartId === chart.id ? (
+                        <Pause className="h-3.5 w-3.5" />
+                      ) : (
+                        <Volume2 className="h-3.5 w-3.5" />
+                      )}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      stopPreview();
+                      onQuickPlay(chart);
+                    }}
+                    aria-label={`${chart.title} 바로 플레이`}
+                    className="flex h-10 w-10 items-center justify-center rounded-full bv-gradient-bg text-white shadow-lg transition group-hover:scale-110"
+                  >
+                    <Play className="ml-0.5 h-4 w-4 fill-current" />
+                  </button>
+                </div>
               </div>
               <div className="flex flex-1 flex-col p-3.5">
                 <div className="flex items-start justify-between gap-2">

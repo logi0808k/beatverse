@@ -1,21 +1,27 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
+  Bot,
   Bug,
+  Crown,
   Eye,
   EyeOff,
+  Flame,
   Loader2,
   Pause,
   Play,
   RotateCcw,
+  Shuffle,
   Swords,
+  Target,
   Volume2,
   X,
 } from 'lucide-react';
 import { useSettings } from '../../contexts/SettingsContext';
 import { useToast } from '../../contexts/ToastContext';
 import { BeatverseAudioEngine, sharedAudioEngine } from '../../lib/audioSynth';
+import { applyLaneEffector, getEffectiveJudgementWindows } from '../../lib/effectors';
 import { RhythmEngine } from '../../engine/RhythmEngine';
 import {
   CRITICAL_HEALTH_THRESHOLD,
@@ -25,10 +31,16 @@ import {
 import type { HudSnapshot } from '../../engine/types';
 import { formatNumber, formatTime } from '../../lib/utils';
 import { extractYouTubeId } from '../../lib/youtube';
-import type { Chart } from '../../types/game';
-import type { PvpPlayerProgress } from '../../types/pvp';
+import type { Chart, GaugeMode, LaneEffector } from '../../types/game';
+import type {
+  PvpJudgeMode,
+  PvpPlayerProgress,
+  PvpPlayerState,
+  PvpRoomMode,
+} from '../../types/pvp';
 import { Button } from '../ui/Button';
 import { DifficultyBadge, SourceBadge } from '../ui/Badge';
+import { PvpVsIntroOverlay } from '../pvp/PvpVsIntroOverlay';
 import { AutoCalibrationModal } from './AutoCalibrationModal';
 import { YouTubeBackground, type YouTubePlayerHandle } from './YouTubeBackground';
 
@@ -42,26 +54,45 @@ const YT_STATE_LABELS: Record<number, string> = {
 };
 
 export interface GamePvpConfig {
+  mode?: PvpRoomMode;
+  judgeMode?: PvpJudgeMode;
+  rouletteWinner?: 'host' | 'guest' | null;
+  meState?: PvpPlayerState;
+  opponentState?: PvpPlayerState;
+  allLoaded?: boolean;
   myName: string;
   opponentName: string;
   opponentProgress: PvpPlayerProgress;
   opponentConnected: boolean;
   opponentFinished: boolean;
   waitingForOpponentResult?: boolean;
+  onMediaLoaded?: () => void;
   onProgressPush: (progress: PvpPlayerProgress) => void;
   onForfeit: () => void;
+}
+
+export interface ActiveMissionBanner {
+  id: string;
+  title: string;
+  objectiveText: string;
+  gaugeMode?: GaugeMode;
+  hardJudge?: boolean;
 }
 
 export function GamePlayView({
   chart,
   customAudioBuffer,
   pvpConfig,
+  missionBanner,
+  initialAutoPlay = false,
   onExit,
   onComplete,
 }: {
   chart: Chart;
   customAudioBuffer?: AudioBuffer | null;
   pvpConfig?: GamePvpConfig | null;
+  missionBanner?: ActiveMissionBanner | null;
+  initialAutoPlay?: boolean;
   onExit: () => void;
   onComplete: (snap: HudSnapshot, durationPlayedSec: number) => void;
 }) {
@@ -118,10 +149,30 @@ export function GamePlayView({
   const [debugMetrics, setDebugMetrics] = useState({ driftMs: 0, ytMs: 0 });
   const [forfeitPromptOpen, setForfeitPromptOpen] = useState(false);
   const [calibModalOpen, setCalibModalOpen] = useState(false);
+  const [autoPlayMode, setAutoPlayMode] = useState(initialAutoPlay);
+  const [effectorSeed] = useState(() => Date.now());
   const lastPvpPushAtRef = useRef(0);
   const pvpPushRef = useRef(pvpConfig?.onProgressPush);
   pvpPushRef.current = pvpConfig?.onProgressPush;
   const pvpAutoStartedRef = useRef(false);
+  const pvpLoadedNotifiedRef = useRef(false);
+
+  const activeEffector: LaneEffector = settings.laneEffector ?? 'none';
+  const activeGauge: GaugeMode = missionBanner?.gaugeMode ?? settings.gaugeMode ?? 'standard';
+  const isHardJudge = Boolean(
+    pvpConfig?.judgeMode === 'hard' || missionBanner?.hardJudge
+  );
+
+  const effectiveChart = useMemo<Chart>(() => {
+    if (activeEffector === 'none') return chart;
+    const { notes } = applyLaneEffector(chart.notes, chart.keyCount, activeEffector, effectorSeed);
+    return { ...chart, notes };
+  }, [activeEffector, chart, effectorSeed]);
+
+  const effectiveWindows = useMemo(
+    () => getEffectiveJudgementWindows(settings.judgementWindows, isHardJudge),
+    [isHardJudge, settings.judgementWindows]
+  );
 
   const [hud, setHud] = useState<HudSnapshot>({
     timeMs: 0,
@@ -211,76 +262,96 @@ export function GamePlayView({
     engineRef.current = null;
   }, [clearCountdown]);
 
-  const startPlaybackSession = useCallback(() => {
-    if (!canvasRef.current) return;
-    stopAllMedia();
+  const startPlaybackSession = useCallback(
+    (overrideAutoPlay?: boolean) => {
+      if (!canvasRef.current) return;
+      stopAllMedia();
+      const useAuto = overrideAutoPlay ?? autoPlayMode;
+      setAutoPlayMode(useAuto);
 
-    // Unlock shared SFX context on explicit user gesture
-    sharedAudioEngine.setVolumes(settings.musicVolume, settings.sfxVolume);
-    sharedAudioEngine.ensureContext();
+      // Unlock shared SFX context on explicit user gesture
+      sharedAudioEngine.setVolumes(settings.musicVolume, settings.sfxVolume);
+      sharedAudioEngine.ensureContext();
 
-    const audio = new BeatverseAudioEngine();
-    audio.setVolumes(settings.musicVolume, settings.sfxVolume);
-    audioRef.current = audio;
+      const audio = new BeatverseAudioEngine();
+      audio.setVolumes(settings.musicVolume, settings.sfxVolume);
+      audioRef.current = audio;
 
-    monoClockRef.current = {
-      running: false,
-      anchorPerfMs: performance.now(),
-      anchorTrackMs: 0,
-      lastDriftMs: 0,
-      lastYtTrackMs: 0,
-    };
+      monoClockRef.current = {
+        running: false,
+        anchorPerfMs: performance.now(),
+        anchorTrackMs: 0,
+        lastDriftMs: 0,
+        lastYtTrackMs: 0,
+      };
 
-    const keyBindings = settings.keyBindings[chart.keyCount];
-    const engine = new RhythmEngine(canvasRef.current, {
-      chart,
-      audioOffsetMs: settings.audioOffsetMs,
-      judgeOffsetMs: settings.judgeOffsetMs,
-      noteSpeed: settings.noteSpeed,
-      scrollDirection: settings.scrollDirection,
-      judgeLinePos: settings.judgeLinePos,
-      noteScale: settings.noteScale,
-      keyBindings,
-      effectsEnabled: settings.effectsEnabled,
-      enableFail: !pvpConfig,
-      showSyncDebug,
-      windows: settings.judgementWindows,
-      skins: settings.equippedSkins,
-      getExternalTimeMs: getActiveTimeMs,
-      onHudUpdate: (snap) => {
-        setHud(snap);
-        if (hasYouTube) {
-          setDebugMetrics({
-            driftMs: Math.round(monoClockRef.current.lastDriftMs),
-            ytMs: Math.round(monoClockRef.current.lastYtTrackMs),
-          });
-        }
-        if (pvpPushRef.current && !snap.ended) {
-          const now = performance.now();
-          if (now - lastPvpPushAtRef.current >= 120) {
-            lastPvpPushAtRef.current = now;
-            pvpPushRef.current({
-              score: snap.score,
-              accuracy: snap.accuracy,
-              combo: snap.combo,
-              maxCombo: snap.maxCombo,
-              progressRatio: snap.progressRatio,
-              lastJudgement: snap.lastJudgement,
+      const keyBindings = settings.keyBindings[effectiveChart.keyCount];
+      const enableFail = !pvpConfig && !useAuto && activeGauge !== 'no_fail';
+      const hardGauge = !pvpConfig && activeGauge === 'hard';
+
+      const engine = new RhythmEngine(canvasRef.current, {
+        chart: effectiveChart,
+        audioOffsetMs: settings.audioOffsetMs,
+        judgeOffsetMs: settings.judgeOffsetMs,
+        noteSpeed: settings.noteSpeed,
+        scrollDirection: settings.scrollDirection,
+        judgeLinePos: settings.judgeLinePos,
+        noteScale: settings.noteScale,
+        keyBindings,
+        effectsEnabled: settings.effectsEnabled,
+        enableFail,
+        hardGauge,
+        autoPlay: useAuto,
+        showFastLate: settings.showFastLate !== false,
+        showSyncDebug,
+        windows: effectiveWindows,
+        skins: settings.equippedSkins,
+        getExternalTimeMs: getActiveTimeMs,
+        onHudUpdate: (snap) => {
+          setHud(snap);
+          if (hasYouTube) {
+            setDebugMetrics({
+              driftMs: Math.round(monoClockRef.current.lastDriftMs),
+              ytMs: Math.round(monoClockRef.current.lastYtTrackMs),
             });
           }
-        }
-      },
-      onJudgementSfx: (j) => sharedAudioEngine.playHitSfx(j),
-      onFailSfx: () => sharedAudioEngine.playFailSfx(),
-      onFinish: (finalSnap) => {
-        sessionActiveRef.current = false;
-        audio.dispose();
-        audioRef.current = null;
-        ytRef.current?.pause();
-        monoClockRef.current.running = false;
-        onComplete(finalSnap, Math.max(1, finalSnap.timeMs / 1000));
-      },
-    });
+          if (pvpPushRef.current && !snap.ended) {
+            const now = performance.now();
+            if (now - lastPvpPushAtRef.current >= 110) {
+              lastPvpPushAtRef.current = now;
+              pvpPushRef.current({
+                score: snap.score,
+                accuracy: snap.accuracy,
+                combo: snap.combo,
+                maxCombo: snap.maxCombo,
+                progressRatio: snap.progressRatio,
+                lastJudgement: snap.lastJudgement,
+                counts: snap.counts,
+                fullComboAlive: snap.counts.MISS === 0 && snap.counts.OFFBEAT === 0,
+              });
+            }
+          }
+        },
+        onJudgementSfx: (j) => sharedAudioEngine.playHitSfx(j),
+        onFailSfx: () => sharedAudioEngine.playFailSfx(),
+        onFinish: (finalSnap) => {
+          sessionActiveRef.current = false;
+          audio.dispose();
+          audioRef.current = null;
+          ytRef.current?.pause();
+          monoClockRef.current.running = false;
+          if (useAuto) {
+            pushToast(
+              'info',
+              'AUTO DJ 관전 시연 종료',
+              '자동 연주 모드는 경험치·랭킹 기록에 반영되지 않습니다.'
+            );
+            onExit();
+            return;
+          }
+          onComplete(finalSnap, Math.max(1, finalSnap.timeMs / 1000));
+        },
+      });
     engineRef.current = engine;
     pausedRef.current = false;
     setHud((prev) => ({ ...prev, health: INITIAL_HEALTH, failed: false, damageSeq: 0 }));
@@ -351,14 +422,21 @@ export function GamePlayView({
       }
     }, 750);
   }, [
+    activeGauge,
+    autoPlayMode,
     chart,
     clearCountdown,
     customAudioBuffer,
+    effectiveChart,
+    effectiveWindows,
     getActiveTimeMs,
     hasBuffer,
     hasSynth,
     hasYouTube,
     onComplete,
+    onExit,
+    pushToast,
+    pvpConfig,
     settings,
     showSyncDebug,
     stopAllMedia,
@@ -461,19 +539,30 @@ export function GamePlayView({
       noteScale: settings.noteScale,
       effectsEnabled: settings.effectsEnabled,
       showSyncDebug,
-      keyBindings: settings.keyBindings[chart.keyCount],
-      windows: settings.judgementWindows,
+      keyBindings: settings.keyBindings[effectiveChart.keyCount],
+      windows: effectiveWindows,
+      showFastLate: settings.showFastLate !== false,
       skins: settings.equippedSkins,
       audioOffsetMs: settings.audioOffsetMs,
       judgeOffsetMs: settings.judgeOffsetMs,
     });
-  }, [chart.keyCount, settings, showSyncDebug]);
+  }, [effectiveChart.keyCount, effectiveWindows, settings, showSyncDebug]);
 
-  // Auto-start immediately in real-time PvP mode once ready
+  // Notify PvP server as soon as our chart & media are ready, then start together when allLoaded fires!
   useEffect(() => {
-    if (pvpConfig && ytReady && !started && !pvpAutoStartedRef.current) {
+    if (pvpConfig && ytReady && !pvpLoadedNotifiedRef.current) {
+      pvpLoadedNotifiedRef.current = true;
+      pvpConfig.onMediaLoaded?.();
+    }
+  }, [pvpConfig, ytReady]);
+
+  useEffect(() => {
+    const canLaunchPvp = Boolean(
+      pvpConfig && ytReady && (pvpConfig.allLoaded ?? true) && !started && !pvpAutoStartedRef.current
+    );
+    if (canLaunchPvp) {
       pvpAutoStartedRef.current = true;
-      startPlaybackSession();
+      startPlaybackSession(false);
     }
   }, [pvpConfig, started, startPlaybackSession, ytReady]);
 
@@ -638,6 +727,21 @@ export function GamePlayView({
               <span className="hidden md:inline">
                 <SourceBadge source={chart.source} />
               </span>
+              {autoPlayMode && (
+                <span className="rounded-lg border border-[#FFE066]/45 bg-[#FFE066]/15 px-2 py-0.5 font-display text-[10px] font-black text-[#FFE066]">
+                  AUTO DJ SHOWCASE
+                </span>
+              )}
+              {!pvpConfig && activeGauge === 'no_fail' && !autoPlayMode && (
+                <span className="rounded-lg border border-[#2DE0A0]/40 bg-[#2DE0A0]/15 px-2 py-0.5 font-display text-[10px] font-bold text-[#2DE0A0]">
+                  NO FAIL 연습
+                </span>
+              )}
+              {(!pvpConfig && activeGauge === 'hard') || isHardJudge ? (
+                <span className="rounded-lg border border-[#FF3B6B]/45 bg-[#FF1E56]/20 px-2 py-0.5 font-display text-[10px] font-black text-[#FF8CA8]">
+                  {isHardJudge ? 'HARD JUDGE' : 'HARD GAUGE'}
+                </span>
+              ) : null}
             </div>
             <p className="mt-0.5 truncate text-xs text-white/65">
               {chart.song?.artist || chart.creatorName} · {chart.bpm} BPM · 남은 시간{' '}
@@ -703,29 +807,57 @@ export function GamePlayView({
           </div>
         </div>
 
-        {/* Real-Time 1:1 PvP Live Score Tug-of-War HUD */}
+        {/* Active Mission Objective Strip */}
+        {missionBanner && !pvpConfig && (
+          <div className="mx-auto flex max-w-2xl items-center justify-center gap-2 px-4 pb-2">
+            <div className="bv-glass inline-flex items-center gap-2 rounded-full border border-[#FFE066]/40 px-3.5 py-1 text-xs text-white shadow-lg">
+              <Target className="h-3.5 w-3.5 text-[#FFE066]" />
+              <span className="font-bold text-[#FFE066]">{missionBanner.title}</span>
+              <span className="text-white/75">· {missionBanner.objectiveText}</span>
+            </div>
+          </div>
+        )}
+
+        {/* Real-Time 1:1 DJMAX-Style PvP Live Score Tug-of-War & Rank HUD */}
         {pvpConfig && (() => {
           const myScore = hud.score;
           const oppScore = pvpConfig.opponentProgress.score;
           const diff = myScore - oppScore;
           const total = Math.max(1, myScore + oppScore);
           const myPct = myScore === oppScore ? 50 : Math.max(12, Math.min(88, Math.round((myScore / total) * 100)));
+          const myFc = hud.counts.MISS === 0 && hud.counts.OFFBEAT === 0;
+          const oppFc = pvpConfig.opponentProgress.fullComboAlive !== false;
           return (
             <div className="mx-auto w-full max-w-3xl px-4 pb-2">
-              <div className="bv-glass rounded-2xl border border-[#00D9FF]/30 px-4 py-2 text-xs shadow-lg">
+              <div className="bv-glass rounded-2xl border border-[#00D9FF]/35 px-4 py-2.5 text-xs shadow-xl">
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
-                    <span className="font-bold text-[#C1A3FF]">{pvpConfig.myName}</span>
+                    <span
+                      className={`inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 font-display text-[10px] font-black ${
+                        diff >= 0
+                          ? 'bg-[#FFE066]/20 text-[#FFE066]'
+                          : 'bg-white/10 text-white/65'
+                      }`}
+                    >
+                      {diff >= 0 && <Crown className="h-3 w-3" />}
+                      {diff >= 0 ? '1ST' : '2ND'}
+                    </span>
+                    <span className="font-extrabold text-[#C1A3FF]">{pvpConfig.myName}</span>
                     <span className="font-display text-sm font-black text-white">
                       {formatNumber(myScore)}
                     </span>
-                    <span className="hidden text-[10px] text-white/60 sm:inline">
+                    <span className="hidden text-[10px] text-white/65 sm:inline">
                       {hud.accuracy.toFixed(1)}% · {hud.combo}C
                     </span>
+                    {myFc && hud.combo >= 10 && (
+                      <span title="FULL COMBO 진행 중">
+                        <Flame className="h-3.5 w-3.5 text-[#00D9FF]" />
+                      </span>
+                    )}
                   </div>
 
                   <span
-                    className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-display text-[10px] font-extrabold ${
+                    className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 font-display text-[10px] font-black ${
                       diff > 0
                         ? 'bg-[#2DE0A0]/20 text-[#2DE0A0]'
                         : diff < 0
@@ -738,17 +870,33 @@ export function GamePlayView({
                   </span>
 
                   <div className="flex items-center gap-2 text-right">
-                    <span className="hidden text-[10px] text-white/60 sm:inline">
+                    {pvpConfig.opponentProgress.lastJudgement && (
+                      <span
+                        className={`hidden rounded px-1.5 py-0.5 font-display text-[9px] font-black md:inline ${
+                          pvpConfig.opponentProgress.lastJudgement === 'PERFECT'
+                            ? 'bg-[#00D9FF]/20 text-[#00D9FF]'
+                            : pvpConfig.opponentProgress.lastJudgement === 'MISS'
+                              ? 'bg-[#FF4F7D]/20 text-[#FF8CA8]'
+                              : 'bg-[#2DE0A0]/20 text-[#2DE0A0]'
+                        }`}
+                      >
+                        {pvpConfig.opponentProgress.lastJudgement}
+                      </span>
+                    )}
+                    {oppFc && pvpConfig.opponentProgress.combo >= 10 && (
+                      <Flame className="h-3.5 w-3.5 text-[#FFE066]" />
+                    )}
+                    <span className="hidden text-[10px] text-white/65 sm:inline">
                       {pvpConfig.opponentProgress.accuracy.toFixed(1)}% ·{' '}
                       {pvpConfig.opponentProgress.combo}C
                     </span>
                     <span className="font-display text-sm font-black text-[#00D9FF]">
                       {formatNumber(oppScore)}
                     </span>
-                    <span className="font-bold text-white/90">{pvpConfig.opponentName}</span>
+                    <span className="font-extrabold text-white/95">{pvpConfig.opponentName}</span>
                     {!pvpConfig.opponentConnected && (
                       <span className="rounded bg-[#FF4F7D]/25 px-1.5 py-0.5 text-[9px] text-[#FF88A8]">
-                        이탈
+                        재연결 대기
                       </span>
                     )}
                     {pvpConfig.opponentFinished && (
@@ -881,20 +1029,47 @@ export function GamePlayView({
         </div>
       )}
 
-      {/* Pre-start overlay (full-screen including top bar) */}
-      {!started && (
+      {/* DJMAX-Style Split VS Splash & Sync Barrier during PvP pre-start */}
+      {!started && pvpConfig && (
+        <PvpVsIntroOverlay
+          chart={{
+            chartId: chart.id,
+            title: chart.title,
+            artist: chart.song?.artist || chart.creatorName,
+            difficulty: chart.difficulty,
+            keyCount: chart.keyCount,
+            bpm: chart.bpm,
+            noteCount: chart.noteCount,
+            thumbnailUrl: chart.thumbnailUrl,
+          }}
+          mode={pvpConfig.mode || 'open'}
+          judgeMode={pvpConfig.judgeMode || 'standard'}
+          rouletteWinner={pvpConfig.rouletteWinner}
+          me={pvpConfig.meState}
+          opponent={pvpConfig.opponentState}
+          myLoaded={ytReady}
+        />
+      )}
+
+      {/* Pre-start overlay for Solo / Mission / Practice (full-screen including top bar) */}
+      {!started && !pvpConfig && (
         <div className="absolute inset-0 z-40 flex items-center justify-center bg-[#0B0B12]/78 px-4 backdrop-blur-md">
-            <div className="bv-glass w-full max-w-md rounded-3xl border border-[var(--bv-border-strong)] p-7 text-center shadow-2xl">
-              <div className="mx-auto mb-3 flex items-center justify-center gap-2">
+            <div className="bv-glass w-full max-w-lg rounded-3xl border border-[var(--bv-border-strong)] p-6 text-center shadow-2xl sm:p-7">
+              <div className="mx-auto mb-3 flex flex-wrap items-center justify-center gap-2">
                 <DifficultyBadge difficulty={chart.difficulty} rating={chart.levelRating} />
                 <span className="rounded-lg border border-[#00D9FF]/40 bg-[#00D9FF]/15 px-2 py-0.5 font-display text-[11px] font-bold text-[#00D9FF]">
                   {chart.keyCount}K
                 </span>
+                {missionBanner && (
+                  <span className="rounded-lg border border-[#FFE066]/45 bg-[#FFE066]/15 px-2 py-0.5 font-display text-[10px] font-black text-[#FFE066]">
+                    MISSION STAGE
+                  </span>
+                )}
               </div>
               <h2 className="text-2xl font-extrabold text-white">{chart.title}</h2>
               <p className="mt-1 text-sm text-white/65">{chart.song?.artist || chart.creatorName}</p>
 
-              <div className="mt-5 grid grid-cols-3 gap-2 rounded-2xl bg-black/35 p-3 text-xs">
+              <div className="mt-4 grid grid-cols-3 gap-2 rounded-2xl bg-black/35 p-3 text-xs">
                 <div>
                   <div className="text-white/45">BPM</div>
                   <div className="mt-0.5 font-display font-bold text-white">{chart.bpm}</div>
@@ -904,11 +1079,97 @@ export function GamePlayView({
                   <div className="mt-0.5 font-display font-bold text-white">{chart.noteCount}</div>
                 </div>
                 <div>
-                  <div className="text-white/45">스크롤</div>
-                  <div className="mt-0.5 font-semibold text-white">
-                    {settings.scrollDirection === 'up' ? '업' : '다운'} · x{settings.noteSpeed.toFixed(1)}
+                  <div className="text-white/45">배속 (SPEED)</div>
+                  <div className="mt-0.5 flex items-center justify-center gap-1.5 font-display font-bold text-[#00D9FF]">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateSettings({
+                          noteSpeed: Math.max(1.0, Math.round((settings.noteSpeed - 0.2) * 10) / 10),
+                        })
+                      }
+                      className="rounded bg-white/10 px-1.5 py-0.5 text-[10px] text-white hover:bg-white/20"
+                    >
+                      -
+                    </button>
+                    <span>x{settings.noteSpeed.toFixed(1)}</span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateSettings({
+                          noteSpeed: Math.min(5.0, Math.round((settings.noteSpeed + 0.2) * 10) / 10),
+                        })
+                      }
+                      className="rounded bg-white/10 px-1.5 py-0.5 text-[10px] text-white hover:bg-white/20"
+                    >
+                      +
+                    </button>
                   </div>
                 </div>
+              </div>
+
+              {/* DJMAX-Style Effector & Gauge Selector */}
+              <div className="mt-3 space-y-2 rounded-2xl border border-white/10 bg-black/30 p-3 text-left text-[11px]">
+                <div className="flex flex-wrap items-center justify-between gap-1.5">
+                  <span className="flex items-center gap-1 font-bold text-white/75">
+                    <Shuffle className="h-3.5 w-3.5 text-[#C1A3FF]" /> 레인 이펙터
+                  </span>
+                  <div className="flex flex-wrap gap-1">
+                    {(
+                      [
+                        { id: 'none', label: 'NORMAL' },
+                        { id: 'mirror', label: 'MIRROR' },
+                        { id: 'random', label: 'RANDOM' },
+                        { id: 'half_random', label: 'HALF-RND' },
+                      ] as const
+                    ).map((ef) => (
+                      <button
+                        key={ef.id}
+                        type="button"
+                        onClick={() => updateSettings({ laneEffector: ef.id })}
+                        className={`rounded-lg px-2 py-0.5 font-display text-[10px] font-bold transition ${
+                          activeEffector === ef.id
+                            ? 'bg-[#9B6CFF] text-white'
+                            : 'bg-white/8 text-white/60 hover:text-white'
+                        }`}
+                      >
+                        {ef.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {!missionBanner?.gaugeMode && (
+                  <div className="flex flex-wrap items-center justify-between gap-1.5 border-t border-white/10 pt-2">
+                    <span className="font-bold text-white/75">체력 게이지</span>
+                    <div className="flex flex-wrap gap-1">
+                      {(
+                        [
+                          { id: 'standard', label: 'STANDARD' },
+                          { id: 'hard', label: 'HARD' },
+                          { id: 'no_fail', label: 'NO FAIL (연습)' },
+                        ] as const
+                      ).map((gm) => (
+                        <button
+                          key={gm.id}
+                          type="button"
+                          onClick={() => updateSettings({ gaugeMode: gm.id })}
+                          className={`rounded-lg px-2 py-0.5 font-display text-[10px] font-bold transition ${
+                            activeGauge === gm.id
+                              ? gm.id === 'hard'
+                                ? 'bg-[#FF1E56]/80 text-white'
+                                : gm.id === 'no_fail'
+                                  ? 'bg-[#2DE0A0]/25 text-[#2DE0A0]'
+                                  : 'bg-[#00D9FF]/25 text-[#00D9FF]'
+                              : 'bg-white/8 text-white/60 hover:text-white'
+                          }`}
+                        >
+                          {gm.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
 
               {ytError && (
@@ -949,16 +1210,28 @@ export function GamePlayView({
                 </div>
               )}
 
-              <div className="mt-5 flex flex-col gap-2.5 sm:flex-row">
+              <div className="mt-5 flex flex-col gap-2 sm:flex-row">
                 <Button
                   size="lg"
                   className="flex-1"
                   disabled={!ytReady}
                   icon={<Play className="h-5 w-5" />}
-                  onClick={startPlaybackSession}
+                  onClick={() => startPlaybackSession(false)}
                 >
                   {ytReady ? '플레이 시작' : '영상 로딩 중...'}
                 </Button>
+                {!missionBanner && (
+                  <Button
+                    size="lg"
+                    variant="outline"
+                    disabled={!ytReady}
+                    icon={<Bot className="h-4 w-4 text-[#00D9FF]" />}
+                    title="자동 연주 관전 (기록/경험치 미반영)"
+                    onClick={() => startPlaybackSession(true)}
+                  >
+                    AUTO 관전
+                  </Button>
+                )}
                 <Button size="lg" variant="secondary" onClick={onExit}>
                   뒤로
                 </Button>
@@ -1116,7 +1389,7 @@ export function GamePlayView({
                 <Button
                   variant="secondary"
                   icon={<RotateCcw className="h-4 w-4" />}
-                  onClick={startPlaybackSession}
+                  onClick={() => startPlaybackSession()}
                 >
                   처음부터 다시
                 </Button>

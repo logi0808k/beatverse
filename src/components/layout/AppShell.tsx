@@ -3,22 +3,28 @@ import { motion } from 'framer-motion';
 import {
   AlertTriangle,
   Ban,
+  Bot,
   Bug,
   Compass,
   Disc3,
   Globe,
+  Headphones,
   Home,
   LogIn,
   Menu,
+  Radar,
   Settings,
   Shield,
   Sliders,
   Swords,
+  Target,
   Trophy,
   User,
   X,
 } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
+import { sharedAudioEngine } from '../../lib/audioSynth';
+import { getTierByLp } from '../../lib/pvpLadder';
 import { acknowledgeOwnWarningApi, fetchOwnModerationNotice } from '../../services/apiClient';
 import { APP_BETA_VERSION, type UserWarningItem } from '../../types/beta';
 import { cn } from '../../lib/utils';
@@ -29,8 +35,10 @@ const NAV_ITEMS: { id: AppRoute; label: string; icon: typeof Home }[] = [
   { id: 'home', label: 'Home', icon: Home },
   { id: 'play', label: 'Play', icon: Disc3 },
   { id: 'pvp', label: 'PvP', icon: Swords },
+  { id: 'mission', label: 'Mission', icon: Target },
   { id: 'studio', label: 'Studio', icon: Sliders },
   { id: 'community', label: 'Community', icon: Globe },
+  { id: 'collection', label: 'Collection', icon: Headphones },
   { id: 'ranking', label: 'Ranking', icon: Trophy },
   { id: 'profile', label: 'Profile', icon: User },
   { id: 'settings', label: 'Settings', icon: Settings },
@@ -38,12 +46,22 @@ const NAV_ITEMS: { id: AppRoute; label: string; icon: typeof Home }[] = [
 
 export function AppShell({
   route,
+  ladderLp = 1050,
+  pvpQueued = false,
+  pvpQueueElapsedSec = 0,
+  onCancelQueue,
+  onInstantAiMatch,
   onNavigate,
   onOpenBugReport,
   onOpenBetaNotice,
   children,
 }: {
   route: AppRoute;
+  ladderLp?: number;
+  pvpQueued?: boolean;
+  pvpQueueElapsedSec?: number;
+  onCancelQueue?: () => void;
+  onInstantAiMatch?: () => void;
   onNavigate: (r: AppRoute) => void;
   onOpenBugReport: () => void;
   onOpenBetaNotice: () => void;
@@ -87,8 +105,14 @@ export function AppShell({
   const activeBanReason = profile.banReason || banInfo.banReason;
   const activeBanUntil = profile.bannedUntil || banInfo.bannedUntil;
   const isVerifiedAdmin = Boolean(user && !profile.isLocalGuest && profile.isAdmin);
+  const myTier = getTierByLp(ladderLp);
 
   const activeNav = route === 'song' ? 'play' : route;
+
+  const handleNavClick = (target: AppRoute) => {
+    sharedAudioEngine.playUiNavSfx();
+    onNavigate(target);
+  };
 
   return (
     <div className="flex min-h-screen flex-col">
@@ -98,14 +122,14 @@ export function AppShell({
           {/* Logo */}
           <button
             type="button"
-            onClick={() => onNavigate('home')}
+            onClick={() => handleNavClick('home')}
             className="flex shrink-0 items-center gap-2.5 focus:outline-none"
           >
             <div className="bv-gradient-bg flex h-9 w-9 items-center justify-center rounded-xl shadow-[var(--bv-glow-primary)]">
-              <div className="flex items-end gap-[3px]">
-                <span className="h-3 w-[3px] rounded-full bg-white/90" />
-                <span className="h-5 w-[3px] rounded-full bg-white" />
-                <span className="h-2.5 w-[3px] rounded-full bg-white/85" />
+              <div className="flex h-5 items-end gap-[3px]">
+                <span className="bv-eq-bar-1 h-4 w-[3px] rounded-full bg-white/90" />
+                <span className="bv-eq-bar-2 h-5 w-[3px] rounded-full bg-white" />
+                <span className="bv-eq-bar-3 h-3.5 w-[3px] rounded-full bg-white/85" />
               </div>
             </div>
             <div className="text-left leading-none">
@@ -127,7 +151,7 @@ export function AppShell({
           </button>
 
           {/* Desktop Navigation */}
-          <nav className="hidden items-center gap-1 lg:flex" aria-label="주요 메뉴">
+          <nav className="hidden items-center gap-0.5 xl:flex" aria-label="주요 메뉴">
             {NAV_ITEMS.map((item) => {
               const Icon = item.icon;
               const isActive = activeNav === item.id;
@@ -135,9 +159,9 @@ export function AppShell({
                 <button
                   key={item.id}
                   type="button"
-                  onClick={() => onNavigate(item.id)}
+                  onClick={() => handleNavClick(item.id)}
                   className={cn(
-                    'relative flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold transition-colors',
+                    'relative flex items-center gap-1.5 rounded-xl px-2.5 py-2 text-xs font-semibold transition-colors',
                     isActive
                       ? 'text-[var(--bv-text)]'
                       : 'text-[var(--bv-text-muted)] hover:bg-white/5 hover:text-[var(--bv-text)]'
@@ -158,9 +182,9 @@ export function AppShell({
             {isVerifiedAdmin && (
               <button
                 type="button"
-                onClick={() => onNavigate('admin')}
+                onClick={() => handleNavClick('admin')}
                 className={cn(
-                  'relative flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold transition-colors',
+                  'relative flex items-center gap-1.5 rounded-xl px-2.5 py-2 text-xs font-bold transition-colors',
                   activeNav === 'admin'
                     ? 'text-[#00D9FF]'
                     : 'text-[#00D9FF]/85 hover:bg-[#00D9FF]/10 hover:text-[#00D9FF]'
@@ -220,8 +244,17 @@ export function AppShell({
                       </span>
                     )}
                   </div>
-                  <div className="font-display text-[10px] text-[var(--bv-secondary)]">
-                    Lv.{profile.level}
+                  <div className="flex items-center gap-1.5 font-display text-[10px] text-[var(--bv-secondary)]">
+                    <span>Lv.{profile.level}</span>
+                    <span
+                      className="rounded px-1 py-0.2 text-[9px] font-black"
+                      style={{
+                        backgroundColor: `${myTier.tier.color}22`,
+                        color: myTier.tier.color,
+                      }}
+                    >
+                      {myTier.tier.shortLabel}
+                    </span>
                   </div>
                 </div>
               </button>
@@ -239,7 +272,7 @@ export function AppShell({
             <button
               type="button"
               onClick={() => setMobileMenuOpen((v) => !v)}
-              className="rounded-xl p-2 text-[var(--bv-text-muted)] transition hover:bg-white/6 hover:text-[var(--bv-text)] lg:hidden"
+              className="rounded-xl p-2 text-[var(--bv-text-muted)] transition hover:bg-white/6 hover:text-[var(--bv-text)] xl:hidden"
               aria-label="메뉴 열기"
             >
               {mobileMenuOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
@@ -247,9 +280,9 @@ export function AppShell({
           </div>
         </div>
 
-        {/* Mobile drawer nav */}
+        {/* Mobile / Tablet drawer nav */}
         {mobileMenuOpen && (
-          <nav className="grid grid-cols-2 gap-1.5 border-t border-[var(--bv-border)] bg-[var(--bv-panel)] p-3 sm:grid-cols-4 lg:hidden">
+          <nav className="grid grid-cols-2 gap-1.5 border-t border-[var(--bv-border)] bg-[var(--bv-panel)] p-3 sm:grid-cols-5 xl:hidden">
             {NAV_ITEMS.map((item) => {
               const Icon = item.icon;
               const isActive = activeNav === item.id;
@@ -258,7 +291,7 @@ export function AppShell({
                   key={item.id}
                   type="button"
                   onClick={() => {
-                    onNavigate(item.id);
+                    handleNavClick(item.id);
                     setMobileMenuOpen(false);
                   }}
                   className={cn(
@@ -294,6 +327,41 @@ export function AppShell({
           </nav>
         )}
       </header>
+
+      {/* Global Live PvP Ladder Matchmaking Radar Bar (shown when queued outside PvP page) */}
+      {pvpQueued && route !== 'pvp' && (
+        <div className="mx-auto w-full max-w-7xl px-4 pt-4 sm:px-6">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#00D9FF]/45 bg-[#00D9FF]/12 px-4 py-2.5 text-xs shadow-lg">
+            <div className="flex items-center gap-2.5">
+              <Radar className="h-4 w-4 animate-spin text-[#00D9FF]" />
+              <span className="font-display font-black text-white">
+                LADDER MATCH 탐색 중 · {String(Math.floor(pvpQueueElapsedSec / 60)).padStart(2, '0')}:
+                {String(pvpQueueElapsedSec % 60).padStart(2, '0')}
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              {onInstantAiMatch && (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  icon={<Bot className="h-3.5 w-3.5 text-[#00D9FF]" />}
+                  onClick={onInstantAiMatch}
+                >
+                  AI 라이벌 즉시 대전
+                </Button>
+              )}
+              <Button size="sm" variant="ghost" onClick={() => handleNavClick('pvp')}>
+                아레나로 이동
+              </Button>
+              {onCancelQueue && (
+                <Button size="sm" variant="danger" onClick={onCancelQueue}>
+                  취소
+                </Button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Account Ban / Warning Notice Banners */}
       {(activeBan || unreadWarnings.length > 0) && (

@@ -213,7 +213,7 @@ export class RhythmEngine {
   }
 
   triggerPointerLane(lane: number, down: boolean) {
-    if (!this.started || this.paused || this.ended) return;
+    if (!this.started || this.paused || this.ended || this.cfg.autoPlay) return;
     if (lane < 0 || lane >= this.cfg.chart.keyCount) return;
     if (down) {
       if (!this.keyPressed[lane]) {
@@ -267,7 +267,7 @@ export class RhythmEngine {
   }
 
   private handleKeyDown(e: KeyboardEvent) {
-    if (e.repeat || !this.started || this.paused || this.ended) return;
+    if (e.repeat || !this.started || this.paused || this.ended || this.cfg.autoPlay) return;
     const target = e.target as HTMLElement | null;
     if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')) {
       return;
@@ -282,6 +282,7 @@ export class RhythmEngine {
   }
 
   private handleKeyUp(e: KeyboardEvent) {
+    if (this.cfg.autoPlay) return;
     const lane = this.cfg.keyBindings.indexOf(e.code);
     if (lane === -1 || lane >= this.cfg.chart.keyCount) return;
     e.preventDefault();
@@ -401,9 +402,15 @@ export class RhythmEngine {
     this.lastJudgementSeq += 1;
 
     const hpUpdate = applyHealthDelta(this.health, j, isHoldTailMiss);
-    this.health = hpUpdate.health;
-    if (hpUpdate.delta < 0) {
+    if (hpUpdate.delta < 0 && this.cfg.hardGauge) {
+      const amplifiedLoss = hpUpdate.delta * 1.65;
+      this.health = Math.max(0, Math.min(INITIAL_HEALTH, this.health + amplifiedLoss));
       this.damageSeq += 1;
+    } else {
+      this.health = hpUpdate.health;
+      if (hpUpdate.delta < 0) {
+        this.damageSeq += 1;
+      }
     }
 
     const now = performance.now();
@@ -430,11 +437,16 @@ export class RhythmEngine {
     }
 
     const color = this.getJudgementColor(j);
+    const showMs = this.cfg.showFastLate !== false;
+    const roundedDelta = typeof deltaMs === 'number' ? Math.round(deltaMs) : 0;
     const deltaLabel =
-      typeof deltaMs === 'number' && j !== 'PERFECT' && j !== 'MISS'
-        ? deltaMs < 0
-          ? 'FAST'
-          : 'LATE'
+      showMs &&
+      typeof deltaMs === 'number' &&
+      j !== 'MISS' &&
+      (j !== 'PERFECT' || Math.abs(roundedDelta) >= 14)
+        ? roundedDelta < 0
+          ? `FAST ${roundedDelta}ms`
+          : `LATE +${roundedDelta}ms`
         : undefined;
 
     this.floatingJudge = { text: j, color, startAt: now, deltaLabel };
@@ -444,7 +456,8 @@ export class RhythmEngine {
     }
 
     // Check HP depletion -> STAGE OUT (Fail)
-    if (this.cfg.enableFail !== false && hpUpdate.failed) {
+    const isDepleted = this.health <= 0;
+    if (this.cfg.enableFail !== false && !this.cfg.autoPlay && (hpUpdate.failed || isDepleted)) {
       this.health = 0;
       this.displayHealth = 0;
       this.failed = true;
@@ -487,6 +500,34 @@ export class RhythmEngine {
     const timeMs = this.getChartTimeMs();
     const judgeTime = timeMs - this.cfg.judgeOffsetMs;
     const missMs = this.cfg.windows.missMs;
+
+    // Auto-DJ Showcase mode: hit and release every note at exact 0ms PERFECT timing
+    if (this.cfg.autoPlay) {
+      for (let lane = 0; lane < this.keyPressed.length; lane++) {
+        const hasActiveHold = this.notes.some(
+          (n) => n.lane === lane && n.state === 'holding'
+        );
+        if (!hasActiveHold) this.keyPressed[lane] = false;
+      }
+      for (let i = this.firstActiveIdx; i < this.notes.length; i++) {
+        const note = this.notes[i];
+        if (note.timeMs > judgeTime + 12) break;
+        if (note.state === 'pending' && judgeTime >= note.timeMs) {
+          this.keyPressed[note.lane] = true;
+          if (note.type === 'hold' && note.durationMs > 0) {
+            note.state = 'holding';
+            this.recordJudgement(note.lane, 'PERFECT', 0);
+          } else {
+            note.state = 'hit';
+            this.recordJudgement(note.lane, 'PERFECT', 0);
+          }
+        } else if (note.state === 'holding' && judgeTime >= note.timeMs + note.durationMs) {
+          note.state = 'hit';
+          this.keyPressed[note.lane] = false;
+          this.recordJudgement(note.lane, 'PERFECT', 0);
+        }
+      }
+    }
 
     // Advance culling cursor past permanently resolved notes
     while (
@@ -627,14 +668,54 @@ export class RhythmEngine {
     const noteH = Math.max(14, Math.min(28, 22 * this.cfg.noteScale));
     const timeMs = this.getChartTimeMs();
 
-    // 1. Lane board background
+    // 1. Lane board background + DJMAX-style Combo FEVER side-rail aura
+    const feverTier =
+      this.combo >= 300 ? 5 : this.combo >= 200 ? 4 : this.combo >= 100 ? 3 : this.combo >= 50 ? 2 : 1;
+    const bpmForPulse = Math.max(40, this.cfg.chart.bpm || 120);
+    const beatMsForPulse = 60000 / bpmForPulse;
+    const beatPulse =
+      1 -
+      (((Math.max(0, timeMs) % beatMsForPulse) + beatMsForPulse) % beatMsForPulse) /
+        beatMsForPulse;
+
     ctx.save();
     ctx.fillStyle = this.laneSkin.colors.laneBg;
     ctx.fillRect(boardX, 0, laneMaxW, H);
 
+    if (this.cfg.effectsEnabled && feverTier >= 2) {
+      const feverColor =
+        feverTier >= 5
+          ? '#FFE066'
+          : feverTier === 4
+            ? '#FF3B6B'
+            : feverTier === 3
+              ? '#00D9FF'
+              : '#9B6CFF';
+      const railW = 14 + feverTier * 4;
+      const alpha = (0.14 + feverTier * 0.04) * (0.65 + beatPulse * 0.35);
+
+      const leftGrad = ctx.createLinearGradient(boardX - railW, 0, boardX + 6, 0);
+      leftGrad.addColorStop(0, 'transparent');
+      leftGrad.addColorStop(1, feverColor);
+      ctx.globalAlpha = alpha;
+      ctx.fillStyle = leftGrad;
+      ctx.fillRect(boardX - railW, 0, railW + 6, H);
+
+      const rightGrad = ctx.createLinearGradient(
+        boardX + laneMaxW - 6,
+        0,
+        boardX + laneMaxW + railW,
+        0
+      );
+      rightGrad.addColorStop(0, feverColor);
+      rightGrad.addColorStop(1, 'transparent');
+      ctx.fillStyle = rightGrad;
+      ctx.fillRect(boardX + laneMaxW - 6, 0, railW + 6, H);
+    }
+
     ctx.strokeStyle = this.lineSkin.colors.judgeLine;
-    ctx.globalAlpha = 0.28;
-    ctx.lineWidth = 2;
+    ctx.globalAlpha = feverTier >= 2 ? 0.42 + beatPulse * 0.22 : 0.28;
+    ctx.lineWidth = feverTier >= 3 ? 2.5 : 2;
     ctx.beginPath();
     ctx.moveTo(boardX, 0);
     ctx.lineTo(boardX, H);
@@ -735,6 +816,17 @@ export class RhythmEngine {
         ctx.fillStyle = '#FFFFFF';
         ctx.globalAlpha = 0.85;
         ctx.fillRect(bx - 2, tailY - 3, bw + 4, 6);
+
+        // Active hold plasma pulse at judgement line
+        if (note.state === 'holding' && this.cfg.effectsEnabled) {
+          const pulseR = laneW * (0.28 + 0.1 * Math.sin(now * 0.024));
+          ctx.globalAlpha = 0.82;
+          ctx.strokeStyle = '#00D9FF';
+          ctx.lineWidth = 2.5;
+          ctx.beginPath();
+          ctx.ellipse(lx + laneW / 2, judgeY, pulseR, pulseR * 0.45, 0, 0, Math.PI * 2);
+          ctx.stroke();
+        }
         ctx.restore();
       }
 
@@ -832,7 +924,14 @@ export class RhythmEngine {
       ctx.shadowBlur = 0;
       ctx.font = '700 12px "Orbitron", "Inter", sans-serif';
       ctx.fillStyle = 'rgba(245,245,250,0.72)';
-      ctx.fillText('COMBO', 0, 34);
+      ctx.fillText(this.cfg.autoPlay ? 'AUTO DJ COMBO' : 'COMBO', 0, 34);
+
+      if (feverTier >= 2) {
+        const feverLabel = feverTier >= 5 ? 'MAX FEVER x5' : `FEVER x${feverTier}`;
+        ctx.font = '800 11px "Orbitron", "Inter", sans-serif';
+        ctx.fillStyle = feverTier >= 5 ? '#FFE066' : feverTier === 4 ? '#FF6F95' : '#00D9FF';
+        ctx.fillText(feverLabel, 0, -38);
+      }
       ctx.restore();
     }
 
@@ -873,8 +972,8 @@ export class RhythmEngine {
 
         if (this.floatingJudge.deltaLabel) {
           ctx.shadowBlur = 0;
-          ctx.font = '700 11px "Inter", sans-serif';
-          ctx.fillStyle = this.floatingJudge.deltaLabel === 'FAST' ? '#00D9FF' : '#FFBE3B';
+          ctx.font = '700 11px "Orbitron", "Inter", sans-serif';
+          ctx.fillStyle = this.floatingJudge.deltaLabel.startsWith('FAST') ? '#00D9FF' : '#FFBE3B';
           ctx.fillText(this.floatingJudge.deltaLabel, 0, 22);
         }
         ctx.restore();

@@ -258,6 +258,67 @@ export class BeatverseAudioEngine {
     osc.stop(t + 0.036);
   }
 
+  playUiNavSfx() {
+    if (this.sfxVolume <= 0.001 || !this.ctx || this.ctx.state !== 'running' || !this.sfxGain) {
+      return;
+    }
+    const t = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(740, t);
+    osc.frequency.exponentialRampToValueAtTime(1120, t + 0.028);
+    g.gain.setValueAtTime(0.06, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.035);
+    osc.connect(g);
+    g.connect(this.sfxGain);
+    osc.start(t);
+    osc.stop(t + 0.038);
+  }
+
+  playMatchFoundSfx() {
+    if (this.sfxVolume <= 0.001) return;
+    const ctx = this.ensureContext();
+    if (!this.sfxGain) return;
+    const t = ctx.currentTime;
+    // DJMAX-inspired energetic 3-note cyber arpeggio chime
+    [587.33, 880, 1174.66].forEach((freq, i) => {
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'triangle';
+      const start = t + i * 0.065;
+      osc.frequency.setValueAtTime(freq, start);
+      osc.frequency.exponentialRampToValueAtTime(freq * 1.015, start + 0.16);
+      g.gain.setValueAtTime(0.18, start);
+      g.gain.exponentialRampToValueAtTime(0.001, start + 0.22);
+      osc.connect(g);
+      g.connect(this.sfxGain!);
+      osc.start(start);
+      osc.stop(start + 0.24);
+    });
+  }
+
+  playVictorySfx(isWin: boolean) {
+    if (this.sfxVolume <= 0.001) return;
+    const ctx = this.ensureContext();
+    if (!this.sfxGain) return;
+    const t = ctx.currentTime;
+    const notes = isWin ? [523.25, 659.25, 783.99, 1046.5] : [392.0, 349.23, 311.13];
+    notes.forEach((freq, i) => {
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = isWin ? 'triangle' : 'sine';
+      const start = t + i * 0.085;
+      osc.frequency.setValueAtTime(freq, start);
+      g.gain.setValueAtTime(0.16, start);
+      g.gain.exponentialRampToValueAtTime(0.001, start + 0.3);
+      osc.connect(g);
+      g.connect(this.sfxGain!);
+      osc.start(start);
+      osc.stop(start + 0.32);
+    });
+  }
+
   playMetronomeTick(accent = false) {
     const ctx = this.ensureContext();
     this.scheduleMetronomeAt(ctx.currentTime, accent);

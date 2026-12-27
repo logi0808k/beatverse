@@ -1,15 +1,32 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { useAuth } from './contexts/AuthContext';
+import { useSettings } from './contexts/SettingsContext';
 import { useToast } from './contexts/ToastContext';
+import { sharedAudioEngine } from './lib/audioSynth';
 import {
   appendPvpHistory,
   hasSeenBetaNotice,
+  loadClaimedQuests,
+  loadClearedMissions,
+  loadLadderLp,
+  loadLocalAchievements,
   loadLocalRecords,
+  loadLocalTotalXp,
   loadPvpHistory,
   markBetaNoticeSeen,
+  markMissionCleared,
+  markQuestClaimed,
+  saveLadderLp,
+  saveLocalTotalXp,
 } from './lib/localStore';
+import {
+  evaluateMissionAttempt,
+  formatMissionObjective,
+  type ArcadeMissionDef,
+} from './lib/missions';
 import { PvpSocketClient } from './lib/pvpClient';
+import { DJ_TITLES, calculateLpChange } from './lib/pvpLadder';
 import {
   fetchAllPlayableCharts,
   fetchChartWithNotes,
@@ -22,10 +39,14 @@ import {
 import type { HudSnapshot } from './engine/types';
 import type { AppRoute, Chart, PlayResult } from './types/game';
 import type {
+  PvpChartSummary,
+  PvpEmoteBurst,
+  PvpJudgeMode,
   PvpLocalRecord,
   PvpMatchResult,
   PvpPlayerProgress,
   PvpPublicRoomSummary,
+  PvpRoomMode,
   PvpRoomState,
 } from './types/pvp';
 import { AppShell } from './components/layout/AppShell';
@@ -38,7 +59,9 @@ import { ResultView } from './components/game/ResultView';
 import { PvpResultModal } from './components/pvp/PvpResultModal';
 import { HomePage } from './pages/HomePage';
 import { PlayPage } from './pages/PlayPage';
-import { PvpPage } from './pages/PvpPage';
+import { PvpPage, toPvpChartSummary } from './pages/PvpPage';
+import { MissionPage } from './pages/MissionPage';
+import { CollectionPage } from './pages/CollectionPage';
 import { SongDetailPage } from './pages/SongDetailPage';
 import { StudioPage } from './pages/StudioPage';
 import { CommunityPage } from './pages/CommunityPage';
@@ -54,10 +77,68 @@ function parseHashRoute(): { route: AppRoute; param: string | null } {
   if (seg === 'song' && rest) return { route: 'song', param: decodeURIComponent(rest) };
   if (seg === 'creator' && rest) return { route: 'profile', param: decodeURIComponent(rest) };
   if (seg === 'pvp') return { route: 'pvp', param: rest ? decodeURIComponent(rest).toUpperCase() : null };
-  if (['play', 'studio', 'community', 'ranking', 'profile', 'settings', 'admin'].includes(seg)) {
+  if (
+    [
+      'play',
+      'mission',
+      'collection',
+      'studio',
+      'community',
+      'ranking',
+      'profile',
+      'settings',
+      'admin',
+    ].includes(seg)
+  ) {
     return { route: seg as AppRoute, param: null };
   }
   return { route: 'home', param: null };
+}
+
+function buildFallbackChartFromPvpSummary(summary: PvpChartSummary): Chart | null {
+  if (!summary.notesSnapshot || summary.notesSnapshot.length === 0) return null;
+  const now = new Date().toISOString();
+  return {
+    id: summary.chartId,
+    songId: `pvp_${summary.chartId}`,
+    song: {
+      id: `pvp_${summary.chartId}`,
+      title: summary.title,
+      artist: summary.artist,
+      coverUrl: summary.thumbnailUrl || '',
+      youtubeId: summary.youtubeId,
+      youtubeUrl: summary.youtubeUrl,
+      durationSec: summary.durationSec || 90,
+      bpm: summary.bpm,
+      tags: ['pvp'],
+      createdAt: now,
+    },
+    creatorId: 'pvp-shared',
+    creatorName: summary.artist,
+    title: summary.title,
+    description: '',
+    difficulty: summary.difficulty,
+    levelRating: 10,
+    keyCount: summary.keyCount,
+    bpm: summary.bpm,
+    startTimeSec: summary.startTimeSec ?? 0,
+    endTimeSec: summary.endTimeSec ?? (summary.durationSec || 90),
+    source: 'manual',
+    visibility: 'public',
+    version: 1,
+    thumbnailUrl: summary.thumbnailUrl || '',
+    youtubeId: summary.youtubeId,
+    youtubeUrl: summary.youtubeUrl,
+    tags: ['pvp'],
+    notes: summary.notesSnapshot,
+    noteCount: summary.notesSnapshot.length,
+    playCount: 0,
+    likeCount: 0,
+    favoriteCount: 0,
+    commentCount: 0,
+    createdAt: now,
+    updatedAt: now,
+  };
 }
 
 const EMPTY_PROGRESS: PvpPlayerProgress = {
@@ -71,6 +152,7 @@ const EMPTY_PROGRESS: PvpPlayerProgress = {
 
 export default function App() {
   const { user, profile, refreshProfile, updateLocalProfileState } = useAuth();
+  const { settings } = useSettings();
   const { pushToast } = useToast();
 
   const initialParsed = parseHashRoute();
@@ -89,34 +171,73 @@ export default function App() {
   const [selectedChart, setSelectedChart] = useState<Chart | null>(null);
   const [studioInitialChart, setStudioInitialChart] = useState<Chart | null>(null);
 
-  // Solo gameplay state
+  // Solo & Mission gameplay state
   const [playingChart, setPlayingChart] = useState<Chart | null>(null);
   const [playingAudioBuffer, setPlayingAudioBuffer] = useState<AudioBuffer | null>(null);
+  const [activeMission, setActiveMission] = useState<ArcadeMissionDef | null>(null);
   const [playResult, setPlayResult] = useState<PlayResult | null>(null);
+  const [clearedMissionIds, setClearedMissionIds] = useState<string[]>(() =>
+    loadClearedMissions()
+  );
+  const [claimedQuestKeys, setClaimedQuestKeys] = useState<string[]>(() => loadClaimedQuests());
 
   // Open Beta modals
   const [betaNoticeOpen, setBetaNoticeOpen] = useState<boolean>(() => !hasSeenBetaNotice());
   const [bugReportOpen, setBugReportOpen] = useState(false);
 
-  // Real-time 1:1 PvP state
+  // Real-time DJMAX-style 1:1 PvP Arena state
   const pvpClientRef = useRef<PvpSocketClient | null>(null);
   const [pvpConnected, setPvpConnected] = useState(false);
+  const [pvpPingMs, setPvpPingMs] = useState<number | null>(null);
+  const [pvpOnlineCount, setPvpOnlineCount] = useState(1);
+  const [pvpQueueCount, setPvpQueueCount] = useState(0);
+  const [pvpQueued, setPvpQueued] = useState(false);
+  const [pvpQueueElapsedSec, setPvpQueueElapsedSec] = useState(0);
   const [pvpClientId, setPvpClientId] = useState<string | null>(null);
   const [pvpPublicRooms, setPvpPublicRooms] = useState<PvpPublicRoomSummary[]>([]);
   const [pvpRoom, setPvpRoom] = useState<PvpRoomState | null>(null);
+  const [pvpEmoteBursts, setPvpEmoteBursts] = useState<PvpEmoteBurst[]>([]);
   const [pvpPlayingChart, setPvpPlayingChart] = useState<Chart | null>(null);
+  const [pvpMatchMeta, setPvpMatchMeta] = useState<{
+    mode: PvpRoomMode;
+    judgeMode: PvpJudgeMode;
+    rouletteWinner?: 'host' | 'guest' | null;
+    allLoaded: boolean;
+  }>({ mode: 'open', judgeMode: 'standard', allLoaded: false });
   const [pvpOpponentProgress, setPvpOpponentProgress] = useState<PvpPlayerProgress>(EMPTY_PROGRESS);
   const [pvpWaitingResult, setPvpWaitingResult] = useState(false);
   const [pvpMatchResult, setPvpMatchResult] = useState<PvpMatchResult | null>(null);
   const [pvpHistory, setPvpHistory] = useState<PvpLocalRecord[]>(() => loadPvpHistory());
+  const [ladderLp, setLadderLp] = useState<number>(() => loadLadderLp());
+  const [lastLpSummary, setLastLpSummary] = useState<{
+    beforeLp: number;
+    afterLp: number;
+    delta: number;
+    promoted: boolean;
+  } | null>(null);
 
   const chartsRef = useRef<Chart[]>([]);
   chartsRef.current = charts;
+  const ladderLpRef = useRef(ladderLp);
+  ladderLpRef.current = ladderLp;
   const pvpClientIdRef = useRef<string | null>(null);
   pvpClientIdRef.current = pvpClientId;
   const pvpRoomRef = useRef<PvpRoomState | null>(null);
   pvpRoomRef.current = pvpRoom;
-  const shouldKeepPvpSocket = route === 'pvp' || Boolean(pvpRoom) || Boolean(pvpPlayingChart);
+  const shouldKeepPvpSocket =
+    route === 'pvp' || pvpQueued || Boolean(pvpRoom) || Boolean(pvpPlayingChart);
+
+  useEffect(() => {
+    if (!pvpQueued) {
+      setPvpQueueElapsedSec(0);
+      return;
+    }
+    const startedAt = Date.now();
+    const timer = window.setInterval(() => {
+      setPvpQueueElapsedSec(Math.floor((Date.now() - startedAt) / 1000));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [pvpQueued]);
 
   const navigate = useCallback((nextRoute: AppRoute, hashOverride?: string) => {
     if (nextRoute !== 'profile') setViewingCreatorId(null);
@@ -154,42 +275,85 @@ export default function App() {
     const unsub = client.onEvent(async (ev) => {
       if (ev.type === 'connected') {
         setPvpConnected(true);
+        client.listRooms();
       } else if (ev.type === 'disconnected') {
         setPvpConnected(false);
+      } else if (ev.type === 'pong') {
+        setPvpPingMs(client.getPingMs());
+        if (typeof ev.onlineCount === 'number') setPvpOnlineCount(ev.onlineCount);
+        if (typeof ev.queueCount === 'number') setPvpQueueCount(ev.queueCount);
+      } else if (ev.type === 'lobby_stats') {
+        setPvpOnlineCount(ev.onlineCount);
+        setPvpQueueCount(ev.queueCount);
+      } else if (ev.type === 'queue_status') {
+        setPvpQueued(ev.queued);
+        if (typeof ev.onlineCount === 'number') setPvpOnlineCount(ev.onlineCount);
+        if (typeof ev.queueCount === 'number') setPvpQueueCount(ev.queueCount);
       } else if (ev.type === 'welcome') {
         const hadRoom = Boolean(pvpRoomRef.current);
         setPvpClientId(ev.clientId);
         setPvpPublicRooms(ev.publicRooms);
-        if (hadRoom) {
-          // Socket reconnected after server restart or drop -> clear stale room state cleanly
+        if (typeof ev.onlineCount === 'number') setPvpOnlineCount(ev.onlineCount);
+        if (typeof ev.queueCount === 'number') setPvpQueueCount(ev.queueCount);
+        if (hadRoom && !ev.reboundRoom) {
           setPvpRoom(null);
           setPvpPlayingChart(null);
           setPvpWaitingResult(false);
           setPvpMatchResult(null);
-          pushToast('info', '대전 서버에 재연결되었습니다', '이전 방 연결이 초기화되어 PvP 로비로 이동했습니다.');
+          setPvpQueued(false);
+          pushToast('info', '대전 서버에 재연결되었습니다', '이전 방 연결이 초기화되어 아레나 로비로 이동했습니다.');
         }
       } else if (ev.type === 'room_list') {
         setPvpPublicRooms(ev.rooms);
+        if (typeof ev.onlineCount === 'number') setPvpOnlineCount(ev.onlineCount);
+        if (typeof ev.queueCount === 'number') setPvpQueueCount(ev.queueCount);
       } else if (ev.type === 'room_state') {
         setPvpRoom(ev.room);
+        if (ev.room.allLoaded) {
+          setPvpMatchMeta((prev) => (prev.allLoaded ? prev : { ...prev, allLoaded: true }));
+        }
       } else if (ev.type === 'left_room') {
         setPvpRoom(null);
         setPvpPlayingChart(null);
         setPvpMatchResult(null);
         setPvpWaitingResult(false);
         setPvpPublicRooms(ev.publicRooms);
+      } else if (ev.type === 'emote_burst') {
+        const burst: PvpEmoteBurst = {
+          id: `${ev.clientId}_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+          clientId: ev.clientId,
+          username: ev.username,
+          emoteId: ev.emoteId,
+          at: Date.now(),
+        };
+        setPvpEmoteBursts((prev) => [...prev.slice(-8), burst]);
+        window.setTimeout(() => {
+          setPvpEmoteBursts((prev) => prev.filter((b) => b.id !== burst.id));
+        }, 3200);
       } else if (ev.type === 'match_start') {
+        sharedAudioEngine.playMatchFoundSfx();
+        setPvpQueued(false);
         setPvpMatchResult(null);
+        setLastLpSummary(null);
         setPvpWaitingResult(false);
         setPvpOpponentProgress(EMPTY_PROGRESS);
+        setPvpMatchMeta({
+          mode: ev.mode || 'open',
+          judgeMode: ev.judgeMode || 'standard',
+          rouletteWinner: ev.rouletteWinner,
+          allLoaded: false,
+        });
         const found =
           chartsRef.current.find((c) => c.id === ev.chart.chartId) ??
-          (await fetchChartWithNotes(ev.chart.chartId));
+          (await fetchChartWithNotes(ev.chart.chartId)) ??
+          buildFallbackChartFromPvpSummary(ev.chart);
         if (found && found.notes.length > 0) {
           setPvpPlayingChart(found);
         } else {
           pushToast('error', '대전 곡을 불러오지 못했습니다', '공식 곡 또는 공개된 맵을 선택해 주세요.');
         }
+      } else if (ev.type === 'match_go') {
+        setPvpMatchMeta((prev) => ({ ...prev, allLoaded: true }));
       } else if (ev.type === 'opponent_progress') {
         setPvpOpponentProgress(ev.progress);
       } else if (ev.type === 'match_result') {
@@ -206,13 +370,43 @@ export default function App() {
             : ev.result.winnerId === myId
               ? 'win'
               : 'loss';
+          const beforeLp = ladderLpRef.current;
+          const isFc =
+            !me.forfeited &&
+            me.counts.MISS === 0 &&
+            me.counts.OFFBEAT === 0 &&
+            me.counts.PERFECT + me.counts.GOOD > 0;
+          const lpCalc = calculateLpChange({
+            myLp: beforeLp,
+            opponentLp: opp?.lp ?? 1150,
+            outcome,
+            isBotMatch: Boolean(opp?.isBot),
+            accuracy: me.accuracy,
+            fullCombo: isFc,
+          });
+          saveLadderLp(lpCalc.nextLp);
+          setLadderLp(lpCalc.nextLp);
+          setLastLpSummary({
+            beforeLp,
+            afterLp: lpCalc.nextLp,
+            delta: lpCalc.delta,
+            promoted: lpCalc.promoted,
+          });
+
           const nextHist = appendPvpHistory({
             matchId: ev.result.matchId,
+            mode: ev.result.mode,
             chartTitle: ev.result.chart.title,
             difficulty: ev.result.chart.difficulty,
+            keyCount: ev.result.chart.keyCount,
             opponentName: opp?.username || 'Opponent',
+            opponentLp: opp?.lp,
+            isBotMatch: Boolean(opp?.isBot),
             myScore: me.score,
             opponentScore: opp?.score ?? 0,
+            myAccuracy: me.accuracy,
+            lpDelta: lpCalc.delta,
+            lpAfter: lpCalc.nextLp,
             outcome,
             playedAt: ev.result.finishedAt,
           });
@@ -307,7 +501,11 @@ export default function App() {
   );
 
   const handleStartPlay = useCallback(
-    async (chart: Chart, customBuffer?: AudioBuffer | null) => {
+    async (
+      chart: Chart,
+      customBuffer?: AudioBuffer | null,
+      mission?: ArcadeMissionDef | null
+    ) => {
       let runnable = chart;
       if (chart.notes.length === 0) {
         const fetched = await fetchChartWithNotes(chart.id);
@@ -318,10 +516,23 @@ export default function App() {
         return;
       }
       setPlayResult(null);
+      setActiveMission(mission ?? null);
       setPlayingAudioBuffer(customBuffer ?? null);
       setPlayingChart(runnable);
     },
     [pushToast]
+  );
+
+  const handleClaimQuest = useCallback(
+    (questKey: string, rewardXp: number, title: string) => {
+      const nextClaimed = markQuestClaimed(questKey);
+      setClaimedQuestKeys(nextClaimed);
+      const nextXp = loadLocalTotalXp() + rewardXp;
+      saveLocalTotalXp(nextXp);
+      updateLocalProfileState(nextXp, loadLocalAchievements());
+      pushToast('success', `퀘스트 보상 획득! (+${rewardXp} XP)`, title);
+    },
+    [pushToast, updateLocalProfileState]
   );
 
   const handleFinishPlay = useCallback(
@@ -344,6 +555,39 @@ export default function App() {
           },
         });
         setPlayResult(saved.result);
+
+        // Evaluate Arcade License Mission if active
+        if (activeMission) {
+          const check = evaluateMissionAttempt(activeMission, saved.result);
+          if (check.passed) {
+            const wasAlreadyCleared = loadClearedMissions().includes(activeMission.id);
+            const nextCleared = markMissionCleared(activeMission.id);
+            setClearedMissionIds(nextCleared);
+            if (!wasAlreadyCleared) {
+              const bonusXp = loadLocalTotalXp() + activeMission.rewardXp;
+              saveLocalTotalXp(bonusXp);
+              if (saved.newLocalXp !== undefined && saved.newLocalAchievements) {
+                updateLocalProfileState(
+                  saved.newLocalXp + activeMission.rewardXp,
+                  saved.newLocalAchievements
+                );
+              }
+            }
+            sharedAudioEngine.playVictorySfx(true);
+            pushToast(
+              'success',
+              `🏆 ${activeMission.tierLabel} 라이선스 합격!`,
+              `${activeMission.title} 미션을 완벽히 클리어했습니다!`
+            );
+          } else {
+            pushToast(
+              'warning',
+              `${activeMission.tierLabel} 미션 조건 미달`,
+              check.failures[0] || '목표 조건을 다시 확인해 보세요.'
+            );
+          }
+        }
+
         setRecentRecords((prev) => [
           saved.result,
           ...prev.filter((r) => r.id !== saved.result.id),
@@ -364,7 +608,7 @@ export default function App() {
         );
       }
     },
-    [playingChart, pushToast, refreshProfile, updateLocalProfileState, user?.id]
+    [activeMission, playingChart, pushToast, refreshProfile, updateLocalProfileState, user?.id]
   );
 
   const handleFinishPvpPlay = useCallback(
@@ -441,10 +685,34 @@ export default function App() {
   const pvpMe = pvpRoom?.players.find((p) => p.clientId === pvpClientId);
   const pvpOpp = pvpRoom?.players.find((p) => p.clientId !== pvpClientId);
 
+  const handleGlobalInstantAiMatch = useCallback(() => {
+    const myTitle =
+      DJ_TITLES.find((t) => t.id === settings.djTitleId)?.label ?? '신입 비트러너';
+    const eligible = chartsRef.current
+      .filter((c) => !c.id.startsWith('draft_'))
+      .slice(0, 20)
+      .map((c) => toPvpChartSummary(c, false));
+    pvpClientRef.current?.queueVsAi({
+      username: profile.username,
+      level: profile.level,
+      lp: ladderLpRef.current,
+      title: myTitle,
+      plateId: settings.djPlateId || 'plate_violet',
+      botTier: ladderLpRef.current >= 1700 ? 'diamond' : 'gold',
+      preferredKeys: 4,
+      chartPool: eligible,
+    });
+  }, [profile.level, profile.username, settings.djPlateId, settings.djTitleId]);
+
   return (
     <>
       <AppShell
         route={route}
+        ladderLp={ladderLp}
+        pvpQueued={pvpQueued}
+        pvpQueueElapsedSec={pvpQueueElapsedSec}
+        onCancelQueue={() => pvpClientRef.current?.leaveQueue()}
+        onInstantAiMatch={handleGlobalInstantAiMatch}
         onNavigate={(r) => navigate(r)}
         onOpenBugReport={() => setBugReportOpen(true)}
         onOpenBetaNotice={() => setBetaNoticeOpen(true)}
@@ -455,17 +723,18 @@ export default function App() {
           <AnimatePresence mode="wait">
             <motion.div
               key={`${route}:${viewingCreatorId ?? ''}`}
-              initial={{ opacity: 0, y: 10 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -8 }}
-              transition={{ duration: 0.18 }}
+              initial={{ opacity: 0, y: 12, scale: 0.995 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: -8, scale: 0.995 }}
+              transition={{ type: 'spring', stiffness: 360, damping: 30 }}
             >
               {route === 'home' && (
                 <HomePage
                   charts={charts}
                   recentRecords={recentRecords}
+                  ladderLp={ladderLp}
                   onSelectChart={handleOpenSongDetail}
-                  onQuickPlay={handleStartPlay}
+                  onQuickPlay={(c) => handleStartPlay(c)}
                   onNavigate={(r) => navigate(r)}
                 />
               )}
@@ -475,7 +744,7 @@ export default function App() {
                   charts={charts}
                   likedIds={likedIds}
                   onSelectChart={handleOpenSongDetail}
-                  onQuickPlay={handleStartPlay}
+                  onQuickPlay={(c) => handleStartPlay(c)}
                 />
               )}
 
@@ -483,19 +752,57 @@ export default function App() {
                 <PvpPage
                   charts={charts}
                   connected={pvpConnected}
+                  pingMs={pvpPingMs}
+                  onlineCount={pvpOnlineCount}
+                  queueCount={pvpQueueCount}
+                  isQueued={pvpQueued}
+                  queueElapsedSec={pvpQueueElapsedSec}
                   myClientId={pvpClientId}
+                  ladderLp={ladderLp}
                   room={pvpRoom}
                   publicRooms={pvpPublicRooms}
+                  emoteBursts={pvpEmoteBursts}
                   history={pvpHistory}
                   initialInviteCode={pvpInviteCode}
+                  onJoinQueue={(opts) => pvpClientRef.current?.joinQueue(opts)}
+                  onLeaveQueue={() => pvpClientRef.current?.leaveQueue()}
+                  onQueueVsAi={(opts) => pvpClientRef.current?.queueVsAi(opts)}
                   onCreateRoom={(opts) => pvpClientRef.current?.createRoom(opts)}
                   onJoinRoom={(opts) => pvpClientRef.current?.joinRoom(opts)}
                   onLeaveRoom={() => pvpClientRef.current?.leaveRoom()}
                   onSelectChart={(c) => pvpClientRef.current?.selectChart(c)}
+                  onSuggestChart={(c) => pvpClientRef.current?.suggestChart(c)}
+                  onSetRoomRule={(opts) => pvpClientRef.current?.setRoomRule(opts)}
+                  onAddAiBot={(tier) => pvpClientRef.current?.addAiBot(tier)}
+                  onRemoveAiBot={() => pvpClientRef.current?.removeAiBot()}
                   onToggleReady={() => pvpClientRef.current?.toggleReady()}
                   onStartMatch={() => pvpClientRef.current?.startMatch()}
                   onRefreshRooms={() => pvpClientRef.current?.listRooms()}
                   onSendChat={(text) => pvpClientRef.current?.sendChat(text)}
+                  onSendEmote={(emoteId) => pvpClientRef.current?.sendEmote(emoteId)}
+                />
+              )}
+
+              {route === 'mission' && (
+                <MissionPage
+                  charts={charts}
+                  recentRecords={recentRecords}
+                  pvpHistory={pvpHistory}
+                  clearedMissionIds={clearedMissionIds}
+                  claimedQuestKeys={claimedQuestKeys}
+                  onStartMission={(mission, chart) => handleStartPlay(chart, null, mission)}
+                  onClaimQuest={handleClaimQuest}
+                />
+              )}
+
+              {route === 'collection' && (
+                <CollectionPage
+                  charts={charts}
+                  recentRecords={recentRecords}
+                  pvpHistory={pvpHistory}
+                  ladderLp={ladderLp}
+                  clearedMissionCount={clearedMissionIds.length}
+                  onQuickPlay={(c) => handleStartPlay(c)}
                 />
               )}
 
@@ -508,7 +815,7 @@ export default function App() {
                   onToggleLike={handleToggleLike}
                   onToggleFavorite={handleToggleFavorite}
                   onSelectChart={handleOpenSongDetail}
-                  onPlay={handleStartPlay}
+                  onPlay={(c) => handleStartPlay(c)}
                   onEditInStudio={(c) => {
                     setStudioInitialChart(c);
                     navigate('studio');
@@ -540,7 +847,7 @@ export default function App() {
                   favoriteIds={favoriteIds}
                   fromSupabase={fromSupabase}
                   onSelectChart={handleOpenSongDetail}
-                  onQuickPlay={handleStartPlay}
+                  onQuickPlay={(c) => handleStartPlay(c)}
                   onOpenStudio={() => navigate('studio')}
                 />
               )}
@@ -569,30 +876,49 @@ export default function App() {
         )}
       </AppShell>
 
-      {/* Solo Gameplay */}
+      {/* Solo & Mission Gameplay */}
       {playingChart && !playResult && (
         <GamePlayView
           chart={playingChart}
           customAudioBuffer={playingAudioBuffer}
+          missionBanner={
+            activeMission
+              ? {
+                  id: activeMission.id,
+                  title: `${activeMission.tierLabel} · ${activeMission.title}`,
+                  objectiveText: formatMissionObjective(activeMission),
+                  gaugeMode: activeMission.gaugeMode,
+                  hardJudge: activeMission.hardJudge,
+                }
+              : null
+          }
           onExit={() => {
             setPlayingChart(null);
             setPlayingAudioBuffer(null);
+            setActiveMission(null);
           }}
           onComplete={handleFinishPlay}
         />
       )}
 
-      {/* Real-time 1:1 PvP Gameplay */}
+      {/* Real-time 1:1 DJMAX-Style PvP Gameplay */}
       {pvpPlayingChart && !pvpMatchResult && (
         <GamePlayView
           chart={pvpPlayingChart}
           pvpConfig={{
+            mode: pvpMatchMeta.mode,
+            judgeMode: pvpMatchMeta.judgeMode,
+            rouletteWinner: pvpMatchMeta.rouletteWinner,
+            meState: pvpMe,
+            opponentState: pvpOpp,
+            allLoaded: pvpMatchMeta.allLoaded || Boolean(pvpRoom?.allLoaded),
             myName: pvpMe?.username || profile.username,
             opponentName: pvpOpp?.username || '상대방',
             opponentProgress: pvpOpponentProgress,
             opponentConnected: pvpOpp?.connected ?? false,
             opponentFinished: pvpOpp?.finished ?? false,
             waitingForOpponentResult: pvpWaitingResult,
+            onMediaLoaded: () => pvpClientRef.current?.notifyMatchLoaded(),
             onProgressPush: (p) => pvpClientRef.current?.sendProgress(p),
             onForfeit: () => {
               pvpClientRef.current?.forfeitMatch();
@@ -619,6 +945,7 @@ export default function App() {
             setPlayResult(null);
             setPlayingChart(null);
             setPlayingAudioBuffer(null);
+            setActiveMission(null);
             loadCatalog();
           }}
         />
@@ -629,12 +956,16 @@ export default function App() {
         <PvpResultModal
           result={pvpMatchResult}
           myClientId={pvpClientId}
+          lpSummary={lastLpSummary}
+          onSendEmote={(emoteId) => pvpClientRef.current?.sendEmote(emoteId)}
           onRematch={() => {
             setPvpMatchResult(null);
+            setLastLpSummary(null);
             pvpClientRef.current?.resetRematch();
           }}
           onLeaveRoom={() => {
             setPvpMatchResult(null);
+            setLastLpSummary(null);
             pvpClientRef.current?.leaveRoom();
           }}
         />
