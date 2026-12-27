@@ -32,8 +32,9 @@ export class BeatverseAudioEngine {
   private activeBuffer: AudioBuffer | null = null;
   private bufferSource: AudioBufferSourceNode | null = null;
 
-  private startCtxTime = 0; // audioContext.currentTime when track position was 0
+  private startCtxTime = 0; // audioContext.currentTime anchor
   private pausedOffsetSec = 0;
+  private playbackRate = 1;
   private nextStepIdx = 0;
 
   ensureContext(): AudioContext {
@@ -79,34 +80,36 @@ export class BeatverseAudioEngine {
   getCurrentTimeSec(): number {
     if (!this.ctx) return this.pausedOffsetSec;
     if (!this.isPlaying) return this.pausedOffsetSec;
-    return Math.max(0, this.ctx.currentTime - this.startCtxTime);
+    return Math.max(0, this.pausedOffsetSec + (this.ctx.currentTime - this.startCtxTime) * this.playbackRate);
   }
 
   getIsPlaying(): boolean {
     return this.isPlaying;
   }
 
-  startSynth(spec: SynthPatternSpec, offsetSec = 0) {
+  startSynth(spec: SynthPatternSpec, offsetSec = 0, rate = 1) {
     this.stop();
     const ctx = this.ensureContext();
     this.activeSpec = spec;
     this.activeBuffer = null;
+    this.playbackRate = Math.max(0.5, Math.min(2, rate));
     this.pausedOffsetSec = Math.max(0, offsetSec);
-    this.startCtxTime = ctx.currentTime - this.pausedOffsetSec;
+    this.startCtxTime = ctx.currentTime;
     this.isPlaying = true;
 
-    const stepSec = 60 / spec.bpm / 4; // 16th note resolution
-    this.nextStepIdx = Math.floor(this.pausedOffsetSec / stepSec);
+    const trackStepSec = 60 / spec.bpm / 4; // 16th note resolution in track seconds
+    this.nextStepIdx = Math.floor(this.pausedOffsetSec / trackStepSec);
 
     const scheduleAheadSec = 0.14;
     const tick = () => {
       if (!this.isPlaying || !this.activeSpec || !this.ctx) return;
       const now = this.ctx.currentTime;
-      const sSec = 60 / this.activeSpec.bpm / 4;
-      const maxSteps = Math.floor(this.activeSpec.durationSec / sSec);
+      const tStep = 60 / this.activeSpec.bpm / 4;
+      const maxSteps = Math.floor(this.activeSpec.durationSec / tStep);
 
       while (this.nextStepIdx < maxSteps) {
-        const eventTime = this.startCtxTime + this.nextStepIdx * sSec;
+        const trackTime = this.nextStepIdx * tStep;
+        const eventTime = this.startCtxTime + (trackTime - this.pausedOffsetSec) / this.playbackRate;
         if (eventTime > now + scheduleAheadSec) break;
         if (eventTime >= now - 0.03) {
           this.scheduleSynthStep(this.activeSpec, this.nextStepIdx, Math.max(now, eventTime));
@@ -119,17 +122,19 @@ export class BeatverseAudioEngine {
     this.schedulerTimer = window.setInterval(tick, 25);
   }
 
-  startAudioBuffer(buffer: AudioBuffer, offsetSec = 0) {
+  startAudioBuffer(buffer: AudioBuffer, offsetSec = 0, rate = 1) {
     this.stop();
     const ctx = this.ensureContext();
     this.activeSpec = null;
     this.activeBuffer = buffer;
+    this.playbackRate = Math.max(0.5, Math.min(2, rate));
     this.pausedOffsetSec = Math.max(0, Math.min(offsetSec, buffer.duration));
-    this.startCtxTime = ctx.currentTime - this.pausedOffsetSec;
+    this.startCtxTime = ctx.currentTime;
     this.isPlaying = true;
 
     const src = ctx.createBufferSource();
     src.buffer = buffer;
+    src.playbackRate.value = this.playbackRate;
     src.connect(this.musicGain!);
     src.start(0, this.pausedOffsetSec);
     this.bufferSource = src;
@@ -158,9 +163,9 @@ export class BeatverseAudioEngine {
     if (this.isPlaying) return;
     const targetOffset = this.pausedOffsetSec;
     if (this.activeSpec) {
-      this.startSynth(this.activeSpec, targetOffset);
+      this.startSynth(this.activeSpec, targetOffset, this.playbackRate);
     } else if (this.activeBuffer) {
-      this.startAudioBuffer(this.activeBuffer, targetOffset);
+      this.startAudioBuffer(this.activeBuffer, targetOffset, this.playbackRate);
     }
   }
 

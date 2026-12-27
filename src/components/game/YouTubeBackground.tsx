@@ -11,6 +11,7 @@ export interface YouTubePlayerHandle {
   getPlayerState: () => number; // -1 unstarted, 0 ended, 1 playing, 2 paused, 3 buffering, 5 cued
   setVolume: (vol0to100: number) => void;
   setMuted: (muted: boolean) => void;
+  setPlaybackRate: (rate: number) => void;
   isReady: () => boolean;
 }
 
@@ -22,6 +23,7 @@ interface YTPlayerInstance {
   getDuration?: () => number;
   getPlayerState: () => number;
   setVolume: (volume: number) => void;
+  setPlaybackRate?: (suggestedRate: number) => void;
   mute?: () => void;
   unMute?: () => void;
   unloadModule?: (moduleName: string) => void;
@@ -145,6 +147,15 @@ export const YouTubeBackground = forwardRef<
           playerRef.current.setVolume(0);
         } else {
           playerRef.current.unMute?.();
+        }
+      }
+    },
+    setPlaybackRate: (rate: number) => {
+      if (readyRef.current && playerRef.current) {
+        try {
+          playerRef.current.setPlaybackRate?.(rate);
+        } catch {
+          // ignore if rate unsupported by embed
         }
       }
     },

@@ -210,6 +210,19 @@ export class RhythmEngine {
       this.judgeSkin = getSkinById(this.cfg.skins.judgeEffect);
       this.comboSkin = getSkinById(this.cfg.skins.comboEffect);
     }
+    if (!this.started && !this.disposed) {
+      this.renderPreviewFrame();
+    }
+  }
+
+  /**
+   * Renders the static translucent highway rails and gradient judgement line
+   * during the Pre-Start Screen & 3-2-1 Countdown so there is zero visual flicker.
+   */
+  renderPreviewFrame() {
+    if (this.disposed) return;
+    this.resize();
+    this.render(performance.now());
   }
 
   triggerPointerLane(lane: number, down: boolean) {
@@ -254,6 +267,9 @@ export class RhythmEngine {
     this.canvas.width = Math.floor(this.width * this.dpr);
     this.canvas.height = Math.floor(this.height * this.dpr);
     this.ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    if (!this.started && !this.disposed) {
+      this.render(performance.now());
+    }
   }
 
   private getChartTimeMs(): number {
@@ -664,61 +680,83 @@ export class RhythmEngine {
     const isUp = this.cfg.scrollDirection === 'up';
     const judgeY = isUp ? H * (1 - this.cfg.judgeLinePos) : H * this.cfg.judgeLinePos;
     const pxPerMs = (0.34 + this.cfg.noteSpeed * 0.22) * (H / 760);
-    const lookAheadMs = (H / Math.max(0.05, pxPerMs)) + 300;
-    const noteH = Math.max(14, Math.min(28, 22 * this.cfg.noteScale));
-    const timeMs = this.getChartTimeMs();
+    const lookAheadMs = H / Math.max(0.05, pxPerMs) + 300;
+    const noteH = Math.max(11, Math.min(22, 14 * this.cfg.noteScale));
+    const timeMs = this.started ? this.getChartTimeMs() : -9999;
 
-    // 1. Lane board background + DJMAX-style Combo FEVER side-rail aura
+    const isDefaultLineSkin = this.lineSkin.id === 'default';
+    const leftRailTop = isDefaultLineSkin ? '#38BDF8' : this.lineSkin.colors.judgeLine;
+    const leftRailBottom = isDefaultLineSkin ? '#FF5E9C' : this.noteSkin.colors.notePrimary;
+    const rightRailTop = isDefaultLineSkin ? '#22D3EE' : this.lineSkin.colors.judgeLine;
+    const rightRailBottom = isDefaultLineSkin ? '#FF7EB3' : this.noteSkin.colors.noteSecondary;
+
+    // 1. Translucent glass highway column + Neon gradient side rails + Combo FEVER aura
     const feverTier =
       this.combo >= 300 ? 5 : this.combo >= 200 ? 4 : this.combo >= 100 ? 3 : this.combo >= 50 ? 2 : 1;
     const bpmForPulse = Math.max(40, this.cfg.chart.bpm || 120);
     const beatMsForPulse = 60000 / bpmForPulse;
-    const beatPulse =
-      1 -
-      (((Math.max(0, timeMs) % beatMsForPulse) + beatMsForPulse) % beatMsForPulse) /
-        beatMsForPulse;
+    const beatPulse = this.started
+      ? 1 -
+        (((Math.max(0, timeMs) % beatMsForPulse) + beatMsForPulse) % beatMsForPulse) /
+          beatMsForPulse
+      : 0.35;
 
     ctx.save();
-    ctx.fillStyle = this.laneSkin.colors.laneBg;
+    ctx.fillStyle =
+      this.laneSkin.id === 'default' ? 'rgba(11, 12, 20, 0.62)' : this.laneSkin.colors.laneBg;
     ctx.fillRect(boardX, 0, laneMaxW, H);
 
-    if (this.cfg.effectsEnabled && feverTier >= 2) {
-      const feverColor =
-        feverTier >= 5
-          ? '#FFE066'
-          : feverTier === 4
-            ? '#FF3B6B'
-            : feverTier === 3
-              ? '#00D9FF'
-              : '#9B6CFF';
-      const railW = 14 + feverTier * 4;
-      const alpha = (0.14 + feverTier * 0.04) * (0.65 + beatPulse * 0.35);
+    // Subtle soft ambient outer bloom along left & right highway edges
+    if (this.cfg.effectsEnabled) {
+      const baseGlowW = feverTier >= 2 ? 18 + feverTier * 4 : 16;
+      const glowAlpha =
+        feverTier >= 2
+          ? (0.16 + feverTier * 0.04) * (0.68 + beatPulse * 0.32)
+          : 0.14;
+      const leftBloomColor =
+        feverTier >= 5 ? '#FFE066' : feverTier === 4 ? '#FF3B6B' : '#FF5E9C';
+      const rightBloomColor =
+        feverTier >= 5 ? '#FFE066' : feverTier === 4 ? '#FF3B6B' : '#00E5FF';
 
-      const leftGrad = ctx.createLinearGradient(boardX - railW, 0, boardX + 6, 0);
+      const leftGrad = ctx.createLinearGradient(boardX - baseGlowW, 0, boardX + 4, 0);
       leftGrad.addColorStop(0, 'transparent');
-      leftGrad.addColorStop(1, feverColor);
-      ctx.globalAlpha = alpha;
+      leftGrad.addColorStop(1, leftBloomColor);
+      ctx.globalAlpha = glowAlpha;
       ctx.fillStyle = leftGrad;
-      ctx.fillRect(boardX - railW, 0, railW + 6, H);
+      ctx.fillRect(boardX - baseGlowW, 0, baseGlowW + 4, H);
 
       const rightGrad = ctx.createLinearGradient(
-        boardX + laneMaxW - 6,
+        boardX + laneMaxW - 4,
         0,
-        boardX + laneMaxW + railW,
+        boardX + laneMaxW + baseGlowW,
         0
       );
-      rightGrad.addColorStop(0, feverColor);
+      rightGrad.addColorStop(0, rightBloomColor);
       rightGrad.addColorStop(1, 'transparent');
       ctx.fillStyle = rightGrad;
-      ctx.fillRect(boardX + laneMaxW - 6, 0, railW + 6, H);
+      ctx.fillRect(boardX + laneMaxW - 4, 0, baseGlowW + 4, H);
     }
 
-    ctx.strokeStyle = this.lineSkin.colors.judgeLine;
-    ctx.globalAlpha = feverTier >= 2 ? 0.42 + beatPulse * 0.22 : 0.28;
-    ctx.lineWidth = feverTier >= 3 ? 2.5 : 2;
+    // Crisp luminous vertical left & right highway rails (top-to-bottom 0..H)
+    ctx.globalAlpha = feverTier >= 2 ? 0.72 + beatPulse * 0.2 : 0.68;
+    ctx.lineWidth = 2;
+
+    const leftRailGrad = ctx.createLinearGradient(0, 0, 0, H);
+    leftRailGrad.addColorStop(0, leftRailTop);
+    leftRailGrad.addColorStop(0.55, '#B56CFF');
+    leftRailGrad.addColorStop(1, leftRailBottom);
+    ctx.strokeStyle = leftRailGrad;
     ctx.beginPath();
     ctx.moveTo(boardX, 0);
     ctx.lineTo(boardX, H);
+    ctx.stroke();
+
+    const rightRailGrad = ctx.createLinearGradient(0, 0, 0, H);
+    rightRailGrad.addColorStop(0, rightRailTop);
+    rightRailGrad.addColorStop(0.65, '#38BDF8');
+    rightRailGrad.addColorStop(1, rightRailBottom);
+    ctx.strokeStyle = rightRailGrad;
+    ctx.beginPath();
     ctx.moveTo(boardX + laneMaxW, 0);
     ctx.lineTo(boardX + laneMaxW, H);
     ctx.stroke();
@@ -728,160 +766,216 @@ export class RhythmEngine {
     for (let i = 0; i < keyCount; i++) {
       const lx = boardX + i * laneW;
       if (i > 0) {
-        ctx.fillStyle = this.laneSkin.colors.laneDivider;
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.028)';
         ctx.fillRect(lx, 0, 1, H);
       }
 
       const glow = this.laneGlow[i];
       if (glow > 0.02) {
-        const grad = ctx.createLinearGradient(0, judgeY, 0, isUp ? H : 0);
-        grad.addColorStop(0, this.laneSkin.colors.lanePress);
+        const laneBeamColor = this.resolveLaneColor(i, keyCount, false);
+        const grad = ctx.createLinearGradient(0, judgeY, 0, isUp ? H * 0.65 : judgeY - H * 0.36);
+        grad.addColorStop(0, `${laneBeamColor}44`);
         grad.addColorStop(1, 'transparent');
         ctx.save();
         ctx.globalAlpha = glow;
         ctx.fillStyle = grad;
-        ctx.fillRect(lx, isUp ? judgeY : 0, laneW, isUp ? H - judgeY : judgeY);
+        ctx.fillRect(
+          lx + 1,
+          isUp ? judgeY : Math.max(0, judgeY - H * 0.36),
+          laneW - 2,
+          H * 0.36
+        );
         ctx.restore();
       }
     }
 
-    // 3. Measure / beat grid lines
-    const bpm = Math.max(40, this.cfg.chart.bpm || 120);
-    const beatMs = 60000 / bpm;
-    const firstBeat = Math.floor((timeMs - 600) / beatMs) * beatMs;
-    ctx.save();
-    for (let bt = firstBeat; bt < timeMs + lookAheadMs; bt += beatMs) {
-      if (bt < 0) continue;
-      const dist = (bt - timeMs) * pxPerMs;
-      const by = isUp ? judgeY + dist : judgeY - dist;
-      if (by < -10 || by > H + 10) continue;
-      const isMeasure = Math.round(bt / beatMs) % 4 === 0;
-      ctx.fillStyle = isMeasure ? 'rgba(255,255,255,0.13)' : 'rgba(255,255,255,0.045)';
-      ctx.fillRect(boardX, by, laneMaxW, isMeasure ? 1.5 : 1);
-    }
-    ctx.restore();
-
-    // 4. Render visible notes using culling cursor (high-density optimization)
-    let visible = 0;
-    for (let i = this.firstActiveIdx; i < this.notes.length; i++) {
-      const note = this.notes[i];
-      if (note.state === 'hit' || note.state === 'missed') continue;
-      if (note.timeMs - timeMs > lookAheadMs) break; // sorted!
-
-      const headDist = (note.timeMs - timeMs) * pxPerMs;
-      const tailDist = (note.timeMs + note.durationMs - timeMs) * pxPerMs;
-      let headY = isUp ? judgeY + headDist : judgeY - headDist;
-      const tailY = isUp ? judgeY + tailDist : judgeY - tailDist;
-
-      if (note.state === 'holding') headY = judgeY;
-
-      const minY = Math.min(headY, tailY);
-      const maxY = Math.max(headY, tailY);
-      if (maxY < -60 || minY > H + 60) continue;
-      visible += 1;
-
-      const lx = boardX + note.lane * laneW;
-      const padX = Math.max(4, laneW * 0.08);
-      const nw = laneW - padX * 2;
-      const nx = lx + padX;
-      const isOuter = note.lane === 0 || note.lane === keyCount - 1;
-      const isCenter = keyCount % 2 === 1 && note.lane === Math.floor(keyCount / 2);
-
-      const primaryColor = note.accent
-        ? this.noteSkin.colors.noteAccent
-        : isCenter
-          ? this.noteSkin.colors.noteAccent
-          : isOuter
-            ? this.noteSkin.colors.notePrimary
-            : this.noteSkin.colors.noteSecondary;
-
-      if (note.type === 'hold' && note.durationMs > 0) {
-        ctx.save();
-        const bodyPad = nw * 0.2;
-        const bx = nx + bodyPad;
-        const bw = nw - bodyPad * 2;
-        const bodyTop = Math.min(headY, tailY);
-        const bodyH = Math.max(2, Math.abs(tailY - headY));
-
-        const bodyGrad = ctx.createLinearGradient(0, bodyTop, 0, bodyTop + bodyH);
-        bodyGrad.addColorStop(0, `${this.noteSkin.colors.noteHold}cc`);
-        bodyGrad.addColorStop(1, `${primaryColor}99`);
-        ctx.fillStyle = bodyGrad;
-        ctx.fillRect(bx, bodyTop, bw, bodyH);
-
-        ctx.strokeStyle = note.state === 'holding' ? '#FFFFFF' : primaryColor;
-        ctx.lineWidth = note.state === 'holding' ? 2.5 : 1.5;
-        ctx.strokeRect(bx, bodyTop, bw, bodyH);
-
-        ctx.fillStyle = '#FFFFFF';
-        ctx.globalAlpha = 0.85;
-        ctx.fillRect(bx - 2, tailY - 3, bw + 4, 6);
-
-        // Active hold plasma pulse at judgement line
-        if (note.state === 'holding' && this.cfg.effectsEnabled) {
-          const pulseR = laneW * (0.28 + 0.1 * Math.sin(now * 0.024));
-          ctx.globalAlpha = 0.82;
-          ctx.strokeStyle = '#00D9FF';
-          ctx.lineWidth = 2.5;
-          ctx.beginPath();
-          ctx.ellipse(lx + laneW / 2, judgeY, pulseR, pulseR * 0.45, 0, 0, Math.PI * 2);
-          ctx.stroke();
-        }
-        ctx.restore();
-      }
-
+    // 3. Subtle Measure lines (only when started)
+    if (this.started) {
+      const bpm = Math.max(40, this.cfg.chart.bpm || 120);
+      const beatMs = 60000 / bpm;
+      const firstBeat = Math.floor((timeMs - 600) / beatMs) * beatMs;
       ctx.save();
-      if (this.cfg.effectsEnabled) {
-        ctx.shadowColor = primaryColor;
-        ctx.shadowBlur = note.state === 'holding' ? 18 : 10;
+      for (let bt = firstBeat; bt < timeMs + lookAheadMs; bt += beatMs) {
+        if (bt < 0) continue;
+        const dist = (bt - timeMs) * pxPerMs;
+        const by = isUp ? judgeY + dist : judgeY - dist;
+        if (by < -10 || by > H + 10) continue;
+        const isMeasure = Math.round(bt / beatMs) % 4 === 0;
+        if (!isMeasure) continue;
+        ctx.fillStyle = 'rgba(255,255,255,0.065)';
+        ctx.fillRect(boardX + 1, by, laneMaxW - 2, 1);
       }
-      const headGrad = ctx.createLinearGradient(nx, headY - noteH / 2, nx + nw, headY + noteH / 2);
-      headGrad.addColorStop(0, primaryColor);
-      headGrad.addColorStop(1, '#FFFFFF');
-      ctx.fillStyle = headGrad;
-
-      this.drawNoteShape(ctx, nx, headY - noteH / 2, nw, noteH, this.noteSkin.noteShape);
-      ctx.fill();
-
-      ctx.shadowBlur = 0;
-      ctx.fillStyle = 'rgba(255,255,255,0.9)';
-      ctx.fillRect(nx + 4, headY - 2, nw - 8, 4);
       ctx.restore();
+    }
+
+    // 4. Render visible notes (Translucent Crystal Glass Hold Notes + Luminous Capsule Tap Notes)
+    let visible = 0;
+    if (this.started) {
+      for (let i = this.firstActiveIdx; i < this.notes.length; i++) {
+        const note = this.notes[i];
+        if (note.state === 'hit' || note.state === 'missed') continue;
+        if (note.timeMs - timeMs > lookAheadMs) break; // sorted!
+
+        const headDist = (note.timeMs - timeMs) * pxPerMs;
+        const tailDist = (note.timeMs + note.durationMs - timeMs) * pxPerMs;
+        let headY = isUp ? judgeY + headDist : judgeY - headDist;
+        const tailY = isUp ? judgeY + tailDist : judgeY - tailDist;
+
+        if (note.state === 'holding') headY = judgeY;
+
+        const minY = Math.min(headY, tailY);
+        const maxY = Math.max(headY, tailY);
+        if (maxY < -60 || minY > H + 60) continue;
+        visible += 1;
+
+        const lx = boardX + note.lane * laneW;
+        const padX = Math.max(3, laneW * 0.055);
+        const nw = laneW - padX * 2;
+        const nx = lx + padX;
+        const primaryColor = this.resolveLaneColor(note.lane, keyCount, Boolean(note.accent));
+
+        if (note.type === 'hold' && note.durationMs > 0) {
+          ctx.save();
+          const bodyTop = Math.min(headY, tailY);
+          const bodyH = Math.max(4, Math.abs(tailY - headY));
+          const isHolding = note.state === 'holding';
+
+          // Frosted translucent neon glass rectangle (full tap-note width)
+          const bodyGrad = ctx.createLinearGradient(nx, bodyTop, nx, bodyTop + bodyH);
+          bodyGrad.addColorStop(0, `${primaryColor}${isHolding ? '52' : '33'}`);
+          bodyGrad.addColorStop(0.5, `${primaryColor}${isHolding ? '42' : '24'}`);
+          bodyGrad.addColorStop(1, `${primaryColor}${isHolding ? '66' : '40'}`);
+          ctx.fillStyle = bodyGrad;
+          this.drawRoundRect(ctx, nx, bodyTop, nw, bodyH, 5);
+          ctx.fill();
+
+          // Luminous outer crystal border
+          if (this.cfg.effectsEnabled) {
+            ctx.shadowColor = primaryColor;
+            ctx.shadowBlur = isHolding ? 16 : 9;
+          }
+          ctx.strokeStyle = isHolding ? '#FFFFFF' : primaryColor;
+          ctx.lineWidth = isHolding ? 2.2 : 1.7;
+          this.drawRoundRect(ctx, nx, bodyTop, nw, bodyH, 5);
+          ctx.stroke();
+          ctx.shadowBlur = 0;
+
+          // Center vertical spine beam inside hold body
+          if (bodyH > 10) {
+            ctx.strokeStyle = isHolding
+              ? 'rgba(255, 255, 255, 0.78)'
+              : 'rgba(255, 255, 255, 0.42)';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.moveTo(nx + nw / 2, bodyTop + 3);
+            ctx.lineTo(nx + nw / 2, bodyTop + bodyH - 3);
+            ctx.stroke();
+          }
+
+          // Glowing Tail Cap bar
+          const capH = Math.max(7, noteH * 0.58);
+          ctx.fillStyle = primaryColor;
+          if (this.cfg.effectsEnabled) {
+            ctx.shadowColor = primaryColor;
+            ctx.shadowBlur = 8;
+          }
+          this.drawRoundRect(ctx, nx, tailY - capH / 2, nw, capH, capH / 2);
+          ctx.fill();
+          ctx.shadowBlur = 0;
+          ctx.fillStyle = 'rgba(255,255,255,0.82)';
+          this.drawRoundRect(ctx, nx + 3, tailY - 1.5, Math.max(4, nw - 6), 3, 1.5);
+          ctx.fill();
+
+          // Active hold plasma pulse at judgement line
+          if (isHolding && this.cfg.effectsEnabled) {
+            const pulseR = laneW * (0.28 + 0.1 * Math.sin(now * 0.024));
+            ctx.globalAlpha = 0.85;
+            ctx.strokeStyle = primaryColor;
+            ctx.lineWidth = 2.5;
+            ctx.beginPath();
+            ctx.ellipse(lx + laneW / 2, judgeY, pulseR, pulseR * 0.42, 0, 0, Math.PI * 2);
+            ctx.stroke();
+          }
+          ctx.restore();
+        }
+
+        // Luminous neon capsule Tap / Hold-Head bar
+        ctx.save();
+        if (this.cfg.effectsEnabled) {
+          ctx.shadowColor = primaryColor;
+          ctx.shadowBlur = note.state === 'holding' ? 18 : 13;
+        }
+        ctx.fillStyle = primaryColor;
+        this.drawNoteShape(ctx, nx, headY - noteH / 2, nw, noteH, this.noteSkin.noteShape);
+        ctx.fill();
+
+        // Crisp bright white inner specular core
+        ctx.shadowBlur = 0;
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.88)';
+        const coreH = Math.max(3, noteH * 0.34);
+        this.drawRoundRect(
+          ctx,
+          nx + 3,
+          headY - coreH / 2,
+          Math.max(6, nw - 6),
+          coreH,
+          coreH / 2
+        );
+        ctx.fill();
+        ctx.restore();
+      }
     }
     this.visibleNoteCount = visible;
 
-    // 5. Judgement line & key receptors
+    // 5. Gradient Judgement Line & Auto-Fading Minimal Key Hints
     ctx.save();
-    if (this.cfg.effectsEnabled) {
-      ctx.shadowColor = this.lineSkin.colors.judgeGlow;
-      ctx.shadowBlur = 20;
+    const judgeLineGrad = ctx.createLinearGradient(boardX, 0, boardX + laneMaxW, 0);
+    if (isDefaultLineSkin) {
+      judgeLineGrad.addColorStop(0, '#FF5E9C');
+      judgeLineGrad.addColorStop(0.5, '#C084FC');
+      judgeLineGrad.addColorStop(1, '#22D3EE');
+    } else {
+      judgeLineGrad.addColorStop(0, this.lineSkin.colors.judgeLine);
+      judgeLineGrad.addColorStop(1, this.noteSkin.colors.noteSecondary);
     }
-    ctx.fillStyle = this.lineSkin.colors.judgeLine;
-    ctx.fillRect(boardX, judgeY - 2.5, laneMaxW, 5);
+    if (this.cfg.effectsEnabled) {
+      ctx.shadowColor = isDefaultLineSkin ? '#C084FC' : this.lineSkin.colors.judgeGlow;
+      ctx.shadowBlur = 16;
+    }
+    ctx.fillStyle = judgeLineGrad;
+    ctx.fillRect(boardX, judgeY - 1.75, laneMaxW, 3.5);
     ctx.restore();
 
-    for (let i = 0; i < keyCount; i++) {
-      const lx = boardX + i * laneW;
-      const pressed = this.keyPressed[i];
-      const padX = Math.max(4, laneW * 0.08);
-      const rw = laneW - padX * 2;
-      const ry = isUp ? judgeY - 34 : judgeY + 10;
+    // Subtle key hints: visible during first 3.8s of song (then auto-fade for ultra-clean highway like Rhythm Plus V2)
+    if (this.started) {
+      const introAlpha =
+        timeMs < 2400 ? 0.62 : timeMs < 4000 ? Math.max(0, 0.62 * (1 - (timeMs - 2400) / 1600)) : 0;
+      for (let i = 0; i < keyCount; i++) {
+        const pressed = this.keyPressed[i];
+        const glow = this.laneGlow[i];
+        const alpha = Math.max(introAlpha, glow * 0.78);
+        if (alpha <= 0.02) continue;
 
-      ctx.save();
-      ctx.fillStyle = pressed ? this.lineSkin.colors.judgeLine : 'rgba(255,255,255,0.06)';
-      ctx.strokeStyle = pressed ? '#FFFFFF' : 'rgba(255,255,255,0.22)';
-      ctx.lineWidth = pressed ? 2 : 1;
-      this.drawRoundRect(ctx, lx + padX, ry, rw, 26, 8);
-      ctx.fill();
-      ctx.stroke();
+        const lx = boardX + i * laneW;
+        const ry = isUp ? judgeY - 26 : judgeY + 18;
+        const laneColor = this.resolveLaneColor(i, keyCount, false);
 
-      ctx.fillStyle = pressed ? '#0B0B12' : 'rgba(245,245,250,0.88)';
-      ctx.font = '700 12px "Orbitron", "Inter", sans-serif';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      const label = formatKeyCode(this.cfg.keyBindings[i] || `K${i + 1}`);
-      ctx.fillText(label, lx + laneW / 2, ry + 13.5);
-      ctx.restore();
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        if (pressed) {
+          ctx.fillStyle = `${laneColor}33`;
+          const padX = Math.max(4, laneW * 0.1);
+          this.drawRoundRect(ctx, lx + padX, ry - 11, laneW - padX * 2, 22, 6);
+          ctx.fill();
+        }
+        ctx.fillStyle = pressed ? '#FFFFFF' : 'rgba(245,245,250,0.82)';
+        ctx.font = '700 11px "Orbitron", "Inter", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        const label = formatKeyCode(this.cfg.keyBindings[i] || `K${i + 1}`);
+        ctx.fillText(label, lx + laneW / 2, ry);
+        ctx.restore();
+      }
     }
 
     // 6. Hit burst effects
@@ -1012,12 +1106,12 @@ export class RhythmEngine {
     }
 
     // 10. Rhythm Plus V2-style horizontal straight HP bar aligned to the bottom of the highway
-    if (this.cfg.enableFail !== false) {
+    if (this.started && this.cfg.enableFail !== false) {
       const barPad = 8;
       const barX = boardX + barPad;
       const barW = Math.max(120, laneMaxW - barPad * 2);
-      const barH = 10;
-      const barY = H - 22;
+      const barH = 7;
+      const barY = H - 15;
       const ratio = Math.max(0, Math.min(1, this.displayHealth / INITIAL_HEALTH));
       const isDanger = this.displayHealth <= 38;
       const isCritical = this.displayHealth <= 22;
@@ -1026,29 +1120,29 @@ export class RhythmEngine {
 
       ctx.save();
       // Subtle label row right above the bottom bar
-      ctx.font = '700 10px "Orbitron", sans-serif';
+      ctx.font = '700 9px "Orbitron", sans-serif';
       ctx.textBaseline = 'bottom';
       ctx.textAlign = 'left';
-      ctx.fillStyle = isDanger ? '#FF6B8B' : isWarn ? '#FFBE3B' : 'rgba(245, 245, 250, 0.72)';
-      ctx.fillText(isDanger ? 'HP DANGER' : 'HP', barX + 2, barY - 4);
+      ctx.fillStyle = isDanger ? '#FF6B8B' : isWarn ? '#FFBE3B' : 'rgba(245, 245, 250, 0.55)';
+      ctx.fillText(isDanger ? 'HP DANGER' : 'HP', barX + 2, barY - 3);
 
       ctx.textAlign = 'right';
-      ctx.fillStyle = isDanger ? '#FF88A8' : isWarn ? '#FFE066' : '#00D9FF';
-      ctx.fillText(`${Math.ceil(this.displayHealth)}%`, barX + barW - 2, barY - 4);
+      ctx.fillStyle = isDanger ? '#FF88A8' : isWarn ? '#FFE066' : 'rgba(0, 217, 255, 0.78)';
+      ctx.fillText(`${Math.ceil(this.displayHealth)}%`, barX + barW - 2, barY - 3);
 
       // Horizontal capsule track
-      ctx.fillStyle = 'rgba(11, 11, 18, 0.82)';
+      ctx.fillStyle = 'rgba(11, 11, 18, 0.76)';
       ctx.strokeStyle = isDanger
         ? `rgba(255, 59, 107, ${(0.45 + pulse * 0.45).toFixed(3)})`
-        : 'rgba(255, 255, 255, 0.18)';
-      ctx.lineWidth = 1.5;
-      this.drawRoundRect(ctx, barX, barY, barW, barH, 5);
+        : 'rgba(255, 255, 255, 0.14)';
+      ctx.lineWidth = 1;
+      this.drawRoundRect(ctx, barX, barY, barW, barH, 3.5);
       ctx.fill();
       ctx.stroke();
 
       // Horizontal left-to-right neon fill
       if (ratio > 0.005) {
-        const fillW = Math.max(8, (barW - 4) * ratio);
+        const fillW = Math.max(6, (barW - 2) * ratio);
         const grad = ctx.createLinearGradient(barX, 0, barX + barW, 0);
         if (isDanger) {
           grad.addColorStop(0, '#FF1E56');
@@ -1062,14 +1156,31 @@ export class RhythmEngine {
           grad.addColorStop(1, '#2DE0A0');
         }
         ctx.shadowColor = isDanger ? '#FF2A5F' : isWarn ? '#FFBE3B' : '#00D9FF';
-        ctx.shadowBlur = isDanger ? 16 * pulse : 10;
+        ctx.shadowBlur = isDanger ? 14 * pulse : 8;
         ctx.fillStyle = grad;
-        this.drawRoundRect(ctx, barX + 2, barY + 2, fillW, barH - 4, 3);
+        this.drawRoundRect(ctx, barX + 1, barY + 1, fillW, barH - 2, 2.5);
         ctx.fill();
         ctx.shadowBlur = 0;
       }
       ctx.restore();
     }
+  }
+
+  private resolveLaneColor(lane: number, keyCount: number, isAccent: boolean): string {
+    if (this.noteSkin.id === 'default') {
+      if (keyCount % 2 === 1 && lane === Math.floor(keyCount / 2)) {
+        return '#FFE066';
+      }
+      if (lane === 0) return '#FF6B9E';
+      if (lane === keyCount - 1) return '#22D3EE';
+      if (lane < keyCount / 2) return '#C084FC';
+      return '#7DD3FC';
+    }
+    const isOuter = lane === 0 || lane === keyCount - 1;
+    const isCenter = keyCount % 2 === 1 && lane === Math.floor(keyCount / 2);
+    if (isAccent || isCenter) return this.noteSkin.colors.noteAccent;
+    if (isOuter) return this.noteSkin.colors.notePrimary;
+    return this.noteSkin.colors.noteSecondary;
   }
 
   private drawNoteShape(
