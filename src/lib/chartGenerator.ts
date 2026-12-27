@@ -70,33 +70,7 @@ export function generateChartFromAnalysis(
   const totalBeats = Math.floor((analysis.musicEndMs - startBeat) / beatMs);
 
   if (difficulty === 'easy') {
-    // EASY: Friendly phrasing, anchored on downbeats & strong beats, graceful holds in breaks
-    for (let b = 0; b < totalBeats; b++) {
-      const t = startBeat + b * beatMs;
-      const { energy, name } = getSectionEnergy(t);
-      const isDownbeat = b % 4 === 0;
-      const isStrong = b % 2 === 0;
-
-      if (name === 'break' || name === 'intro' || name === 'outro') {
-        if (isDownbeat) {
-          const lane = pickFreeLane(b % 8 === 0 ? 0 : keyCount - 1, t);
-          placeNote(t, lane, beatMs * 1.5, true);
-        }
-        continue;
-      }
-
-      if (isStrong || (energy > 0.72 && b % 4 === 3)) {
-        // Gentle sweeping melody motion
-        const target = isDownbeat
-          ? Math.floor((b / 4) % keyCount)
-          : (prevLane + (rand() > 0.45 ? 1 : -1) + keyCount) % keyCount;
-        const lane = pickFreeLane(target, t);
-        const holdDur = isDownbeat && energy < 0.65 && rand() < 0.3 ? beatMs : 0;
-        placeNote(t, lane, holdDur, isDownbeat);
-      }
-    }
-  } else if (difficulty === 'normal') {
-    // NORMAL: Standard 1/1 & selective 1/2 beat rhythm, occasional double chords on snares/climax
+    // EASY (elevated to former NORMAL): full quarter-beat rhythm, selective 8th pickups, climax doubles
     for (let b = 0; b < totalBeats; b++) {
       const t = startBeat + b * beatMs;
       const { energy, name } = getSectionEnergy(t);
@@ -106,12 +80,11 @@ export function generateChartFromAnalysis(
       if (name === 'break') {
         if (b % 2 === 0) {
           const lane = pickFreeLane((prevLane + 1) % keyCount, t);
-          placeNote(t, lane, beatMs * 1.25, b % 4 === 0);
+          placeNote(t, lane, beatMs * 1.2, b % 4 === 0);
         }
         continue;
       }
 
-      // Main beat note
       const step = rand() < 0.25 ? 2 : 1;
       let lane = prevLane + patternDir * step;
       if (lane < 0 || lane >= keyCount) {
@@ -119,23 +92,21 @@ export function generateChartFromAnalysis(
         lane = prevLane + patternDir;
       }
       lane = pickFreeLane(lane, t);
-      placeNote(t, lane, b % 8 === 0 && energy < 0.75 ? beatMs * 1.5 : 0, hasKick || b % 4 === 0);
+      placeNote(t, lane, b % 8 === 0 && energy < 0.72 ? beatMs * 1.3 : 0, hasKick || b % 4 === 0);
 
-      // Climax double-tap chords on strong snare beats
-      if (name === 'climax' && (hasSnare || b % 4 === 2) && rand() < 0.45) {
+      if (name === 'climax' && (hasSnare || b % 4 === 2) && rand() < 0.48) {
         const opp = pickFreeLane(keyCount - 1 - lane, t);
         if (opp !== lane) placeNote(t, opp, 0, true);
       }
 
-      // Selective half-beat pickup note
-      if ((name === 'climax' || name === 'build' || energy > 0.62) && b % 2 === 1 && rand() < 0.52) {
+      if ((name === 'climax' || name === 'build' || energy > 0.6) && b % 2 === 1 && rand() < 0.55) {
         const halfT = t + beatMs * 0.5;
         const nextLane = pickFreeLane(prevLane + patternDir, halfT);
         placeNote(halfT, nextLane, 0, false);
       }
     }
-  } else if (difficulty === 'hard') {
-    // HARD: Active stair runs, syncopated 1/2 notes, frequent 2-note chords, short holds
+  } else if (difficulty === 'normal') {
+    // NORMAL (elevated to former HARD): active stair runs, syncopated 8th notes, frequent 2-chords, climax 16th bursts
     for (let b = 0; b < totalBeats; b++) {
       const t = startBeat + b * beatMs;
       const { energy, name } = getSectionEnergy(t);
@@ -150,43 +121,38 @@ export function generateChartFromAnalysis(
         continue;
       }
 
-      // Stair / wave patterns on main beat
       const stairPos = b % (keyCount * 2 - 2);
       const stairLane = stairPos < keyCount ? stairPos : keyCount * 2 - 2 - stairPos;
       const mainLane = pickFreeLane(rand() < 0.65 ? stairLane : prevLane + patternDir, t);
-      const holdDur = name === 'intro' || (b % 8 === 0 && energy < 0.78) ? beatMs * 0.75 : 0;
+      const holdDur = name === 'intro' || (b % 8 === 0 && energy < 0.75) ? beatMs * 0.75 : 0;
       placeNote(t, mainLane, holdDur, b % 4 === 0 || hasSnare);
 
-      // Chords on climax / snare hits
-      if ((name === 'climax' && b % 2 === 0) || (hasSnare && rand() < 0.55)) {
+      if ((name === 'climax' && b % 2 === 0) || (hasSnare && rand() < 0.58)) {
         const mirror = pickFreeLane(keyCount - 1 - mainLane, t);
         if (mirror !== mainLane) placeNote(t, mirror, 0, true);
       }
 
-      // 8th-note syncopation
       const halfT = t + beatMs * 0.5;
-      if (energy > 0.45 || name === 'climax' || name === 'build') {
+      if (energy > 0.42 || name === 'climax' || name === 'build') {
         const halfLane = pickFreeLane((mainLane + 1 + (b % 2)) % keyCount, halfT);
         placeNote(halfT, halfLane, 0, false);
       }
 
-      // Occasional 16th-note burst in climax
-      if (name === 'climax' && b % 4 === 3 && rand() < 0.6) {
+      if (name === 'climax' && b % 4 === 3 && rand() < 0.65) {
         const q1 = t + beatMs * 0.25;
         const q3 = t + beatMs * 0.75;
         placeNote(q1, pickFreeLane((mainLane + 1) % keyCount, q1), 0, false);
         placeNote(q3, pickFreeLane((mainLane + 2) % keyCount, q3), 0, false);
       }
     }
-  } else {
-    // EXPERT: Dense streams, alternating trills, 2-3 note chords, rapid transitions
+  } else if (difficulty === 'hard') {
+    // HARD (elevated to former EXPERT): dense streams, alternating trills, 2-3 note chords, rapid transitions
     for (let b = 0; b < totalBeats; b++) {
       const t = startBeat + b * beatMs;
       const { energy, name } = getSectionEnergy(t);
       const isClimax = name === 'climax';
 
       if (name === 'break') {
-        // Still engaging rhythmic 8th-note arpeggio in break
         const l1 = pickFreeLane((b * 2) % keyCount, t);
         const l2 = pickFreeLane((b * 2 + 1) % keyCount, t + beatMs * 0.5);
         placeNote(t, l1, b % 4 === 0 ? beatMs * 0.5 : 0, b % 4 === 0);
@@ -194,7 +160,7 @@ export function generateChartFromAnalysis(
         continue;
       }
 
-      const subdiv = isClimax ? 4 : energy > 0.58 ? 2 : 2;
+      const subdiv = isClimax || energy > 0.7 ? 4 : 2;
       const startL = Math.floor(rand() * keyCount);
       for (let s = 0; s < subdiv; s++) {
         const st = t + (beatMs * s) / subdiv;
@@ -206,7 +172,6 @@ export function generateChartFromAnalysis(
         const accent = s === 0 && (b % 2 === 0 || isClimax);
         placeNote(st, lane, 0, accent);
 
-        // Chords on beat downbeats and climax hits
         if (s === 0 && (b % 2 === 0 || isClimax)) {
           const opp = pickFreeLane(keyCount - 1 - lane, st);
           if (opp !== lane) placeNote(st, opp, 0, true);
@@ -214,6 +179,56 @@ export function generateChartFromAnalysis(
             const mid = pickFreeLane(Math.floor(keyCount / 2), st);
             if (mid !== lane && mid !== opp) placeNote(st, mid, 0, true);
           }
+        }
+      }
+    }
+  } else {
+    // EXPERT (Master Overdrive): relentless 16th streams, complex mirror trills, heavy 2-4 chords even outside climax
+    for (let b = 0; b < totalBeats; b++) {
+      const t = startBeat + b * beatMs;
+      const { energy, name } = getSectionEnergy(t);
+      const isClimax = name === 'climax';
+      const isBreak = name === 'break';
+
+      if (isBreak) {
+        // High-intensity 8th/16th arpeggio during breaks
+        for (let s = 0; s < 2; s++) {
+          const st = t + beatMs * s * 0.5;
+          const lane = pickFreeLane((b * 2 + s) % keyCount, st);
+          placeNote(st, lane, 0, s === 0);
+          if (s === 0 && b % 2 === 0) {
+            const opp = pickFreeLane(keyCount - 1 - lane, st);
+            if (opp !== lane) placeNote(st, opp, 0, true);
+          }
+        }
+        continue;
+      }
+
+      const subdiv = isClimax || energy > 0.52 || b % 2 === 0 ? 4 : 2;
+      const startL = (b + Math.floor(rand() * keyCount)) % keyCount;
+      for (let s = 0; s < subdiv; s++) {
+        const st = t + (beatMs * s) / subdiv;
+        const seqLane =
+          b % 2 === 0
+            ? (startL + s) % keyCount
+            : keyCount - 1 - ((startL + s) % keyCount);
+        const lane = pickFreeLane(seqLane, st);
+        placeNote(st, lane, 0, s === 0);
+
+        if (s === 0) {
+          const opp = pickFreeLane(keyCount - 1 - lane, st);
+          if (opp !== lane) placeNote(st, opp, 0, true);
+          if (isClimax && b % 2 === 0) {
+            const third = pickFreeLane((lane + 1) % keyCount, st);
+            if (third !== lane && third !== opp) placeNote(st, third, 0, true);
+          }
+          if (isClimax && b % 4 === 0 && keyCount >= 6) {
+            const fourth = pickFreeLane((opp + 1) % keyCount, st);
+            if (fourth !== lane && fourth !== opp) placeNote(st, fourth, 0, true);
+          }
+        } else if (s === 2 && (isClimax || energy > 0.72)) {
+          const pair = pickFreeLane((lane + 2) % keyCount, st);
+          if (pair !== lane) placeNote(st, pair, 0, true);
         }
       }
     }

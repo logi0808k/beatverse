@@ -32,10 +32,10 @@ const SUPPORTED_INLINE_AUDIO_MIMES = new Set([
 ]);
 
 const TARGET_DENSITY = {
-  easy: { min: 1.0, max: 2.2 },
-  normal: { min: 2.0, max: 3.6 },
-  hard: { min: 3.4, max: 5.6 },
-  expert: { min: 5.0, max: 8.4 },
+  easy: { min: 2.0, max: 3.6 },
+  normal: { min: 3.4, max: 5.8 },
+  hard: { min: 5.2, max: 8.6 },
+  expert: { min: 7.6, max: 13.0 },
 };
 
 export function normalizeAudioMimeType(mime) {
@@ -161,10 +161,10 @@ const CHUNK_NOTES_SCHEMA = {
 };
 
 const DIFFICULTY_GUIDE = {
-  easy: '느린 체감 속도, 적은 노트 밀도(1.0~2.2 노트/초), 단순하고 따라 치기 쉬운 패턴, 강박 위주 배치, 2개 초과 동시 입력 금지.',
-  normal: '일반적인 리듬게임 밀도(2.0~3.6 노트/초), 기본 계단/교대 패턴, 클라이맥스 및 스네어에서 간헐적 2동시 입력, 적절한 롱노트.',
-  hard: '역동적인 밀도(3.4~5.6 노트/초), 8분음표 싱코페이션과 짧은 16분음표 연타, 계단/미러 전환, 잦은 2동시 입력.',
-  expert: '고난도 밀도(5.0~8.4 노트/초), 복잡한 패턴 전환, 트릴 및 빠른 스트림, 최대 3~4동시 입력(키 수에 따라 조절).',
+  easy: '기존 보통급 이상 밀도(2.0~3.6 노트/초), 정박 중심의 경쾌한 계단·교대 패턴, 클라이맥스와 스네어에서 간헐적 2동시 입력 및 8분음표 픽업.',
+  normal: '기존 어려움급 밀도(3.4~5.8 노트/초), 역동적인 웨이브·계단, 8분음표 싱코페이션, 잦은 2동시 입력, 클라이맥스 짧은 16분음표 연타.',
+  hard: '기존 전문가급 고난도 밀도(5.2~8.6 노트/초), 고속 8분/16분음표 스트림, 트릴, 빠른 방향 전환, 지속적인 2~3동시 입력.',
+  expert: '초고난도 마스터 밀도(7.6~13.0 노트/초), 폭발적인 16분음표 풀스트림, 복합 계단·미러 트릴·고속 잭, 브레이크 구간에서도 끊임없는 아르페지오, 클라이맥스 2~4동시 입력.',
 };
 
 /**
@@ -339,12 +339,13 @@ function synthesizeWindowNotes({ analysis, keyCount, difficulty, windowStartMs, 
   const laneEnd = new Array(keyCount).fill(-9999);
   const notes = [];
 
+  const minLaneGap = difficulty === 'expert' ? 52 : difficulty === 'hard' ? 68 : 75;
   const pickLane = (pref, t) => {
     const base = ((pref % keyCount) + keyCount) % keyCount;
-    if (t >= laneEnd[base] + 75) return base;
+    if (t >= laneEnd[base] + minLaneGap) return base;
     for (let o = 1; o < keyCount; o++) {
       const alt = (base + o) % keyCount;
-      if (t >= laneEnd[alt] + 75) return alt;
+      if (t >= laneEnd[alt] + minLaneGap) return alt;
     }
     return -1;
   };
@@ -352,7 +353,7 @@ function synthesizeWindowNotes({ analysis, keyCount, difficulty, windowStartMs, 
   const push = (t, lane, dur = 0, accent = false) => {
     if (lane < 0 || lane >= keyCount) return;
     if (t < windowStartMs || t > windowEndMs - 150) return;
-    if (t < laneEnd[lane] + 75) return;
+    if (t < laneEnd[lane] + minLaneGap) return;
     const isHold = dur >= 180 && t + dur <= windowEndMs - 120;
     notes.push({
       lane,
@@ -372,11 +373,7 @@ function synthesizeWindowNotes({ analysis, keyCount, difficulty, windowStartMs, 
     const hasSnare = onsets.some((o) => o.band === 'snare' && Math.abs(o.timeMs - t) <= 75);
 
     if (difficulty === 'easy') {
-      if (i % 2 === 0 || (sec.energy > 0.72 && i % 4 === 3)) {
-        const lane = pickLane(prevLane + (rand() > 0.45 ? 1 : -1), t);
-        push(t, lane, i % 8 === 0 && sec.energy < 0.65 ? beatMs : 0, i % 4 === 0);
-      }
-    } else if (difficulty === 'normal') {
+      // Elevated to former NORMAL
       let next = prevLane + dir;
       if (next < 0 || next >= keyCount) {
         dir *= -1;
@@ -388,31 +385,58 @@ function synthesizeWindowNotes({ analysis, keyCount, difficulty, windowStartMs, 
         const opp = pickLane(keyCount - 1 - lane, t);
         if (opp !== lane) push(t, opp, 0, true);
       }
-      if ((sec.name === 'climax' || sec.energy > 0.6) && i % 2 === 1 && rand() < 0.5) {
+      if ((sec.name === 'climax' || sec.energy > 0.58) && i % 2 === 1 && rand() < 0.55) {
         const ht = t + beatMs * 0.5;
         push(ht, pickLane(prevLane + dir, ht), 0, false);
       }
-    } else if (difficulty === 'hard') {
+    } else if (difficulty === 'normal') {
+      // Elevated to former HARD
       const lane = pickLane(prevLane + dir, t);
       if (lane === 0 || lane === keyCount - 1) dir *= -1;
       push(t, lane, i % 8 === 0 && sec.energy < 0.7 ? beatMs * 0.75 : 0, i % 4 === 0 || hasSnare);
-      if (sec.name === 'climax' && i % 2 === 0) {
+      if ((sec.name === 'climax' && i % 2 === 0) || (hasSnare && rand() < 0.55)) {
         const opp = pickLane(keyCount - 1 - lane, t);
         if (opp !== lane) push(t, opp, 0, true);
       }
       const ht = t + beatMs * 0.5;
-      if (sec.energy > 0.4 || sec.name === 'climax') {
+      if (sec.energy > 0.38 || sec.name === 'climax') {
         push(ht, pickLane((lane + 1 + (i % 2)) % keyCount, ht), 0, false);
       }
-    } else {
-      const subdiv = sec.name === 'climax' ? 4 : 2;
+      if (sec.name === 'climax' && i % 4 === 3 && rand() < 0.65) {
+        push(t + beatMs * 0.25, pickLane((lane + 1) % keyCount, t + beatMs * 0.25), 0, false);
+        push(t + beatMs * 0.75, pickLane((lane + 2) % keyCount, t + beatMs * 0.75), 0, false);
+      }
+    } else if (difficulty === 'hard') {
+      // Elevated to former EXPERT
+      const subdiv = sec.name === 'climax' || sec.energy > 0.7 ? 4 : 2;
       for (let s = 0; s < subdiv; s++) {
         const st = t + (beatMs * s) / subdiv;
         const lane = pickLane(prevLane + (s % 2 === 0 ? 1 : 2), st);
         push(st, lane, 0, s === 0 && i % 2 === 0);
-        if (s === 0 && sec.name === 'climax' && i % 2 === 0) {
+        if (s === 0 && (sec.name === 'climax' || i % 2 === 0)) {
           const opp = pickLane(keyCount - 1 - lane, st);
           if (opp !== lane) push(st, opp, 0, true);
+        }
+      }
+    } else {
+      // EXPERT: Master Overdrive (16th streams, heavy 2-4 chords, mirror trills)
+      const subdiv = sec.name === 'break' ? 2 : sec.name === 'climax' || sec.energy > 0.5 || i % 2 === 0 ? 4 : 2;
+      const base = (i + Math.floor(rand() * keyCount)) % keyCount;
+      for (let s = 0; s < subdiv; s++) {
+        const st = t + (beatMs * s) / subdiv;
+        const seq = i % 2 === 0 ? (base + s) % keyCount : keyCount - 1 - ((base + s) % keyCount);
+        const lane = pickLane(seq, st);
+        push(st, lane, 0, s === 0);
+        if (s === 0) {
+          const opp = pickLane(keyCount - 1 - lane, st);
+          if (opp !== lane) push(st, opp, 0, true);
+          if (sec.name === 'climax' && i % 2 === 0) {
+            const third = pickLane((lane + 1) % keyCount, st);
+            if (third !== lane && third !== opp) push(st, third, 0, true);
+          }
+        } else if (s === 2 && (sec.name === 'climax' || sec.energy > 0.72)) {
+          const pair = pickLane((lane + 2) % keyCount, st);
+          if (pair !== lane) push(st, pair, 0, true);
         }
       }
     }

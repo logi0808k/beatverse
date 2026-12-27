@@ -36,7 +36,8 @@ function buildDeterministicNotes(
   const add = (timeMs: number, lane: number, dur = 0, accent = false) => {
     const l = ((lane % keyCount) + keyCount) % keyCount;
     if (timeMs < startMs || timeMs > endMs) return;
-    if (timeMs < laneEnd[l] + 70) return;
+    const minGap = difficulty === 'expert' ? 54 : difficulty === 'hard' ? 68 : 75;
+    if (timeMs < laneEnd[l] + minGap) return;
     const isHold = dur >= 180 && timeMs + dur < endMs;
     notes.push({
       id: `bi_${spec.id}_${difficulty}_${keyCount}_${Math.round(timeMs)}_${l}`,
@@ -56,43 +57,67 @@ function buildDeterministicNotes(
     const barPos = b % 4;
 
     if (difficulty === 'easy') {
-      if (barPos === 0 || (barPos === 2 && energy > 0.45)) {
-        const lane = Math.floor((b / 2) % keyCount);
-        add(t, lane, barPos === 0 && energy < 0.6 ? beatMs * 1.2 : 0, barPos === 0);
-      }
-    } else if (difficulty === 'normal') {
+      // EASY (elevated to former NORMAL): full quarter-beat flow, alternating climbs, climax doubles & 8th pickups
       const dir = b % 8 < 4 ? 1 : -1;
       const lane = (lastLane + dir + keyCount) % keyCount;
-      add(t, lane, barPos === 0 && energy < 0.55 ? beatMs * 1.25 : 0, barPos === 0 || barPos === 2);
+      add(t, lane, barPos === 0 && energy < 0.55 ? beatMs * 1.2 : 0, barPos === 0 || barPos === 2);
       if (energy > 0.72 && barPos === 2) {
         add(t, keyCount - 1 - lane, 0, true);
       }
-      if (energy > 0.68 && barPos % 2 === 1 && rand() < 0.48) {
+      if (energy > 0.65 && barPos % 2 === 1 && rand() < 0.55) {
         add(t + beatMs * 0.5, (lane + 1) % keyCount, 0, false);
       }
-    } else if (difficulty === 'hard') {
+    } else if (difficulty === 'normal') {
+      // NORMAL (elevated to former HARD): active stairs, syncopated 8ths, frequent 2-chords, climax 16th bursts
       const stair = b % (keyCount * 2 - 2);
       const l = stair < keyCount ? stair : keyCount * 2 - 2 - stair;
-      add(t, l, barPos === 0 && energy < 0.6 ? beatMs : 0, barPos === 0);
-      if ((barPos === 2 || barPos === 0) && energy > 0.65) {
+      add(t, l, barPos === 0 && energy < 0.58 ? beatMs : 0, barPos === 0);
+      if ((barPos === 2 || barPos === 0) && energy > 0.62) {
         add(t, keyCount - 1 - l, 0, true);
       }
-      if (energy > 0.42) {
+      if (energy > 0.38) {
         add(t + beatMs * 0.5, (l + 1 + (b % 2)) % keyCount, 0, false);
       }
-      if (energy > 0.85 && barPos === 3) {
+      if (energy > 0.8 && barPos === 3) {
         add(t + beatMs * 0.25, (l + 2) % keyCount, 0, false);
         add(t + beatMs * 0.75, (l + 3) % keyCount, 0, false);
       }
-    } else {
-      const steps = energy > 0.78 ? 4 : energy > 0.5 ? 2 : 2;
+    } else if (difficulty === 'hard') {
+      // HARD (elevated to former EXPERT): fast 8th/16th streams, alternating trills, frequent 2-3 chords
+      const steps = energy > 0.72 ? 4 : 2;
       const baseL = Math.floor(rand() * keyCount);
       for (let s = 0; s < steps; s++) {
         const st = t + (beatMs * s) / steps;
         const lane = s % 2 === 0 ? (baseL + s) % keyCount : keyCount - 1 - ((baseL + s) % keyCount);
         add(st, lane, 0, s === 0 && barPos % 2 === 0);
-        if (s === 0 && barPos % 2 === 0 && energy > 0.65) {
+        if (s === 0 && barPos % 2 === 0 && energy > 0.6) {
           add(st, keyCount - 1 - lane, 0, true);
+        }
+        if (s === 2 && energy > 0.85 && barPos === 2) {
+          add(st, (lane + 2) % keyCount, 0, true);
+        }
+      }
+    } else {
+      // EXPERT (Master Overdrive): relentless 16th streams, mirror trills, jack-chords, 2-4 simultaneous hits
+      const steps = energy > 0.48 ? 4 : 2;
+      const baseL = (b + Math.floor(rand() * keyCount)) % keyCount;
+      for (let s = 0; s < steps; s++) {
+        const st = t + (beatMs * s) / steps;
+        const wave = b % 2 === 0 ? (baseL + s) % keyCount : keyCount - 1 - ((baseL + s) % keyCount);
+        add(st, wave, 0, s === 0);
+
+        // Downbeat & offbeat heavy chord hits
+        if (s === 0 && energy > 0.45) {
+          const opp = keyCount - 1 - wave;
+          add(st, opp, 0, true);
+          if (energy > 0.82 && barPos % 2 === 0) {
+            add(st, (wave + 1) % keyCount, 0, true);
+          }
+          if (energy > 0.92 && barPos === 0 && keyCount >= 6) {
+            add(st, (opp + 1) % keyCount, 0, true);
+          }
+        } else if (s === 2 && energy > 0.72) {
+          add(st, (wave + 2) % keyCount, 0, barPos === 2);
         }
       }
     }
@@ -117,7 +142,7 @@ const SPECS: {
     featured: true,
     seed: 101,
     description: 'BEATVERSE 오리지널 신스웨이브 대표곡. 시원한 아르페지오와 안정적인 4비트 킥으로 입문자부터 고수까지 즐길 수 있습니다.',
-    ratings: { easy: 3, normal: 6, hard: 10, expert: 14 },
+    ratings: { easy: 6, normal: 10, hard: 14, expert: 18 },
     spec: {
       id: 'neon-horizon',
       bpm: 128,
@@ -142,7 +167,7 @@ const SPECS: {
   {
     seed: 202,
     description: '감성적인 코드 패드와 경쾌한 하이햇 바운스가 어우러진 퓨처 베이스 트랙입니다.',
-    ratings: { easy: 4, normal: 7, hard: 11, expert: 15 },
+    ratings: { easy: 7, normal: 11, hard: 15, expert: 19 },
     spec: {
       id: 'aurora-pulse',
       bpm: 140,
@@ -167,7 +192,7 @@ const SPECS: {
   {
     seed: 303,
     description: '강렬한 사이버펑크 베이스와 프리기안 스케일의 어두운 긴장감을 담은 챌린지 트랙입니다.',
-    ratings: { easy: 5, normal: 8, hard: 13, expert: 17 },
+    ratings: { easy: 8, normal: 12, hard: 16, expert: 20 },
     spec: {
       id: 'cyber-drift',
       bpm: 150,
@@ -192,7 +217,7 @@ const SPECS: {
   {
     seed: 404,
     description: '빠른 브레이크비트와 역동적인 리듬 전환이 매력적인 드럼 앤 베이스 트랙입니다.',
-    ratings: { easy: 5, normal: 9, hard: 14, expert: 18 },
+    ratings: { easy: 9, normal: 13, hard: 17, expert: 20 },
     spec: {
       id: 'quantum-rush',
       bpm: 172,

@@ -11,10 +11,10 @@
  */
 
 export const DIFFICULTY_DENSITY_BOUNDS = {
-  easy: { min: 0.4, max: 3.2, maxChord: 2, minSameLaneGapMs: 210, maxHoldMs: 5000 },
-  normal: { min: 1.0, max: 4.8, maxChord: 2, minSameLaneGapMs: 145, maxHoldMs: 6000 },
-  hard: { min: 2.0, max: 7.4, maxChord: 3, minSameLaneGapMs: 100, maxHoldMs: 6500 },
-  expert: { min: 3.2, max: 11.5, maxChord: 4, minSameLaneGapMs: 75, maxHoldMs: 7000 },
+  easy: { min: 1.0, max: 5.0, maxChord: 2, minSameLaneGapMs: 140, maxHoldMs: 5500 },
+  normal: { min: 2.0, max: 7.8, maxChord: 3, minSameLaneGapMs: 95, maxHoldMs: 6000 },
+  hard: { min: 3.2, max: 11.8, maxChord: 3, minSameLaneGapMs: 70, maxHoldMs: 6500 },
+  expert: { min: 4.8, max: 17.5, maxChord: 4, minSameLaneGapMs: 52, maxHoldMs: 7000 },
 };
 
 /**
