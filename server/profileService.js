@@ -209,11 +209,36 @@ export async function checkUsernameAvailability(
   }
 
   const escaped = escapeIlikeExact(clean);
-  const rows = await serviceRest(
-    `profiles?username=ilike.${encodeURIComponent(escaped)}&select=id,username&limit=20`,
-    {},
-    fetchImpl
-  );
+  let rows;
+  try {
+    rows = await serviceRest(
+      `profiles?username=ilike.${encodeURIComponent(escaped)}&select=id,username&limit=20`,
+      {},
+      fetchImpl
+    );
+  } catch (err) {
+    // If service_role lacks table GRANT (403 permission denied), try public anon read on profiles
+    const anonKey = cleanEnvSecret(process.env.VITE_SUPABASE_ANON_KEY);
+    const cfg = getSupabaseServerConfig();
+    if ((err?.status === 403 || err?.status === 401) && anonKey && cfg.url) {
+      const anonRes = await fetchImpl(
+        `${cfg.url}/rest/v1/profiles?username=ilike.${encodeURIComponent(escaped)}&select=id,username&limit=20`,
+        {
+          headers: {
+            apikey: anonKey,
+            Authorization: `Bearer ${anonKey}`,
+          },
+        }
+      );
+      if (anonRes.ok) {
+        rows = await anonRes.json().catch(() => []);
+      } else {
+        throw err;
+      }
+    } else {
+      throw err;
+    }
+  }
 
   const takenByOther = Array.isArray(rows)
     ? rows.some((row) => {
@@ -380,6 +405,14 @@ async function serviceRest(pathAndQuery, init = {}, fetchImpl = fetch) {
       const err = new Error('입력 값이 허용 범위를 벗어났습니다. 닉네임은 2~24자로 입력해 주세요.');
       err.status = 400;
       err.code = 'CONSTRAINT_VIOLATION';
+      throw err;
+    }
+    if (pgCode === '42501' || /permission denied/i.test(rawMsg)) {
+      const err = new Error(
+        `데이터베이스 권한 오류 (HTTP ${res.status}): ${String(rawMsg).slice(0, 180)}`
+      );
+      err.status = 403;
+      err.code = 'DB_PERMISSION_DENIED';
       throw err;
     }
     const err = new Error(`프로필 저장 오류 (HTTP ${res.status}): ${String(rawMsg).slice(0, 180)}`);

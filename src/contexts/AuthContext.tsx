@@ -85,8 +85,10 @@ function shouldFallbackToDirectSupabase(err: unknown): boolean {
     status === 503 ||
     status === 502 ||
     status === 404 ||
+    status === 403 ||
     code === 'SUPABASE_SERVER_UNCONFIGURED' ||
-    /Invalid path specified in request URL/i.test(msg)
+    code === 'DB_PERMISSION_DENIED' ||
+    /Invalid path specified in request URL|permission denied/i.test(msg)
   ) {
     return true;
   }

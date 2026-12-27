@@ -1452,3 +1452,15 @@ $$;
 
 revoke all on function public.check_email_registered(text) from public, anon, authenticated;
 grant execute on function public.check_email_registered(text) to service_role;
+
+
+-- >>> FILE: migrations\009_service_role_grants.sql <<<
+-- ============================================================================
+-- BEATVERSE Migration 009 — Explicit service_role Schema/Table/Function GRANTs
+-- ============================================================================
+
+grant usage on schema public to anon, authenticated, service_role;
+grant all privileges on all tables in schema public to service_role;
+grant all privileges on all sequences in schema public to service_role;
+grant execute on all functions in schema public to service_role;
+grant select on public.profiles to anon, authenticated;
