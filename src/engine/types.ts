@@ -1,0 +1,57 @@
+import type { Chart, ChartNote, ChartValidationReport, JudgementCounts, JudgementType } from '../types/game';
+
+export interface HudSnapshot {
+  timeMs: number;
+  durationMs: number;
+  score: number;
+  accuracy: number;
+  combo: number;
+  maxCombo: number;
+  lastJudgement: JudgementType | null;
+  lastJudgementSeq: number;
+  counts: JudgementCounts;
+  paused: boolean;
+  ended: boolean;
+  progressRatio: number;
+  milestone: number | null;
+  // Phase 2 real-time diagnostics
+  fps: number;
+  lastDeltaMs: number | null;
+  avgAbsErrorMs: number;
+  fastCount: number;
+  lateCount: number;
+  visibleNotes: number;
+  totalNotes: number;
+  activeHoldCount: number;
+}
+
+export interface EngineRunConfig {
+  chart: Chart;
+  audioOffsetMs: number;
+  judgeOffsetMs: number;
+  noteSpeed: number; // 1..5
+  scrollDirection: 'down' | 'up';
+  judgeLinePos: number; // 0.68..0.9
+  noteScale: number;
+  keyBindings: string[];
+  effectsEnabled: boolean;
+  showSyncDebug?: boolean;
+  windows: {
+    perfectMs: number;
+    goodMs: number;
+    offbeatMs: number;
+    missMs: number;
+  };
+  skins: {
+    note: string;
+    judgeLine: string;
+    laneBg: string;
+    judgeEffect: string;
+    comboEffect: string;
+    uiTheme: string;
+  };
+  getExternalTimeMs: () => number;
+  onHudUpdate: (snap: HudSnapshot) => void;
+  onJudgementSfx: (j: JudgementType) => void;
+  onFinish: (finalSnap: HudSnapshot, playedNotes: ChartNote[], report?: ChartValidationReport) => void;
+}

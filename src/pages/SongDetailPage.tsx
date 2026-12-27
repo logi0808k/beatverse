@@ -1,0 +1,459 @@
+import { useEffect, useState, type FormEvent } from 'react';
+import {
+  ArrowLeft,
+  Bookmark,
+  Clock,
+  Download,
+  Edit3,
+  Flag,
+  Heart,
+  History,
+  MessageSquare,
+  Music2,
+  Play,
+  Send,
+  Share2,
+  Trash2,
+  User,
+} from 'lucide-react';
+import { useAuth } from '../contexts/AuthContext';
+import { useToast } from '../contexts/ToastContext';
+import {
+  addComment,
+  deletePublishedChart,
+  fetchChartVersions,
+  fetchComments,
+  submitReport,
+} from '../services/repository';
+import { formatRelativeDate, formatTime } from '../lib/utils';
+import type { ChartVersionItem, CommentItem } from '../types/database';
+import type { Chart } from '../types/game';
+import { Button } from '../components/ui/Button';
+import { Card } from '../components/ui/Card';
+import { DifficultyBadge, SourceBadge } from '../components/ui/Badge';
+import { Modal } from '../components/ui/Modal';
+
+export function SongDetailPage({
+  chart,
+  siblingCharts,
+  liked,
+  favorited,
+  onToggleLike,
+  onToggleFavorite,
+  onSelectChart,
+  onPlay,
+  onEditInStudio,
+  onOpenCreator,
+  onBack,
+  onDeleted,
+}: {
+  chart: Chart;
+  siblingCharts: Chart[];
+  liked: boolean;
+  favorited: boolean;
+  onToggleLike: (chartId: string) => void;
+  onToggleFavorite: (chartId: string) => void;
+  onSelectChart: (c: Chart) => void;
+  onPlay: (c: Chart) => void;
+  onEditInStudio: (c: Chart) => void;
+  onOpenCreator?: (creatorId: string) => void;
+  onBack: () => void;
+  onDeleted: () => void;
+}) {
+  const { user, isConfigured, setAuthModalOpen } = useAuth();
+  const { pushToast } = useToast();
+
+  const [comments, setComments] = useState<CommentItem[]>([]);
+  const [versions, setVersions] = useState<ChartVersionItem[]>([]);
+  const [commentText, setCommentText] = useState('');
+  const [reportOpen, setReportOpen] = useState(false);
+  const [reportReason, setReportReason] = useState<
+    'inappropriate' | 'copyright' | 'broken_chart' | 'spam' | 'other'
+  >('broken_chart');
+  const [reportDetails, setReportDetails] = useState('');
+
+  const isOwner = Boolean(user && chart.creatorId === user.id);
+
+  useEffect(() => {
+    fetchComments(chart.id).then(setComments);
+    fetchChartVersions(chart.id).then(setVersions);
+  }, [chart.id]);
+
+  const handleCommentSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!commentText.trim()) return;
+    if (!user || !isConfigured) {
+      setAuthModalOpen(true);
+      return;
+    }
+    try {
+      await addComment(chart.id, user.id, commentText.trim());
+      setCommentText('');
+      const updated = await fetchComments(chart.id);
+      setComments(updated);
+      pushToast('success', '댓글이 등록되었습니다');
+    } catch (err) {
+      pushToast('error', '댓글 등록 실패', err instanceof Error ? err.message : undefined);
+    }
+  };
+
+  const handleReportSubmit = async () => {
+    if (!user || !isConfigured) {
+      setReportOpen(false);
+      setAuthModalOpen(true);
+      return;
+    }
+    try {
+      await submitReport(chart.id, user.id, reportReason, reportDetails);
+      setReportOpen(false);
+      setReportDetails('');
+      pushToast('success', '신고가 접수되었습니다', '운영팀이 검토 후 조치합니다.');
+    } catch (err) {
+      pushToast('error', '신고 접수 실패', err instanceof Error ? err.message : undefined);
+    }
+  };
+
+  const handleDelete = async () => {
+    if (!window.confirm('이 맵을 정말 삭제하시겠습니까?')) return;
+    try {
+      await deletePublishedChart(chart.id);
+      pushToast('success', '맵이 삭제되었습니다');
+      onDeleted();
+    } catch (err) {
+      pushToast('error', '삭제 실패', err instanceof Error ? err.message : undefined);
+    }
+  };
+
+  return (
+    <div className="space-y-6">
+      <Button variant="ghost" size="sm" icon={<ArrowLeft className="h-4 w-4" />} onClick={onBack}>
+        목록으로 돌아가기
+      </Button>
+
+      {/* Main Hero Detail */}
+      <Card className="overflow-hidden p-0">
+        <div className="grid lg:grid-cols-5">
+          <div className="relative min-h-[240px] bg-black/40 lg:col-span-2">
+            {chart.thumbnailUrl && (
+              <img
+                src={chart.thumbnailUrl}
+                alt={chart.title}
+                className="h-full w-full object-cover"
+              />
+            )}
+            <div className="absolute inset-0 bg-gradient-to-t from-[#0B0B12] via-transparent to-transparent" />
+          </div>
+
+          <div className="flex flex-col justify-between p-6 sm:p-8 lg:col-span-3">
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <DifficultyBadge difficulty={chart.difficulty} rating={chart.levelRating} />
+                <span className="rounded-lg bg-[var(--bv-secondary-soft)] px-2.5 py-0.5 font-display text-xs font-bold text-[var(--bv-secondary)]">
+                  {chart.keyCount}K
+                </span>
+                <SourceBadge source={chart.source} />
+                <span className="rounded-lg bg-white/6 px-2 py-0.5 text-[11px] text-[var(--bv-text-subtle)]">
+                  v{chart.version}
+                </span>
+              </div>
+
+              <div>
+                <h1 className="text-3xl font-black text-[var(--bv-text)]">{chart.title}</h1>
+                <p className="mt-1 flex flex-wrap items-center gap-2 text-sm text-[var(--bv-text-muted)]">
+                  <Music2 className="h-4 w-4 text-[var(--bv-primary)]" />
+                  <span>{chart.song?.artist || 'BEATVERSE Artist'}</span>
+                  <span>·</span>
+                  <User className="h-4 w-4 text-[var(--bv-secondary)]" />
+                  {onOpenCreator && !chart.isBuiltin ? (
+                    <button
+                      type="button"
+                      onClick={() => onOpenCreator(chart.creatorId)}
+                      className="font-semibold text-[var(--bv-secondary)] hover:underline"
+                    >
+                      제작자 {chart.creatorName}
+                    </button>
+                  ) : (
+                    <span>제작자 {chart.creatorName}</span>
+                  )}
+                </p>
+              </div>
+
+              <p className="text-sm leading-relaxed text-[var(--bv-text-muted)]">
+                {chart.description || '설명 정보가 없습니다.'}
+              </p>
+
+              <div className="grid grid-cols-2 gap-3 rounded-2xl bg-[var(--bv-bg-elevated)] p-4 text-xs sm:grid-cols-4">
+                <div>
+                  <div className="text-[var(--bv-text-subtle)]">곡 길이</div>
+                  <div className="mt-0.5 flex items-center gap-1 font-display text-sm font-bold text-[var(--bv-text)]">
+                    <Clock className="h-3.5 w-3.5" />
+                    {formatTime(chart.endTimeSec - chart.startTimeSec)}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[var(--bv-text-subtle)]">BPM</div>
+                  <div className="mt-0.5 font-display text-sm font-bold text-[#00D9FF]">
+                    {chart.bpm}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[var(--bv-text-subtle)]">노트 개수</div>
+                  <div className="mt-0.5 font-display text-sm font-bold text-[var(--bv-text)]">
+                    {chart.noteCount}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[var(--bv-text-subtle)]">플레이 / 좋아요</div>
+                  <div className="mt-0.5 font-display text-sm font-bold text-[#C1A3FF]">
+                    {chart.playCount} / {chart.likeCount + (liked && chart.isBuiltin ? 1 : 0)}
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div className="mt-6 flex flex-wrap items-center gap-2.5">
+              <Button
+                size="lg"
+                icon={<Play className="h-5 w-5 fill-current" />}
+                onClick={() => onPlay(chart)}
+              >
+                플레이 시작
+              </Button>
+              <Button
+                size="md"
+                variant={liked ? 'danger' : 'secondary'}
+                icon={<Heart className={`h-4 w-4 ${liked ? 'fill-current' : ''}`} />}
+                onClick={() => onToggleLike(chart.id)}
+              >
+                좋아요
+              </Button>
+              <Button
+                size="md"
+                variant={favorited ? 'outline' : 'secondary'}
+                icon={<Bookmark className={`h-4 w-4 ${favorited ? 'fill-current' : ''}`} />}
+                onClick={() => onToggleFavorite(chart.id)}
+              >
+                즐겨찾기
+              </Button>
+              <Button
+                size="md"
+                variant="ghost"
+                icon={<Edit3 className="h-4 w-4" />}
+                onClick={() => onEditInStudio(chart)}
+              >
+                스튜디오에서 열기
+              </Button>
+              <Button
+                size="icon"
+                variant="secondary"
+                aria-label="공유 링크 복사"
+                title="맵 공유 링크 복사"
+                onClick={() => {
+                  const shareUrl = `${window.location.origin}/#/song/${encodeURIComponent(chart.id)}`;
+                  navigator.clipboard
+                    ?.writeText(shareUrl)
+                    .then(() => pushToast('success', '공유 링크 복사됨', shareUrl))
+                    .catch(() => pushToast('info', '공유 링크', shareUrl));
+                }}
+              >
+                <Share2 className="h-4 w-4" />
+              </Button>
+              <Button
+                size="icon"
+                variant="secondary"
+                aria-label="채보 JSON 다운로드"
+                title="채보 JSON 다운로드"
+                onClick={() => {
+                  const blob = new Blob([JSON.stringify(chart, null, 2)], {
+                    type: 'application/json',
+                  });
+                  const url = URL.createObjectURL(blob);
+                  const a = document.createElement('a');
+                  a.href = url;
+                  a.download = `${chart.title.replace(/[^a-zA-Z0-9가-힣_-]/g, '_') || 'beatverse_chart'}.json`;
+                  a.click();
+                  URL.revokeObjectURL(url);
+                  pushToast('success', 'JSON 다운로드 완료');
+                }}
+              >
+                <Download className="h-4 w-4" />
+              </Button>
+              <Button
+                size="icon"
+                variant="ghost"
+                aria-label="신고"
+                onClick={() => setReportOpen(true)}
+              >
+                <Flag className="h-4 w-4" />
+              </Button>
+              {isOwner && (
+                <Button size="icon" variant="danger" aria-label="맵 삭제" onClick={handleDelete}>
+                  <Trash2 className="h-4 w-4" />
+                </Button>
+              )}
+            </div>
+          </div>
+        </div>
+      </Card>
+
+      {/* Other difficulties / key modes for same song */}
+      {siblingCharts.length > 1 && (
+        <section className="space-y-3">
+          <h2 className="text-base font-bold text-[var(--bv-text)]">이 곡의 다른 난이도 · 키 모드</h2>
+          <div className="flex flex-wrap gap-2.5">
+            {siblingCharts.map((s) => {
+              const active = s.id === chart.id;
+              return (
+                <button
+                  key={s.id}
+                  type="button"
+                  onClick={() => onSelectChart(s)}
+                  className={`flex items-center gap-2 rounded-xl border px-3.5 py-2 text-xs transition ${
+                    active
+                      ? 'border-[var(--bv-primary)] bg-[var(--bv-primary-soft)] shadow-md'
+                      : 'border-[var(--bv-border)] bg-[var(--bv-panel)] hover:border-white/25'
+                  }`}
+                >
+                  <DifficultyBadge difficulty={s.difficulty} rating={s.levelRating} />
+                  <span className="font-display font-bold text-[var(--bv-secondary)]">
+                    {s.keyCount}K
+                  </span>
+                  <span className="text-[var(--bv-text-subtle)]">{s.noteCount} 노트</span>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {/* Comments & Version History */}
+      <div className="grid gap-6 lg:grid-cols-3">
+        <Card className="space-y-4 p-5 lg:col-span-2">
+          <h2 className="flex items-center gap-2 text-base font-bold text-[var(--bv-text)]">
+            <MessageSquare className="h-4 w-4 text-[var(--bv-primary)]" />
+            댓글 ({comments.length})
+          </h2>
+
+          <form onSubmit={handleCommentSubmit} className="flex gap-2">
+            <input
+              value={commentText}
+              onChange={(e) => setCommentText(e.target.value)}
+              placeholder={
+                isConfigured && !chart.isBuiltin
+                  ? '채보에 대한 감상이나 피드백을 남겨보세요...'
+                  : 'Supabase에 게시된 커뮤니티 맵에서 댓글을 작성할 수 있습니다.'
+              }
+              className="flex-1 rounded-xl border border-[var(--bv-border)] bg-[var(--bv-bg-elevated)] px-3.5 py-2 text-sm text-[var(--bv-text)] outline-none focus:border-[var(--bv-primary)]"
+            />
+            <Button type="submit" icon={<Send className="h-4 w-4" />}>
+              등록
+            </Button>
+          </form>
+
+          {comments.length === 0 ? (
+            <p className="py-4 text-center text-xs text-[var(--bv-text-subtle)]">
+              {chart.isBuiltin || !isConfigured
+                ? '공식 내장 곡 또는 Supabase 미연결 상태에서는 실시간 댓글 DB가 비활성화됩니다.'
+                : '첫 번째 댓글을 남겨보세요!'}
+            </p>
+          ) : (
+            <div className="space-y-3">
+              {comments.map((cm) => (
+                <div
+                  key={cm.id}
+                  className="rounded-xl border border-[var(--bv-border)] bg-[var(--bv-bg-elevated)] p-3.5"
+                >
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-bold text-[var(--bv-text)]">{cm.username}</span>
+                    <span className="text-[var(--bv-text-subtle)]">
+                      {formatRelativeDate(cm.createdAt)}
+                    </span>
+                  </div>
+                  <p className="mt-1.5 text-sm text-[var(--bv-text-muted)]">{cm.content}</p>
+                </div>
+              ))}
+            </div>
+          )}
+        </Card>
+
+        <Card className="space-y-3 p-5">
+          <h2 className="flex items-center gap-2 text-base font-bold text-[var(--bv-text)]">
+            <History className="h-4 w-4 text-[var(--bv-secondary)]" />
+            버전 기록
+          </h2>
+          {versions.length === 0 ? (
+            <div className="rounded-xl bg-[var(--bv-bg-elevated)] p-3 text-xs text-[var(--bv-text-muted)]">
+              <div className="font-display font-bold text-[var(--bv-text)]">v{chart.version}</div>
+              <p className="mt-1">현재 버전 · {chart.noteCount} 노트</p>
+            </div>
+          ) : (
+            <div className="space-y-2">
+              {versions.map((v) => (
+                <div
+                  key={v.id}
+                  className="rounded-xl bg-[var(--bv-bg-elevated)] p-3 text-xs"
+                >
+                  <div className="flex justify-between">
+                    <span className="font-display font-bold text-[var(--bv-secondary)]">
+                      v{v.version}
+                    </span>
+                    <span className="text-[var(--bv-text-subtle)]">
+                      {formatRelativeDate(v.createdAt)}
+                    </span>
+                  </div>
+                  <p className="mt-1 text-[var(--bv-text)]">{v.summary}</p>
+                  <p className="mt-0.5 text-[10px] text-[var(--bv-text-subtle)]">
+                    노트 {v.noteCount}개
+                  </p>
+                </div>
+              ))}
+            </div>
+          )}
+        </Card>
+      </div>
+
+      {/* Report Modal */}
+      <Modal
+        open={reportOpen}
+        onClose={() => setReportOpen(false)}
+        title="맵 신고"
+        subtitle="부적절한 콘텐츠 또는 플레이 불가능한 맵을 신고합니다."
+      >
+        <div className="space-y-4 text-xs">
+          <label className="block space-y-1">
+            <span className="text-[var(--bv-text-muted)]">신고 사유</span>
+            <select
+              value={reportReason}
+              onChange={(e) => setReportReason(e.target.value as typeof reportReason)}
+              className="w-full rounded-xl border border-[var(--bv-border)] bg-[var(--bv-bg-elevated)] px-3 py-2 text-sm text-[var(--bv-text)] outline-none"
+            >
+              <option value="broken_chart">채보 오류 / 플레이 불가</option>
+              <option value="inappropriate">부적절한 콘텐츠</option>
+              <option value="copyright">저작권 문제</option>
+              <option value="spam">스팸 / 도배</option>
+              <option value="other">기타</option>
+            </select>
+          </label>
+          <label className="block space-y-1">
+            <span className="text-[var(--bv-text-muted)]">상세 내용</span>
+            <textarea
+              rows={3}
+              value={reportDetails}
+              onChange={(e) => setReportDetails(e.target.value)}
+              placeholder="문제 구간이나 상세 사유를 작성해 주세요."
+              className="w-full rounded-xl border border-[var(--bv-border)] bg-[var(--bv-bg-elevated)] px-3 py-2 text-sm text-[var(--bv-text)] outline-none"
+            />
+          </label>
+          <div className="flex justify-end gap-2">
+            <Button variant="secondary" onClick={() => setReportOpen(false)}>
+              취소
+            </Button>
+            <Button variant="danger" onClick={handleReportSubmit}>
+              신고 접수
+            </Button>
+          </div>
+        </div>
+      </Modal>
+    </div>
+  );
+}

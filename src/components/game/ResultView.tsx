@@ -1,0 +1,316 @@
+import { useEffect, useState } from 'react';
+import { motion } from 'framer-motion';
+import { Award, CheckCircle2, Home, RotateCcw, ShieldCheck, Sparkles, Trophy, XCircle } from 'lucide-react';
+import { ACHIEVEMENTS } from '../../lib/achievements';
+import { getLevelStateFromTotalXp } from '../../lib/progression';
+import { getSkinById } from '../../lib/skins';
+import { formatNumber } from '../../lib/utils';
+import type { PlayResult } from '../../types/game';
+import { Button } from '../ui/Button';
+import { DifficultyBadge } from '../ui/Badge';
+import { ProgressBar } from '../ui/ProgressBar';
+import { PostPlayFeedbackCard } from '../beta/PostPlayFeedbackCard';
+
+export function ResultView({
+  result,
+  totalXpAfter,
+  onRetry,
+  onBackHome,
+}: {
+  result: PlayResult;
+  totalXpAfter: number;
+  onRetry: () => void;
+  onBackHome: () => void;
+}) {
+  const [displayScore, setDisplayScore] = useState(0);
+  const [displayAcc, setDisplayAcc] = useState(0);
+
+  // Smooth counting animation for final score & accuracy
+  useEffect(() => {
+    const start = performance.now();
+    const duration = 950;
+    let raf = 0;
+    const step = (now: number) => {
+      const p = Math.min(1, (now - start) / duration);
+      const ease = 1 - Math.pow(1 - p, 3);
+      setDisplayScore(Math.round(result.score * ease));
+      setDisplayAcc(Math.round(result.accuracy * ease * 100) / 100);
+      if (p < 1) raf = requestAnimationFrame(step);
+    };
+    raf = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(raf);
+  }, [result.score, result.accuracy]);
+
+  const lvlState = getLevelStateFromTotalXp(totalXpAfter);
+  const leveledUp = result.levelAfter > result.levelBefore;
+
+  const gradeColor =
+    result.grade === 'S+'
+      ? '#FFE066'
+      : result.grade === 'S'
+        ? '#00D9FF'
+        : result.grade === 'A'
+          ? '#9B6CFF'
+          : result.grade === 'B'
+            ? '#2DE0A0'
+            : result.grade === 'C'
+              ? '#FFBE3B'
+              : '#FF4F7D';
+
+  const diffFromBest =
+    result.previousBestScore !== null ? result.score - result.previousBestScore : null;
+
+  return (
+    <div className="fixed inset-0 z-50 overflow-y-auto bg-[#0B0B12]/96 px-4 py-8 backdrop-blur-xl">
+      <div className="mx-auto max-w-3xl space-y-6">
+        {/* Level-Up Celebration Banner */}
+        {leveledUp && (
+          <motion.div
+            initial={{ opacity: 0, scale: 0.9, y: -16 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            className="bv-gradient-bg relative overflow-hidden rounded-3xl p-5 text-center shadow-[var(--bv-glow-primary)]"
+          >
+            <div className="relative z-10 flex flex-col items-center gap-1">
+              <div className="flex items-center gap-2 text-xs font-bold tracking-widest text-white/90">
+                <Sparkles className="h-4 w-4" /> LEVEL UP CELEBRATION <Sparkles className="h-4 w-4" />
+              </div>
+              <div className="font-display text-3xl font-black text-white">
+                Lv.{result.levelBefore} → Lv.{result.levelAfter}
+              </div>
+              {result.unlockedSkins.length > 0 && (
+                <p className="mt-1 text-xs font-semibold text-white/95">
+                  신규 스킨 해금: {result.unlockedSkins.map((id) => getSkinById(id).name).join(', ')}
+                </p>
+              )}
+            </div>
+          </motion.div>
+        )}
+
+        {/* Main Result Card */}
+        <motion.div
+          initial={{ opacity: 0, y: 20 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="bv-panel overflow-hidden p-6 sm:p-8"
+        >
+          {/* Header */}
+          <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[var(--bv-border)] pb-5">
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                {result.cleared ? (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-[#2DE0A0]/15 px-3 py-1 text-xs font-bold text-[#2DE0A0]">
+                    <CheckCircle2 className="h-3.5 w-3.5" /> CLEAR
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-[#FF4F7D]/15 px-3 py-1 text-xs font-bold text-[#FF4F7D]">
+                    <XCircle className="h-3.5 w-3.5" /> FAILED
+                  </span>
+                )}
+                {result.allPerfect && (
+                  <span className="rounded-full bg-[#FFE066]/20 px-3 py-1 font-display text-xs font-extrabold text-[#FFE066]">
+                    ALL PERFECT
+                  </span>
+                )}
+                {result.fullCombo && !result.allPerfect && (
+                  <span className="rounded-full bg-[#00D9FF]/20 px-3 py-1 font-display text-xs font-extrabold text-[#00D9FF]">
+                    FULL COMBO
+                  </span>
+                )}
+                <DifficultyBadge difficulty={result.difficulty} />
+                <span className="font-display text-xs font-bold text-[var(--bv-text-muted)]">
+                  {result.keyCount}K
+                </span>
+              </div>
+              <h1 className="mt-2.5 text-2xl font-extrabold text-[var(--bv-text)]">
+                {result.chartTitle}
+              </h1>
+              <p className="text-sm text-[var(--bv-text-muted)]">{result.artist}</p>
+            </div>
+
+            <motion.div
+              initial={{ scale: 0.5, rotate: -8 }}
+              animate={{ scale: 1, rotate: 0 }}
+              transition={{ type: 'spring', stiffness: 320, damping: 18, delay: 0.15 }}
+              className="flex h-20 w-20 items-center justify-center rounded-2xl border-2 font-display text-4xl font-black"
+              style={{
+                borderColor: gradeColor,
+                color: gradeColor,
+                boxShadow: `0 0 28px ${gradeColor}44`,
+                backgroundColor: `${gradeColor}14`,
+              }}
+            >
+              {result.grade}
+            </motion.div>
+          </div>
+
+          {/* Primary KPIs */}
+          <div className="mt-6 grid gap-4 sm:grid-cols-3">
+            <div className="rounded-2xl bg-black/30 p-4">
+              <div className="text-xs text-[var(--bv-text-muted)]">최종 점수</div>
+              <div className="mt-1 font-display text-3xl font-extrabold text-[var(--bv-text)]">
+                {formatNumber(displayScore)}
+              </div>
+              <div className="mt-1 text-[11px]">
+                {result.isNewBest ? (
+                  <span className="font-bold text-[#FFE066]">NEW BEST RECORD!</span>
+                ) : diffFromBest !== null ? (
+                  <span className="text-[var(--bv-text-subtle)]">
+                    이전 최고 대비 {diffFromBest >= 0 ? `+${formatNumber(diffFromBest)}` : formatNumber(diffFromBest)}
+                  </span>
+                ) : null}
+              </div>
+            </div>
+
+            <div className="rounded-2xl bg-black/30 p-4">
+              <div className="text-xs text-[var(--bv-text-muted)]">정확도</div>
+              <div className="mt-1 font-display text-3xl font-extrabold text-[#00D9FF]">
+                {displayAcc.toFixed(2)}%
+              </div>
+              <div className="mt-1 text-[11px] text-[var(--bv-text-subtle)]">
+                판정 총 {result.totalJudgements}회
+              </div>
+            </div>
+
+            <div className="rounded-2xl bg-black/30 p-4">
+              <div className="text-xs text-[var(--bv-text-muted)]">최고 콤보</div>
+              <div className="mt-1 font-display text-3xl font-extrabold text-[#C1A3FF]">
+                {result.maxCombo}
+              </div>
+              <div className="mt-1 text-[11px] text-[var(--bv-text-subtle)]">
+                {result.fullCombo ? 'MISS 없이 완벽 완주!' : `MISS ${result.counts.MISS}회`}
+                {typeof result.avgAbsErrorMs === 'number' && result.avgAbsErrorMs > 0 && (
+                  <span> · 평균 오차 {result.avgAbsErrorMs.toFixed(1)}ms</span>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {(typeof result.fastCount === 'number' || typeof result.lateCount === 'number') && (
+            <div className="mt-3 flex items-center justify-center gap-4 text-[11px] text-[var(--bv-text-muted)]">
+              <span>
+                FAST <strong className="font-display text-[#00D9FF]">{result.fastCount ?? 0}</strong>
+              </span>
+              <span className="h-3 w-px bg-white/15" />
+              <span>
+                LATE <strong className="font-display text-[#FFBE3B]">{result.lateCount ?? 0}</strong>
+              </span>
+              {typeof result.avgAbsErrorMs === 'number' && (
+                <>
+                  <span className="h-3 w-px bg-white/15" />
+                  <span>
+                    평균 타이밍 오차{' '}
+                    <strong className="font-display text-[var(--bv-text)]">
+                      {result.avgAbsErrorMs.toFixed(1)}ms
+                    </strong>
+                  </span>
+                </>
+              )}
+            </div>
+          )}
+
+          {/* Judgement Breakdown */}
+          <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
+            {[
+              { label: 'PERFECT', val: result.counts.PERFECT, color: '#00D9FF', weight: '100%' },
+              { label: 'GOOD', val: result.counts.GOOD, color: '#2DE0A0', weight: '70%' },
+              { label: 'OFFBEAT', val: result.counts.OFFBEAT, color: '#FFBE3B', weight: '30%' },
+              { label: 'MISS', val: result.counts.MISS, color: '#FF4F7D', weight: '0%' },
+            ].map((row) => (
+              <div
+                key={row.label}
+                className="rounded-2xl border border-white/6 bg-[var(--bv-bg-elevated)] p-3.5 text-center"
+              >
+                <div className="font-display text-[11px] font-bold" style={{ color: row.color }}>
+                  {row.label}
+                </div>
+                <div className="mt-1 font-display text-2xl font-extrabold text-[var(--bv-text)]">
+                  {row.val}
+                </div>
+                <div className="text-[10px] text-[var(--bv-text-subtle)]">가중치 {row.weight}</div>
+              </div>
+            ))}
+          </div>
+
+          {/* XP & Level Progression */}
+          <div className="mt-6 rounded-2xl border border-[var(--bv-border)] bg-[var(--bv-bg-elevated)] p-5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Trophy className="h-4 w-4 text-[#9B6CFF]" />
+                <span className="text-sm font-bold text-[var(--bv-text)]">
+                  경험치 획득{' '}
+                  <span className="font-display text-[#00D9FF]">+{result.xpEarned} XP</span>
+                </span>
+              </div>
+              <span className="inline-flex items-center gap-1 rounded-lg bg-white/6 px-2 py-0.5 text-[10px] font-medium text-[var(--bv-text-muted)]">
+                <ShieldCheck className="h-3 w-3 text-[#2DE0A0]" />
+                {result.verifiedByServer ? '서버 검증 기록 (Supabase)' : '로컬 체험 기록'}
+              </span>
+            </div>
+
+            <div className="mt-3 flex flex-wrap gap-2">
+              {result.xpBreakdown.map((b, i) => (
+                <span
+                  key={i}
+                  className="rounded-lg bg-white/5 px-2.5 py-1 text-[11px] text-[var(--bv-text-muted)]"
+                >
+                  {b.label}{' '}
+                  <strong className={b.amount >= 0 ? 'text-[#2DE0A0]' : 'text-[#FF4F7D]'}>
+                    {b.amount >= 0 ? `+${b.amount}` : b.amount}
+                  </strong>
+                </span>
+              ))}
+            </div>
+
+            <div className="mt-4 space-y-1.5">
+              <div className="flex justify-between text-xs">
+                <span className="font-display font-bold text-[var(--bv-text)]">
+                  Lv.{lvlState.level}
+                </span>
+                <span className="text-[var(--bv-text-muted)]">
+                  {formatNumber(lvlState.currentXp)} / {formatNumber(lvlState.xpToNextLevel)} XP
+                </span>
+              </div>
+              <ProgressBar value={lvlState.currentXp} max={lvlState.xpToNextLevel} heightClass="h-2.5" />
+            </div>
+
+            {result.unlockedAchievements.length > 0 && (
+              <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-[var(--bv-border)] pt-3">
+                <Award className="h-4 w-4 text-[#FFE066]" />
+                <span className="text-xs font-semibold text-[#FFE066]">신규 업적 달성:</span>
+                {result.unlockedAchievements.map((id) => {
+                  const def = ACHIEVEMENTS.find((a) => a.id === id);
+                  return (
+                    <span
+                      key={id}
+                      className="rounded-lg border border-[#FFE066]/35 bg-[#FFE066]/12 px-2 py-0.5 text-xs font-semibold text-[#FFE066]"
+                    >
+                      {def?.title || id}
+                    </span>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* Open Beta Post-Play Feedback */}
+          <PostPlayFeedbackCard result={result} />
+
+          {/* Actions */}
+          <div className="mt-6 flex flex-col gap-3 sm:flex-row">
+            <Button size="lg" className="flex-1" icon={<RotateCcw className="h-4 w-4" />} onClick={onRetry}>
+              다시 플레이
+            </Button>
+            <Button
+              size="lg"
+              variant="secondary"
+              className="flex-1"
+              icon={<Home className="h-4 w-4" />}
+              onClick={onBackHome}
+            >
+              허브로 돌아가기
+            </Button>
+          </div>
+        </motion.div>
+      </div>
+    </div>
+  );
+}

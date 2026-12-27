@@ -1,0 +1,213 @@
+import { DEFAULT_KEY_BINDINGS } from '../data/keyLayouts';
+import {
+  DEFAULT_JUDGEMENT_WINDOWS,
+  type Chart,
+  type GameSettings,
+  type PlayResult,
+} from '../types/game';
+
+import type { PvpLocalRecord } from '../types/pvp';
+
+const KEYS = {
+  settings: 'beatverse.settings.v1',
+  drafts: 'beatverse.drafts.v1',
+  localRecords: 'beatverse.localRecords.v1',
+  localAchievements: 'beatverse.localAchievements.v1',
+  localFavorites: 'beatverse.localFavorites.v1',
+  localLikes: 'beatverse.localLikes.v1',
+  localTotalXp: 'beatverse.localTotalXp.v1',
+  localCumulativeCombo: 'beatverse.localCumulativeCombo.v1',
+  betaNoticeAck: 'beatverse.betaNoticeAck.v1',
+  submittedFeedback: 'beatverse.submittedFeedback.v1',
+  pvpHistory: 'beatverse.pvpHistory.v1',
+} as const;
+
+export const DEFAULT_SETTINGS: GameSettings = {
+  keyCount: 4,
+  keyBindings: {
+    4: [...DEFAULT_KEY_BINDINGS[4]],
+    6: [...DEFAULT_KEY_BINDINGS[6]],
+    7: [...DEFAULT_KEY_BINDINGS[7]],
+    8: [...DEFAULT_KEY_BINDINGS[8]],
+  },
+  noteSpeed: 2.6,
+  scrollDirection: 'down',
+  judgeLinePos: 0.82,
+  noteScale: 1.0,
+  showVideo: true,
+  videoDim: 0.58,
+  videoScale: 1.0,
+  videoOffsetY: 0,
+  effectsEnabled: true,
+  animationsEnabled: true,
+  musicVolume: 0.72,
+  sfxVolume: 0.55,
+  audioOffsetMs: 0,
+  judgeOffsetMs: 0,
+  judgementWindows: { ...DEFAULT_JUDGEMENT_WINDOWS },
+  theme: 'dark',
+  uiScale: 1.0,
+  stageAspect: 'auto',
+  equippedSkins: {
+    note: 'default',
+    judgeLine: 'default',
+    laneBg: 'default',
+    judgeEffect: 'default',
+    comboEffect: 'default',
+    uiTheme: 'default',
+  },
+};
+
+function readJson<T>(key: string, fallback: T): T {
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return fallback;
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+function writeJson<T>(key: string, value: T): boolean {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function hasSeenBetaNotice(): boolean {
+  return readJson<boolean>(KEYS.betaNoticeAck, false);
+}
+
+export function markBetaNoticeSeen(): void {
+  writeJson(KEYS.betaNoticeAck, true);
+}
+
+export function hasSubmittedFeedback(playSessionId: string): boolean {
+  const list = readJson<string[]>(KEYS.submittedFeedback, []);
+  return list.includes(playSessionId);
+}
+
+export function markFeedbackSubmitted(playSessionId: string): void {
+  const list = readJson<string[]>(KEYS.submittedFeedback, []);
+  if (!list.includes(playSessionId)) {
+    writeJson(KEYS.submittedFeedback, [playSessionId, ...list].slice(0, 150));
+  }
+}
+
+export function loadPvpHistory(): PvpLocalRecord[] {
+  return readJson<PvpLocalRecord[]>(KEYS.pvpHistory, []);
+}
+
+export function appendPvpHistory(record: PvpLocalRecord): PvpLocalRecord[] {
+  const existing = loadPvpHistory().filter((r) => r.matchId !== record.matchId);
+  const next = [record, ...existing].slice(0, 80);
+  writeJson(KEYS.pvpHistory, next);
+  return next;
+}
+
+export function loadLocalSettings(): GameSettings {
+  const saved = readJson<Partial<GameSettings>>(KEYS.settings, {});
+  return {
+    ...DEFAULT_SETTINGS,
+    ...saved,
+    keyBindings: {
+      ...DEFAULT_SETTINGS.keyBindings,
+      ...(saved.keyBindings ?? {}),
+    },
+    judgementWindows: {
+      ...DEFAULT_SETTINGS.judgementWindows,
+      ...(saved.judgementWindows ?? {}),
+    },
+    equippedSkins: {
+      ...DEFAULT_SETTINGS.equippedSkins,
+      ...(saved.equippedSkins ?? {}),
+    },
+  };
+}
+
+export function saveLocalSettings(settings: GameSettings): void {
+  writeJson(KEYS.settings, settings);
+}
+
+export function loadDraftCharts(): Chart[] {
+  return readJson<Chart[]>(KEYS.drafts, []);
+}
+
+export function saveDraftChart(chart: Chart): Chart[] {
+  const list = loadDraftCharts();
+  const idx = list.findIndex((c) => c.id === chart.id);
+  const next = { ...chart, updatedAt: new Date().toISOString() };
+  if (idx >= 0) list[idx] = next;
+  else list.unshift(next);
+  writeJson(KEYS.drafts, list);
+  return list;
+}
+
+export function deleteDraftChart(chartId: string): Chart[] {
+  const next = loadDraftCharts().filter((c) => c.id !== chartId);
+  writeJson(KEYS.drafts, next);
+  return next;
+}
+
+export function loadLocalRecords(): PlayResult[] {
+  return readJson<PlayResult[]>(KEYS.localRecords, []);
+}
+
+export function appendLocalRecord(record: PlayResult): PlayResult[] {
+  const list = [record, ...loadLocalRecords()].slice(0, 200);
+  writeJson(KEYS.localRecords, list);
+  return list;
+}
+
+export function loadLocalTotalXp(): number {
+  return readJson<number>(KEYS.localTotalXp, 0);
+}
+
+export function saveLocalTotalXp(xp: number): void {
+  writeJson(KEYS.localTotalXp, Math.max(0, Math.floor(xp)));
+}
+
+export function loadLocalAchievements(): string[] {
+  return readJson<string[]>(KEYS.localAchievements, []);
+}
+
+export function saveLocalAchievements(ids: string[]): void {
+  writeJson(KEYS.localAchievements, Array.from(new Set(ids)));
+}
+
+export function loadLocalCumulativeCombo(): number {
+  return readJson<number>(KEYS.localCumulativeCombo, 0);
+}
+
+export function saveLocalCumulativeCombo(total: number): void {
+  writeJson(KEYS.localCumulativeCombo, Math.max(0, Math.floor(total)));
+}
+
+export function loadLocalFavorites(): string[] {
+  return readJson<string[]>(KEYS.localFavorites, []);
+}
+
+export function toggleLocalFavorite(chartId: string): string[] {
+  const set = new Set(loadLocalFavorites());
+  if (set.has(chartId)) set.delete(chartId);
+  else set.add(chartId);
+  const arr = Array.from(set);
+  writeJson(KEYS.localFavorites, arr);
+  return arr;
+}
+
+export function loadLocalLikes(): string[] {
+  return readJson<string[]>(KEYS.localLikes, []);
+}
+
+export function toggleLocalLike(chartId: string): string[] {
+  const set = new Set(loadLocalLikes());
+  if (set.has(chartId)) set.delete(chartId);
+  else set.add(chartId);
+  const arr = Array.from(set);
+  writeJson(KEYS.localLikes, arr);
+  return arr;
+}

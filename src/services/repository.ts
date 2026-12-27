@@ -1,0 +1,719 @@
+import { BUILTIN_CHARTS, getRequiredEasyBuiltinChartIds } from '../lib/builtinCharts';
+import { evaluateNewAchievements } from '../lib/achievements';
+import { calculatePlayXp, getLevelStateFromTotalXp } from '../lib/progression';
+import { getUnlockedSkinIds } from '../lib/skins';
+import {
+  appendLocalRecord,
+  loadDraftCharts,
+  loadLocalAchievements,
+  loadLocalCumulativeCombo,
+  loadLocalFavorites,
+  loadLocalLikes,
+  loadLocalRecords,
+  loadLocalTotalXp,
+  saveLocalAchievements,
+  saveLocalCumulativeCombo,
+  saveLocalTotalXp,
+  toggleLocalFavorite,
+  toggleLocalLike,
+} from '../lib/localStore';
+import { isSupabaseConfigured, supabase } from '../lib/supabase';
+import { calculateAccuracy, calculateGrade, calculateScore, isChartCleared } from '../engine/scoring';
+import { uid } from '../lib/utils';
+import type { Chart, ChartNote, DifficultyKey, JudgementCounts, KeyCount, PlayResult } from '../types/game';
+import type { ChartVersionItem, CommentItem, RankingEntry, UserProfile } from '../types/database';
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function mapDbChartRow(row: Record<string, unknown>, notes: ChartNote[] = []): Chart {
+  const rawSong = Array.isArray(row.songs) ? row.songs[0] : row.songs;
+  const rawCreator = Array.isArray(row.profiles) ? row.profiles[0] : row.profiles;
+  const songRow = ((rawSong ?? {}) as Record<string, unknown>);
+  const creatorRow = ((rawCreator ?? {}) as Record<string, unknown>);
+  return {
+    id: String(row.id),
+    songId: String(row.song_id),
+    song: {
+      id: String(songRow.id ?? row.song_id),
+      title: String(songRow.title ?? row.title ?? 'Untitled'),
+      artist: String(songRow.artist ?? 'Unknown'),
+      coverUrl: String(songRow.cover_url ?? row.thumbnail_url ?? ''),
+      youtubeUrl: (songRow.youtube_url ?? row.youtube_url) as string | undefined,
+      youtubeId: (songRow.youtube_id ?? row.youtube_id) as string | undefined,
+      durationSec: Number(songRow.duration_sec ?? Number(row.end_time_sec ?? 60) - Number(row.start_time_sec ?? 0)),
+      bpm: Number(songRow.bpm ?? row.bpm ?? 120),
+      tags: Array.isArray(songRow.tags) ? (songRow.tags as string[]) : [],
+      createdAt: String(songRow.created_at ?? row.created_at ?? new Date().toISOString()),
+    },
+    creatorId: String(row.creator_id),
+    creatorName: String(creatorRow.username ?? 'Creator'),
+    creatorAvatarUrl: (creatorRow.avatar_url as string | undefined) ?? undefined,
+    title: String(row.title),
+    description: String(row.description ?? ''),
+    difficulty: (row.difficulty as DifficultyKey) ?? 'normal',
+    levelRating: Number(row.level_rating ?? 5),
+    keyCount: (Number(row.key_count) as KeyCount) ?? 4,
+    bpm: Number(row.bpm ?? 120),
+    startTimeSec: Number(row.start_time_sec ?? 0),
+    endTimeSec: Number(row.end_time_sec ?? 60),
+    source: (row.source as Chart['source']) ?? 'manual',
+    visibility: (row.visibility as Chart['visibility']) ?? 'public',
+    version: Number(row.version ?? 1),
+    thumbnailUrl: String(row.thumbnail_url ?? songRow.cover_url ?? ''),
+    youtubeUrl: (row.youtube_url ?? songRow.youtube_url) as string | undefined,
+    youtubeId: (row.youtube_id ?? songRow.youtube_id) as string | undefined,
+    tags: Array.isArray(row.tags) ? (row.tags as string[]) : [],
+    notes,
+    noteCount: Number(row.note_count ?? notes.length),
+    playCount: Number(row.play_count ?? 0),
+    likeCount: Number(row.like_count ?? 0),
+    favoriteCount: Number(row.favorite_count ?? 0),
+    commentCount: Number(row.comment_count ?? 0),
+    featured: Boolean(row.featured),
+    isBuiltin: false,
+    createdAt: String(row.created_at ?? new Date().toISOString()),
+    updatedAt: String(row.updated_at ?? new Date().toISOString()),
+  };
+}
+
+export async function fetchAllPlayableCharts(): Promise<{
+  charts: Chart[];
+  fromSupabase: boolean;
+  error?: string;
+}> {
+  const localDrafts = loadDraftCharts();
+  if (!isSupabaseConfigured || !supabase) {
+    return { charts: [...BUILTIN_CHARTS, ...localDrafts], fromSupabase: false };
+  }
+
+  try {
+    const { data, error } = await supabase
+      .from('charts')
+      .select('*, songs!charts_song_id_fkey(*), profiles!charts_creator_id_fkey(username, avatar_url)')
+      .order('created_at', { ascending: false })
+      .limit(120);
+
+    if (error) {
+      return {
+        charts: [...BUILTIN_CHARTS, ...localDrafts],
+        fromSupabase: false,
+        error: `커뮤니티 맵을 불러오지 못했습니다: ${error.message}`,
+      };
+    }
+
+    const remoteCharts = (data ?? []).map((row) => mapDbChartRow(row as Record<string, unknown>, []));
+    return { charts: [...remoteCharts, ...BUILTIN_CHARTS], fromSupabase: true };
+  } catch (err) {
+    return {
+      charts: [...BUILTIN_CHARTS, ...localDrafts],
+      fromSupabase: false,
+      error: err instanceof Error ? err.message : '네트워크 오류',
+    };
+  }
+}
+
+export async function fetchChartWithNotes(chartId: string): Promise<Chart | null> {
+  const builtin = BUILTIN_CHARTS.find((c) => c.id === chartId);
+  if (builtin) return builtin;
+
+  const draft = loadDraftCharts().find((c) => c.id === chartId);
+  if (draft) return draft;
+
+  if (!isSupabaseConfigured || !supabase || !UUID_RE.test(chartId)) return null;
+
+  const [{ data: chartRow, error: chartErr }, { data: noteRows }] = await Promise.all([
+    supabase
+      .from('charts')
+      .select('*, songs!charts_song_id_fkey(*), profiles!charts_creator_id_fkey(username, avatar_url)')
+      .eq('id', chartId)
+      .maybeSingle(),
+    supabase.from('chart_notes').select('*').eq('chart_id', chartId).order('time_ms', { ascending: true }),
+  ]);
+
+  if (chartErr) {
+    console.error('[BEATVERSE] fetchChartWithNotes error:', chartErr.message);
+    return null;
+  }
+  if (!chartRow) return null;
+  const notes: ChartNote[] = (noteRows ?? []).map((n: Record<string, unknown>) => ({
+    id: String(n.id),
+    lane: Number(n.lane),
+    timeMs: Number(n.time_ms),
+    durationMs: Number(n.duration_ms),
+    type: n.note_type === 'hold' ? 'hold' : 'tap',
+    accent: Boolean(n.accent),
+  }));
+  return mapDbChartRow(chartRow as Record<string, unknown>, notes);
+}
+
+export async function publishChartToSupabase(
+  chart: Chart,
+  userId: string,
+  versionSummary = '최초 게시'
+): Promise<Chart> {
+  if (!isSupabaseConfigured || !supabase) {
+    throw new Error('커뮤니티 게시는 Supabase 연결 및 로그인 후 이용할 수 있습니다.');
+  }
+
+  // Update existing published UUID chart with version snapshot
+  if (UUID_RE.test(chart.id)) {
+    const nextVersion = (chart.version || 1) + 1;
+    const { error: uErr } = await supabase
+      .from('charts')
+      .update({
+        title: chart.title,
+        description: chart.description,
+        difficulty: chart.difficulty,
+        level_rating: chart.levelRating,
+        key_count: chart.keyCount,
+        bpm: chart.bpm,
+        start_time_sec: chart.startTimeSec,
+        end_time_sec: chart.endTimeSec,
+        visibility: chart.visibility,
+        thumbnail_url: chart.thumbnailUrl,
+        youtube_url: chart.youtubeUrl ?? null,
+        youtube_id: chart.youtubeId ?? null,
+        tags: chart.tags,
+        note_count: chart.notes.length,
+        version: nextVersion,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', chart.id)
+      .eq('creator_id', userId);
+    if (uErr) throw new Error(`맵 수정 실패: ${uErr.message}`);
+
+    await supabase.from('chart_notes').delete().eq('chart_id', chart.id);
+    if (chart.notes.length > 0) {
+      const notePayload = chart.notes.map((n) => ({
+        chart_id: chart.id,
+        lane: n.lane,
+        time_ms: Math.round(n.timeMs),
+        duration_ms: Math.round(n.durationMs),
+        note_type: n.type,
+        accent: Boolean(n.accent),
+      }));
+      const { error: nErr } = await supabase.from('chart_notes').insert(notePayload);
+      if (nErr) throw new Error(`노트 저장 실패: ${nErr.message}`);
+    }
+
+    await supabase.from('chart_versions').insert({
+      chart_id: chart.id,
+      version: nextVersion,
+      summary: versionSummary,
+      notes_snapshot: chart.notes,
+      note_count: chart.notes.length,
+      created_by: userId,
+    });
+
+    const refreshed = await fetchChartWithNotes(chart.id);
+    if (!refreshed) throw new Error('수정된 맵을 다시 불러오지 못했습니다.');
+    return refreshed;
+  }
+
+  // Insert song first
+  const { data: songRow, error: sErr } = await supabase
+    .from('songs')
+    .insert({
+      title: chart.song?.title || chart.title,
+      artist: chart.song?.artist || 'Unknown Artist',
+      cover_url: chart.thumbnailUrl || null,
+      youtube_url: chart.youtubeUrl || null,
+      youtube_id: chart.youtubeId || null,
+      duration_sec: Math.max(5, chart.endTimeSec - chart.startTimeSec),
+      bpm: chart.bpm,
+      tags: chart.tags,
+      created_by: userId,
+    })
+    .select()
+    .single();
+  if (sErr || !songRow) throw new Error(`곡 정보 생성 실패: ${sErr?.message}`);
+
+  const { data: chartRow, error: cErr } = await supabase
+    .from('charts')
+    .insert({
+      song_id: songRow.id,
+      creator_id: userId,
+      title: chart.title,
+      description: chart.description,
+      difficulty: chart.difficulty,
+      level_rating: chart.levelRating,
+      key_count: chart.keyCount,
+      bpm: chart.bpm,
+      start_time_sec: chart.startTimeSec,
+      end_time_sec: chart.endTimeSec,
+      source: chart.source === 'builtin' ? 'manual' : chart.source,
+      visibility: chart.visibility,
+      version: 1,
+      thumbnail_url: chart.thumbnailUrl || null,
+      youtube_url: chart.youtubeUrl || null,
+      youtube_id: chart.youtubeId || null,
+      tags: chart.tags,
+      note_count: chart.notes.length,
+    })
+    .select()
+    .single();
+  if (cErr || !chartRow) throw new Error(`맵 생성 실패: ${cErr?.message}`);
+
+  if (chart.notes.length > 0) {
+    const notePayload = chart.notes.map((n) => ({
+      chart_id: chartRow.id,
+      lane: n.lane,
+      time_ms: Math.round(n.timeMs),
+      duration_ms: Math.round(n.durationMs),
+      note_type: n.type,
+      accent: Boolean(n.accent),
+    }));
+    const { error: nErr } = await supabase.from('chart_notes').insert(notePayload);
+    if (nErr) throw new Error(`노트 저장 실패: ${nErr.message}`);
+  }
+
+  await supabase.from('chart_versions').insert({
+    chart_id: chartRow.id,
+    version: 1,
+    summary: versionSummary,
+    notes_snapshot: chart.notes,
+    note_count: chart.notes.length,
+    created_by: userId,
+  });
+
+  // Reload full joined chart; fall back cleanly to inserted row if join fetch hiccups
+  const published = await fetchChartWithNotes(chartRow.id);
+  if (published) return published;
+  return mapDbChartRow(
+    {
+      ...(chartRow as Record<string, unknown>),
+      songs: songRow,
+      profiles: { username: chart.creatorName || 'Creator', avatar_url: chart.creatorAvatarUrl ?? null },
+    },
+    chart.notes
+  );
+}
+
+export async function deletePublishedChart(chartId: string): Promise<void> {
+  if (!isSupabaseConfigured || !supabase || !UUID_RE.test(chartId)) return;
+  const { error } = await supabase.from('charts').delete().eq('id', chartId);
+  if (error) throw new Error(`맵 삭제 실패: ${error.message}`);
+}
+
+export async function fetchChartVersions(chartId: string): Promise<ChartVersionItem[]> {
+  if (!isSupabaseConfigured || !supabase || !UUID_RE.test(chartId)) return [];
+  const { data } = await supabase
+    .from('chart_versions')
+    .select('id, chart_id, version, summary, note_count, created_at')
+    .eq('chart_id', chartId)
+    .order('version', { ascending: false });
+  return (data ?? []).map((r: Record<string, unknown>) => ({
+    id: String(r.id),
+    chartId: String(r.chart_id),
+    version: Number(r.version),
+    summary: String(r.summary),
+    noteCount: Number(r.note_count),
+    createdAt: String(r.created_at),
+  }));
+}
+
+export async function recordPlayResult(params: {
+  chart: Chart;
+  counts: JudgementCounts;
+  maxCombo: number;
+  durationPlayedSec: number;
+  userId: string | null;
+  timingStats?: { avgAbsErrorMs: number; fastCount: number; lateCount: number };
+}): Promise<{ result: PlayResult; newLocalXp?: number; newLocalAchievements?: string[] }> {
+  const { chart, counts, maxCombo, durationPlayedSec, userId, timingStats } = params;
+  const totalJudgements = counts.PERFECT + counts.GOOD + counts.OFFBEAT + counts.MISS;
+  const accuracy = calculateAccuracy(counts);
+  const score = calculateScore(counts, totalJudgements, maxCombo);
+  const cleared = isChartCleared(accuracy);
+  const grade = calculateGrade(accuracy, cleared);
+  const fullCombo = counts.MISS === 0 && totalJudgements > 0;
+  const allPerfect = fullCombo && counts.GOOD === 0 && counts.OFFBEAT === 0;
+
+  // Authenticated Supabase path: SERVER-VERIFIED RPC!
+  if (isSupabaseConfigured && supabase && userId) {
+    const { data, error } = await supabase.rpc('submit_play_record', {
+      p_chart_id: chart.id,
+      p_song_id: chart.songId,
+      p_difficulty: chart.difficulty,
+      p_key_count: chart.keyCount,
+      p_perfect: counts.PERFECT,
+      p_good: counts.GOOD,
+      p_offbeat: counts.OFFBEAT,
+      p_miss: counts.MISS,
+      p_max_combo: maxCombo,
+      p_duration_played_sec: Math.round(durationPlayedSec * 100) / 100,
+      p_source: chart.source,
+    });
+
+    if (!error && data) {
+      const server = data as Record<string, unknown>;
+      const prevBest = server.previousBestScore === null ? null : Number(server.previousBestScore);
+      const serverScore = Number(server.score ?? score);
+      return {
+        result: {
+          id: String(server.id ?? uid('play')),
+          chartId: chart.id,
+          songId: chart.songId,
+          chartTitle: chart.title,
+          artist: chart.song?.artist || 'BEATVERSE',
+          difficulty: chart.difficulty,
+          keyCount: chart.keyCount,
+          score: serverScore,
+          maxScore: 1_000_000,
+          accuracy: Number(server.accuracy ?? accuracy),
+          grade: (server.grade as PlayResult['grade']) ?? grade,
+          maxCombo,
+          totalJudgements,
+          counts,
+          cleared: Boolean(server.cleared ?? cleared),
+          fullCombo: Boolean(server.fullCombo ?? fullCombo),
+          allPerfect,
+          durationPlayedSec,
+          source: chart.source,
+          xpEarned: Number(server.xpEarned ?? 0),
+          xpBreakdown: [{ label: '서버 검증 경험치 합계', amount: Number(server.xpEarned ?? 0) }],
+          previousBestScore: prevBest,
+          isNewBest: prevBest === null || serverScore > prevBest,
+          levelBefore: Number(server.levelBefore ?? 1),
+          levelAfter: Number(server.levelAfter ?? 1),
+          unlockedSkins: Array.isArray(server.unlockedSkins) ? (server.unlockedSkins as string[]) : [],
+          unlockedAchievements: Array.isArray(server.unlockedAchievements)
+            ? (server.unlockedAchievements as string[])
+            : [],
+          verifiedByServer: true,
+          avgAbsErrorMs: timingStats?.avgAbsErrorMs,
+          fastCount: timingStats?.fastCount,
+          lateCount: timingStats?.lateCount,
+          playedAt: new Date().toISOString(),
+        },
+      };
+    }
+  }
+
+  // Honest Local Mode calculation (clearly marked verifiedByServer: false)
+  const localRecords = loadLocalRecords();
+  const prevBest = localRecords
+    .filter((r) => r.chartId === chart.id)
+    .reduce<number | null>((m, r) => (m === null || r.score > m ? r.score : m), null);
+  const recentSameChartPlaysLast10Min = localRecords.filter(
+    (r) => r.chartId === chart.id && Date.now() - new Date(r.playedAt).getTime() < 600000
+  ).length;
+  const isFirstSongClear = !localRecords.some((r) => r.songId === chart.songId && r.cleared);
+  const isFirstDifficultyClear = !localRecords.some(
+    (r) => r.difficulty === chart.difficulty && r.cleared
+  );
+
+  const xpCalc = calculatePlayXp({
+    score,
+    maxScore: 1_000_000,
+    accuracy,
+    cleared,
+    difficulty: chart.difficulty,
+    durationPlayedSec,
+    isFirstSongClear,
+    isFirstDifficultyClear,
+    recentSameChartPlaysLast10Min,
+    totalJudgements,
+    actualInputs: counts.PERFECT + counts.GOOD + counts.OFFBEAT,
+  });
+
+  const beforeXp = loadLocalTotalXp();
+  const beforeLvl = getLevelStateFromTotalXp(beforeXp).level;
+  const prevCumCombo = loadLocalCumulativeCombo();
+  const nextCumCombo = prevCumCombo + maxCombo;
+  saveLocalCumulativeCombo(nextCumCombo);
+
+  const existingAch = loadLocalAchievements();
+  const clearedEasyIds = Array.from(
+    new Set([
+      ...localRecords.filter((r) => r.difficulty === 'easy' && r.cleared).map((r) => r.chartId),
+      ...(chart.difficulty === 'easy' && cleared ? [chart.id] : []),
+    ])
+  );
+
+  const provisional: PlayResult = {
+    id: uid('lplay'),
+    chartId: chart.id,
+    songId: chart.songId,
+    chartTitle: chart.title,
+    artist: chart.song?.artist || 'BEATVERSE',
+    difficulty: chart.difficulty,
+    keyCount: chart.keyCount,
+    score,
+    maxScore: 1_000_000,
+    accuracy,
+    grade,
+    maxCombo,
+    totalJudgements,
+    counts,
+    cleared,
+    fullCombo,
+    allPerfect,
+    durationPlayedSec,
+    source: chart.source,
+    xpEarned: xpCalc.totalXp,
+    xpBreakdown: xpCalc.breakdown,
+    previousBestScore: prevBest,
+    isNewBest: prevBest === null || score > prevBest,
+    levelBefore: beforeLvl,
+    levelAfter: beforeLvl,
+    unlockedSkins: [],
+    unlockedAchievements: [],
+    verifiedByServer: false,
+    avgAbsErrorMs: timingStats?.avgAbsErrorMs,
+    fastCount: timingStats?.fastCount,
+    lateCount: timingStats?.lateCount,
+    playedAt: new Date().toISOString(),
+  };
+
+  const newAch = evaluateNewAchievements({
+    result: provisional,
+    existingIds: existingAch,
+    clearedEasyBuiltinIds: clearedEasyIds,
+    requiredEasyBuiltinIds: getRequiredEasyBuiltinChartIds(),
+    cumulativeComboCount: nextCumCombo,
+    publishedChartsCount: 0,
+  });
+  const achXp = newAch.reduce((s, a) => s + a.xpReward, 0);
+  if (achXp > 0) {
+    provisional.xpBreakdown.push({ label: `업적 달성 (${newAch.length}건)`, amount: achXp });
+  }
+  const afterXp = beforeXp + xpCalc.totalXp + achXp;
+  const afterLvl = getLevelStateFromTotalXp(afterXp).level;
+  const beforeSkins = new Set(getUnlockedSkinIds(beforeLvl));
+  const newSkins = getUnlockedSkinIds(afterLvl).filter((id) => !beforeSkins.has(id));
+  const mergedAch = Array.from(new Set([...existingAch, ...newAch.map((a) => a.id)]));
+
+  provisional.xpEarned = xpCalc.totalXp + achXp;
+  provisional.levelAfter = afterLvl;
+  provisional.unlockedSkins = newSkins;
+  provisional.unlockedAchievements = newAch.map((a) => a.id);
+
+  saveLocalTotalXp(afterXp);
+  saveLocalAchievements(mergedAch);
+  appendLocalRecord(provisional);
+
+  return { result: provisional, newLocalXp: afterXp, newLocalAchievements: mergedAch };
+}
+
+export async function toggleChartLike(chartId: string, userId: string | null): Promise<boolean> {
+  if (isSupabaseConfigured && supabase && userId && UUID_RE.test(chartId)) {
+    const { data: existing } = await supabase
+      .from('likes')
+      .select('chart_id')
+      .eq('user_id', userId)
+      .eq('chart_id', chartId)
+      .maybeSingle();
+    if (existing) {
+      await supabase.from('likes').delete().eq('user_id', userId).eq('chart_id', chartId);
+      return false;
+    }
+    await supabase.from('likes').insert({ user_id: userId, chart_id: chartId });
+    return true;
+  }
+  return toggleLocalLike(chartId).includes(chartId);
+}
+
+export async function toggleChartFavorite(chartId: string, userId: string | null): Promise<boolean> {
+  if (isSupabaseConfigured && supabase && userId && UUID_RE.test(chartId)) {
+    const { data: existing } = await supabase
+      .from('favorites')
+      .select('chart_id')
+      .eq('user_id', userId)
+      .eq('chart_id', chartId)
+      .maybeSingle();
+    if (existing) {
+      await supabase.from('favorites').delete().eq('user_id', userId).eq('chart_id', chartId);
+      return false;
+    }
+    await supabase.from('favorites').insert({ user_id: userId, chart_id: chartId });
+    return true;
+  }
+  return toggleLocalFavorite(chartId).includes(chartId);
+}
+
+export async function getUserLikesAndFavorites(userId: string | null): Promise<{
+  likes: string[];
+  favorites: string[];
+}> {
+  if (isSupabaseConfigured && supabase && userId) {
+    const [{ data: l }, { data: f }] = await Promise.all([
+      supabase.from('likes').select('chart_id').eq('user_id', userId),
+      supabase.from('favorites').select('chart_id').eq('user_id', userId),
+    ]);
+    return {
+      likes: Array.from(new Set([...(l ?? []).map((x: { chart_id: string }) => x.chart_id), ...loadLocalLikes()])),
+      favorites: Array.from(
+        new Set([...(f ?? []).map((x: { chart_id: string }) => x.chart_id), ...loadLocalFavorites()])
+      ),
+    };
+  }
+  return { likes: loadLocalLikes(), favorites: loadLocalFavorites() };
+}
+
+export async function fetchComments(chartId: string): Promise<CommentItem[]> {
+  if (!isSupabaseConfigured || !supabase || !UUID_RE.test(chartId)) return [];
+  const { data } = await supabase
+    .from('comments')
+    .select('id, chart_id, user_id, content, created_at, profiles!comments_user_id_fkey(username, avatar_url)')
+    .eq('chart_id', chartId)
+    .order('created_at', { ascending: false })
+    .limit(80);
+  return (data ?? []).map((r: Record<string, unknown>) => {
+    const rawP = Array.isArray(r.profiles) ? r.profiles[0] : r.profiles;
+    const p = (rawP ?? {}) as Record<string, unknown>;
+    return {
+      id: String(r.id),
+      chartId: String(r.chart_id),
+      userId: String(r.user_id),
+      username: String(p.username ?? 'User'),
+      avatarUrl: (p.avatar_url as string | null) ?? null,
+      content: String(r.content),
+      createdAt: String(r.created_at),
+    };
+  });
+}
+
+export async function addComment(chartId: string, userId: string, content: string): Promise<void> {
+  if (!isSupabaseConfigured || !supabase || !UUID_RE.test(chartId)) {
+    throw new Error('댓글 작성은 Supabase에 게시된 커뮤니티 맵에서 로그인 후 이용할 수 있습니다.');
+  }
+  const { error } = await supabase.from('comments').insert({
+    chart_id: chartId,
+    user_id: userId,
+    content: content.trim(),
+  });
+  if (error) throw new Error(`댓글 등록 실패: ${error.message}`);
+}
+
+export async function submitReport(
+  chartId: string,
+  userId: string,
+  reason: 'inappropriate' | 'copyright' | 'broken_chart' | 'spam' | 'other',
+  details: string
+): Promise<void> {
+  if (!isSupabaseConfigured || !supabase || !UUID_RE.test(chartId)) {
+    throw new Error('신고 기능은 Supabase에 연결된 커뮤니티 맵에서 로그인 후 이용할 수 있습니다.');
+  }
+  const { error } = await supabase.from('reports').insert({
+    chart_id: chartId,
+    reporter_id: userId,
+    reason,
+    details: details.trim(),
+  });
+  if (error) throw new Error(`신고 접수 실패: ${error.message}`);
+}
+
+export async function fetchCreatorProfile(userId: string): Promise<UserProfile | null> {
+  if (!isSupabaseConfigured || !supabase || !UUID_RE.test(userId)) return null;
+  const { data: p, error } = await supabase
+    .from('profiles')
+    .select('id, username, avatar_url, bio, level, total_xp, total_plays, total_clears, best_score, average_accuracy, max_combo_ever, created_at')
+    .eq('id', userId)
+    .maybeSingle();
+  if (error || !p) return null;
+  const lvl = getLevelStateFromTotalXp(Number(p.total_xp) || 0);
+  return {
+    id: String(p.id),
+    username: String(p.username),
+    avatarUrl: (p.avatar_url as string | null) ?? null,
+    bio: (p.bio as string | null) ?? null,
+    level: lvl.level,
+    totalXp: Number(p.total_xp) || 0,
+    currentXp: lvl.currentXp,
+    xpToNextLevel: lvl.xpToNextLevel,
+    totalPlays: Number(p.total_plays) || 0,
+    totalClears: Number(p.total_clears) || 0,
+    bestScore: Number(p.best_score) || 0,
+    averageAccuracy: Number(p.average_accuracy) || 0,
+    maxComboEver: Number(p.max_combo_ever) || 0,
+    unlockedSkinsCount: getUnlockedSkinIds(lvl.level).length,
+    createdAt: String(p.created_at),
+    isLocalGuest: false,
+  };
+}
+
+export async function fetchRankings(
+  category: 'level' | 'xp' | 'score' | 'accuracy' | 'creator'
+): Promise<{ entries: RankingEntry[]; connected: boolean; error?: string }> {
+  if (!isSupabaseConfigured || !supabase) {
+    return { entries: [], connected: false };
+  }
+
+  try {
+    if (category === 'creator') {
+      const { data: charts, error } = await supabase
+        .from('charts')
+        .select('creator_id, like_count, profiles!charts_creator_id_fkey(username, avatar_url, level, total_xp, best_score, average_accuracy)')
+        .eq('visibility', 'public')
+        .eq('is_hidden', false);
+      if (error) return { entries: [], connected: true, error: error.message };
+
+      const agg = new Map<string, RankingEntry>();
+      for (const row of charts ?? []) {
+        const r = row as Record<string, unknown>;
+        const cid = String(r.creator_id);
+        const rawP = Array.isArray(r.profiles) ? r.profiles[0] : r.profiles;
+        const p = (rawP ?? {}) as Record<string, unknown>;
+        const prev = agg.get(cid) ?? {
+          rank: 0,
+          userId: cid,
+          username: String(p.username ?? 'Creator'),
+          avatarUrl: (p.avatar_url as string | null) ?? null,
+          level: Number(p.level ?? 1),
+          totalXp: Number(p.total_xp ?? 0),
+          bestScore: Number(p.best_score ?? 0),
+          averageAccuracy: Number(p.average_accuracy ?? 0),
+          publishedCharts: 0,
+          totalLikesReceived: 0,
+          value: 0,
+        };
+        prev.publishedCharts += 1;
+        prev.totalLikesReceived += Number(r.like_count ?? 0);
+        prev.value = prev.totalLikesReceived;
+        agg.set(cid, prev);
+      }
+
+      const sorted = Array.from(agg.values())
+        .sort((a, b) => b.totalLikesReceived - a.totalLikesReceived || b.publishedCharts - a.publishedCharts)
+        .slice(0, 50)
+        .map((e, i) => ({ ...e, rank: i + 1 }));
+      return { entries: sorted, connected: true };
+    }
+
+    const orderCol =
+      category === 'level'
+        ? 'level'
+        : category === 'xp'
+          ? 'total_xp'
+          : category === 'score'
+            ? 'best_score'
+            : 'average_accuracy';
+
+    const { data, error } = await supabase
+      .from('profiles')
+      .select('id, username, avatar_url, level, total_xp, best_score, average_accuracy')
+      .order(orderCol, { ascending: false })
+      .order('total_xp', { ascending: false })
+      .limit(50);
+
+    if (error) return { entries: [], connected: true, error: error.message };
+
+    const entries: RankingEntry[] = (data ?? []).map((p: Record<string, unknown>, i: number) => ({
+      rank: i + 1,
+      userId: String(p.id),
+      username: String(p.username),
+      avatarUrl: (p.avatar_url as string | null) ?? null,
+      level: Number(p.level ?? 1),
+      totalXp: Number(p.total_xp ?? 0),
+      bestScore: Number(p.best_score ?? 0),
+      averageAccuracy: Number(p.average_accuracy ?? 0),
+      publishedCharts: 0,
+      totalLikesReceived: 0,
+      value: Number(p[orderCol] ?? 0),
+    }));
+    return { entries, connected: true };
+  } catch (err) {
+    return { entries: [], connected: true, error: err instanceof Error ? err.message : '랭킹 조회 오류' };
+  }
+}

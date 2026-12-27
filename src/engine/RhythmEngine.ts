@@ -1,0 +1,912 @@
+import { getSkinById } from '../lib/skins';
+import { formatKeyCode } from '../data/keyLayouts';
+import type { ChartNote, JudgementCounts, JudgementType, SkinPalette } from '../types/game';
+import {
+  calculateAccuracy,
+  calculateScore,
+  countTotalJudgements,
+  getNextComboState,
+  judgeTiming,
+} from './scoring';
+import type { EngineRunConfig, HudSnapshot } from './types';
+
+interface RuntimeNote extends ChartNote {
+  state: 'pending' | 'holding' | 'hit' | 'missed';
+  wasPausedWhileHolding?: boolean;
+}
+
+interface HitBurst {
+  lane: number;
+  color: string;
+  startAt: number;
+  judgement: JudgementType;
+}
+
+interface FloatingJudge {
+  text: string;
+  color: string;
+  startAt: number;
+  deltaLabel?: string;
+}
+
+interface ErrorTick {
+  deltaMs: number;
+  color: string;
+  at: number;
+}
+
+/**
+ * Decoupled high-precision Canvas 2D rhythm engine.
+ * Runs completely outside React's render cycle via requestAnimationFrame.
+ * All note positions are computed purely from the external monotonic audio timeline!
+ */
+export class RhythmEngine {
+  private canvas: HTMLCanvasElement;
+  private ctx: CanvasRenderingContext2D;
+  private cfg: EngineRunConfig;
+
+  private notes: RuntimeNote[] = [];
+  private firstActiveIdx = 0; // O(visible) culling cursor for 1000+ note charts
+  private totalJudgements = 0;
+  private counts: JudgementCounts = { PERFECT: 0, GOOD: 0, OFFBEAT: 0, MISS: 0 };
+  private combo = 0;
+  private maxCombo = 0;
+  private lastJudgement: JudgementType | null = null;
+  private lastJudgementSeq = 0;
+  private activeMilestone: number | null = null;
+  private milestoneStartAt = -9999;
+
+  // Timing telemetry (Phase 2)
+  private lastDeltaMs: number | null = null;
+  private errorSumAbs = 0;
+  private errorSamples = 0;
+  private fastCount = 0;
+  private lateCount = 0;
+  private errorTicks: ErrorTick[] = [];
+  private fps = 60;
+  private fpsFrames = 0;
+  private fpsLastSample = 0;
+  private visibleNoteCount = 0;
+
+  private keyPressed: boolean[] = [];
+  private laneGlow: number[] = [];
+  private bursts: HitBurst[] = [];
+  private floatingJudge: FloatingJudge | null = null;
+
+  private rafId: number | null = null;
+  private paused = false;
+  private ended = false;
+  private disposed = false;
+  private lastHudPushAt = 0;
+  private lastFrameMs = 0;
+  private width = 640;
+  private height = 720;
+  private dpr = 1;
+
+  // Cached skin objects
+  private noteSkin: SkinPalette;
+  private lineSkin: SkinPalette;
+  private laneSkin: SkinPalette;
+  private judgeSkin: SkinPalette;
+  private comboSkin: SkinPalette;
+
+  private keyDownBound: (e: KeyboardEvent) => void;
+  private keyUpBound: (e: KeyboardEvent) => void;
+  private blurBound: () => void;
+  private resizeObserver: ResizeObserver;
+
+  constructor(canvas: HTMLCanvasElement, cfg: EngineRunConfig) {
+    this.canvas = canvas;
+    const context = canvas.getContext('2d', { alpha: true });
+    if (!context) throw new Error('Canvas 2D 컨텍스트를 생성할 수 없습니다.');
+    this.ctx = context;
+    this.cfg = cfg;
+
+    this.noteSkin = getSkinById(cfg.skins.note);
+    this.lineSkin = getSkinById(cfg.skins.judgeLine);
+    this.laneSkin = getSkinById(cfg.skins.laneBg);
+    this.judgeSkin = getSkinById(cfg.skins.judgeEffect);
+    this.comboSkin = getSkinById(cfg.skins.comboEffect);
+
+    this.notes = cfg.chart.notes
+      .slice()
+      .sort((a, b) => a.timeMs - b.timeMs || a.lane - b.lane)
+      .map((n) => ({ ...n, state: 'pending' }));
+
+    this.totalJudgements = Math.max(1, countTotalJudgements(cfg.chart.notes));
+    this.keyPressed = new Array(cfg.chart.keyCount).fill(false);
+    this.laneGlow = new Array(cfg.chart.keyCount).fill(0);
+
+    this.keyDownBound = (e) => this.handleKeyDown(e);
+    this.keyUpBound = (e) => this.handleKeyUp(e);
+    this.blurBound = () => this.releaseAllHeldOnBlur();
+
+    this.resizeObserver = new ResizeObserver(() => this.resize());
+    this.resizeObserver.observe(canvas);
+    this.resize();
+
+    window.addEventListener('keydown', this.keyDownBound);
+    window.addEventListener('keyup', this.keyUpBound);
+    window.addEventListener('blur', this.blurBound);
+  }
+
+  start() {
+    if (this.disposed) return;
+    const now = performance.now();
+    this.lastFrameMs = now;
+    this.fpsLastSample = now;
+    this.pushHud(true, 0);
+    const loop = (ts: number) => {
+      if (this.disposed) return;
+      const dt = Math.min(0.05, Math.max(0.001, (ts - this.lastFrameMs) / 1000));
+      this.lastFrameMs = ts;
+
+      // Rolling FPS meter updated every 500ms
+      this.fpsFrames += 1;
+      if (ts - this.fpsLastSample >= 500) {
+        this.fps = Math.round((this.fpsFrames * 1000) / Math.max(1, ts - this.fpsLastSample));
+        this.fpsFrames = 0;
+        this.fpsLastSample = ts;
+      }
+
+      this.tick(ts, dt);
+      this.render(ts);
+      this.rafId = window.requestAnimationFrame(loop);
+    };
+    this.rafId = window.requestAnimationFrame(loop);
+  }
+
+  setPaused(p: boolean) {
+    this.paused = p;
+    if (p) {
+      this.keyPressed.fill(false);
+      // Mark active holds so resuming checks cleanly instead of silently auto-PERFECTing forever
+      for (let i = this.firstActiveIdx; i < this.notes.length; i++) {
+        if (this.notes[i].state === 'holding') {
+          this.notes[i].wasPausedWhileHolding = true;
+        }
+      }
+    }
+    this.pushHud(true, this.getChartTimeMs());
+  }
+
+  /**
+   * Forces clean completion when external media (e.g. YouTube) reaches ENDED state.
+   */
+  finishNow() {
+    if (this.ended || this.disposed) return;
+    // Mark any remaining unplayed notes as MISS so final counts match totalJudgements
+    for (let i = this.firstActiveIdx; i < this.notes.length; i++) {
+      const note = this.notes[i];
+      if (note.state === 'pending') {
+        note.state = 'missed';
+        this.counts.MISS += note.type === 'hold' && note.durationMs > 0 ? 2 : 1;
+      } else if (note.state === 'holding') {
+        note.state = 'hit';
+        this.counts.GOOD += 1;
+      }
+    }
+    this.ended = true;
+    const finalSnap = this.buildSnapshot(this.getChartTimeMs());
+    this.cfg.onHudUpdate(finalSnap);
+    this.cfg.onFinish(finalSnap, this.cfg.chart.notes);
+  }
+
+  updateVisualConfig(partial: Partial<EngineRunConfig>) {
+    this.cfg = { ...this.cfg, ...partial };
+    if (partial.skins) {
+      this.noteSkin = getSkinById(this.cfg.skins.note);
+      this.lineSkin = getSkinById(this.cfg.skins.judgeLine);
+      this.laneSkin = getSkinById(this.cfg.skins.laneBg);
+      this.judgeSkin = getSkinById(this.cfg.skins.judgeEffect);
+      this.comboSkin = getSkinById(this.cfg.skins.comboEffect);
+    }
+  }
+
+  triggerPointerLane(lane: number, down: boolean) {
+    if (this.paused || this.ended) return;
+    if (lane < 0 || lane >= this.cfg.chart.keyCount) return;
+    if (down) {
+      if (!this.keyPressed[lane]) {
+        this.keyPressed[lane] = true;
+        this.processLanePress(lane, this.getChartTimeMs());
+      }
+    } else if (this.keyPressed[lane]) {
+      this.keyPressed[lane] = false;
+      this.processLaneRelease(lane, this.getChartTimeMs());
+    }
+  }
+
+  getSnapshot(): HudSnapshot {
+    return this.buildSnapshot(this.getChartTimeMs());
+  }
+
+  dispose() {
+    this.disposed = true;
+    if (this.rafId !== null) {
+      window.cancelAnimationFrame(this.rafId);
+      this.rafId = null;
+    }
+    window.removeEventListener('keydown', this.keyDownBound);
+    window.removeEventListener('keyup', this.keyUpBound);
+    window.removeEventListener('blur', this.blurBound);
+    this.resizeObserver.disconnect();
+  }
+
+  private releaseAllHeldOnBlur() {
+    this.keyPressed.fill(false);
+  }
+
+  private resize() {
+    const rect = this.canvas.getBoundingClientRect();
+    this.dpr = Math.min(window.devicePixelRatio || 1, 2);
+    this.width = Math.max(300, rect.width || window.innerWidth);
+    this.height = Math.max(320, rect.height || window.innerHeight);
+    this.canvas.width = Math.floor(this.width * this.dpr);
+    this.canvas.height = Math.floor(this.height * this.dpr);
+    this.ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+  }
+
+  private getChartTimeMs(): number {
+    return this.cfg.getExternalTimeMs() - this.cfg.audioOffsetMs;
+  }
+
+  private getDurationMs(): number {
+    const chartDur = (this.cfg.chart.endTimeSec - this.cfg.chart.startTimeSec) * 1000;
+    const lastNoteEnd = this.notes.reduce((m, n) => Math.max(m, n.timeMs + n.durationMs), 0);
+    return Math.max(chartDur, lastNoteEnd + 1600, 10000);
+  }
+
+  private handleKeyDown(e: KeyboardEvent) {
+    if (e.repeat || this.paused || this.ended) return;
+    const target = e.target as HTMLElement | null;
+    if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')) {
+      return;
+    }
+
+    const lane = this.cfg.keyBindings.indexOf(e.code);
+    if (lane === -1 || lane >= this.cfg.chart.keyCount) return;
+
+    e.preventDefault();
+    this.keyPressed[lane] = true;
+    this.processLanePress(lane, this.getChartTimeMs());
+  }
+
+  private handleKeyUp(e: KeyboardEvent) {
+    const lane = this.cfg.keyBindings.indexOf(e.code);
+    if (lane === -1 || lane >= this.cfg.chart.keyCount) return;
+    e.preventDefault();
+    this.keyPressed[lane] = false;
+    if (!this.paused && !this.ended) {
+      this.processLaneRelease(lane, this.getChartTimeMs());
+    }
+  }
+
+  private processLanePress(lane: number, timeMs: number) {
+    const judgeTime = timeMs - this.cfg.judgeOffsetMs;
+    const w = this.cfg.windows;
+
+    // Allow re-grabbing a hold that was paused mid-hold
+    for (let i = this.firstActiveIdx; i < this.notes.length; i++) {
+      const n = this.notes[i];
+      if (n.timeMs > judgeTime + w.missMs) break;
+      if (n.lane === lane && n.state === 'holding' && n.wasPausedWhileHolding) {
+        n.wasPausedWhileHolding = false;
+        return;
+      }
+    }
+
+    // Find closest pending note in this lane within miss window
+    let best: RuntimeNote | null = null;
+    let bestAbs = Infinity;
+
+    for (let i = this.firstActiveIdx; i < this.notes.length; i++) {
+      const note = this.notes[i];
+      if (note.lane !== lane || note.state !== 'pending') continue;
+      const delta = judgeTime - note.timeMs;
+      const abs = Math.abs(delta);
+      if (note.timeMs - judgeTime > w.missMs) break;
+      if (abs <= w.missMs && abs < bestAbs) {
+        best = note;
+        bestAbs = abs;
+      }
+    }
+
+    if (!best) return;
+
+    const delta = judgeTime - best.timeMs;
+    const judgement = judgeTiming(delta, w);
+    if (!judgement) return;
+
+    if (judgement === 'MISS') {
+      best.state = 'missed';
+      if (best.type === 'hold' && best.durationMs > 0) {
+        this.recordJudgement(lane, 'MISS', delta);
+        this.recordJudgement(lane, 'MISS');
+      } else {
+        this.recordJudgement(lane, 'MISS', delta);
+      }
+    } else if (best.type === 'hold' && best.durationMs > 0) {
+      best.state = 'holding';
+      best.wasPausedWhileHolding = false;
+      this.recordJudgement(lane, judgement, delta);
+    } else {
+      best.state = 'hit';
+      this.recordJudgement(lane, judgement, delta);
+    }
+  }
+
+  private processLaneRelease(lane: number, timeMs: number) {
+    const judgeTime = timeMs - this.cfg.judgeOffsetMs;
+    const w = this.cfg.windows;
+
+    for (let i = this.firstActiveIdx; i < this.notes.length; i++) {
+      const note = this.notes[i];
+      if (note.lane !== lane || note.state !== 'holding') continue;
+      if (note.timeMs > judgeTime + w.missMs) break;
+
+      const endMs = note.timeMs + note.durationMs;
+      const delta = judgeTime - endMs;
+      const releaseJ = judgeTiming(delta, {
+        perfectMs: w.perfectMs + 25,
+        goodMs: w.goodMs + 35,
+        offbeatMs: w.offbeatMs + 45,
+        missMs: w.missMs + 60,
+      });
+
+      if (releaseJ && releaseJ !== 'MISS') {
+        note.state = 'hit';
+        this.recordJudgement(lane, releaseJ, delta);
+      } else if (judgeTime >= endMs - 140) {
+        note.state = 'hit';
+        this.recordJudgement(lane, 'GOOD', delta);
+      } else {
+        note.state = 'missed';
+        this.recordJudgement(lane, 'MISS', delta);
+      }
+    }
+  }
+
+  private recordJudgement(lane: number, j: JudgementType, deltaMs?: number) {
+    this.counts[j] += 1;
+    const next = getNextComboState(this.combo, this.maxCombo, j);
+    this.combo = next.combo;
+    this.maxCombo = next.maxCombo;
+    this.lastJudgement = j;
+    this.lastJudgementSeq += 1;
+
+    const now = performance.now();
+    if (typeof deltaMs === 'number' && Number.isFinite(deltaMs)) {
+      this.lastDeltaMs = Math.round(deltaMs);
+      if (j !== 'MISS') {
+        this.errorSumAbs += Math.abs(deltaMs);
+        this.errorSamples += 1;
+        if (deltaMs < -8) this.fastCount += 1;
+        else if (deltaMs > 8) this.lateCount += 1;
+      }
+      this.errorTicks.push({
+        deltaMs: Math.max(-180, Math.min(180, deltaMs)),
+        color: this.getJudgementColor(j),
+        at: now,
+      });
+      if (this.errorTicks.length > 24) this.errorTicks.shift();
+    }
+
+    if (next.milestone !== null) {
+      this.activeMilestone = next.milestone;
+      this.milestoneStartAt = now;
+    }
+
+    const color = this.getJudgementColor(j);
+    const deltaLabel =
+      typeof deltaMs === 'number' && j !== 'PERFECT' && j !== 'MISS'
+        ? deltaMs < 0
+          ? 'FAST'
+          : 'LATE'
+        : undefined;
+
+    this.floatingJudge = { text: j, color, startAt: now, deltaLabel };
+
+    if (this.cfg.effectsEnabled && j !== 'MISS') {
+      this.bursts.push({ lane, color, startAt: now, judgement: j });
+    }
+
+    this.cfg.onJudgementSfx(j);
+    this.pushHud(true, this.getChartTimeMs());
+  }
+
+  private getJudgementColor(j: JudgementType): string {
+    const c = this.judgeSkin.colors;
+    if (j === 'PERFECT') return c.perfect;
+    if (j === 'GOOD') return c.good;
+    if (j === 'OFFBEAT') return c.offbeat;
+    return c.miss;
+  }
+
+  private tick(now: number, dt: number) {
+    // Update smooth lane press glow
+    for (let i = 0; i < this.laneGlow.length; i++) {
+      const target = this.keyPressed[i] ? 1 : 0;
+      this.laneGlow[i] += (target - this.laneGlow[i]) * Math.min(1, dt * 18);
+    }
+
+    // Expire visual bursts & debug ticks
+    this.bursts = this.bursts.filter((b) => now - b.startAt < 380);
+    this.errorTicks = this.errorTicks.filter((t) => now - t.at < 3500);
+
+    if (this.paused || this.ended) return;
+
+    const timeMs = this.getChartTimeMs();
+    const judgeTime = timeMs - this.cfg.judgeOffsetMs;
+    const missMs = this.cfg.windows.missMs;
+
+    // Advance culling cursor past permanently resolved notes
+    while (
+      this.firstActiveIdx < this.notes.length &&
+      (this.notes[this.firstActiveIdx].state === 'hit' ||
+        this.notes[this.firstActiveIdx].state === 'missed')
+    ) {
+      this.firstActiveIdx += 1;
+    }
+
+    // Auto-miss passed notes & resolve holds past tail
+    for (let i = this.firstActiveIdx; i < this.notes.length; i++) {
+      const note = this.notes[i];
+      if (note.state === 'hit' || note.state === 'missed') continue;
+
+      if (note.state === 'pending' && judgeTime - note.timeMs > missMs) {
+        note.state = 'missed';
+        if (note.type === 'hold' && note.durationMs > 0) {
+          this.recordJudgement(note.lane, 'MISS');
+          this.recordJudgement(note.lane, 'MISS');
+        } else {
+          this.recordJudgement(note.lane, 'MISS');
+        }
+      } else if (note.state === 'holding') {
+        const endMs = note.timeMs + note.durationMs;
+        if (judgeTime >= endMs + missMs * 0.5) {
+          note.state = 'hit';
+          // If note was paused while holding and key wasn't re-pressed, award GOOD gracefully
+          this.recordJudgement(
+            note.lane,
+            note.wasPausedWhileHolding ? 'GOOD' : 'PERFECT'
+          );
+        }
+      } else if (note.timeMs - judgeTime > missMs * 2) {
+        // Notes are sorted chronologically, no need to scan future notes for auto-miss
+        break;
+      }
+    }
+
+    // Check song finish
+    const durationMs = this.getDurationMs();
+    const allResolved = this.firstActiveIdx >= this.notes.length;
+    const lastNote = this.notes[this.notes.length - 1];
+    if (
+      timeMs >= durationMs ||
+      (allResolved &&
+        this.notes.length > 0 &&
+        timeMs >= lastNote.timeMs + lastNote.durationMs + 1350)
+    ) {
+      this.ended = true;
+      const finalSnap = this.buildSnapshot(timeMs);
+      this.cfg.onHudUpdate(finalSnap);
+      this.cfg.onFinish(finalSnap, this.cfg.chart.notes);
+      return;
+    }
+
+    // Push HUD snapshot at ~15Hz to keep React ultra light
+    if (now - this.lastHudPushAt >= 66) {
+      this.pushHud(false, timeMs);
+      this.lastHudPushAt = now;
+    }
+  }
+
+  private buildSnapshot(timeMs: number): HudSnapshot {
+    const durationMs = this.getDurationMs();
+    const score = calculateScore(this.counts, this.totalJudgements, this.maxCombo);
+    const accuracy = calculateAccuracy(this.counts);
+    let activeHoldCount = 0;
+    for (let i = this.firstActiveIdx; i < this.notes.length; i++) {
+      if (this.notes[i].state === 'holding') activeHoldCount += 1;
+      else if (this.notes[i].timeMs > timeMs + 200) break;
+    }
+
+    return {
+      timeMs: Math.max(0, timeMs),
+      durationMs,
+      score,
+      accuracy,
+      combo: this.combo,
+      maxCombo: this.maxCombo,
+      lastJudgement: this.lastJudgement,
+      lastJudgementSeq: this.lastJudgementSeq,
+      counts: { ...this.counts },
+      paused: this.paused,
+      ended: this.ended,
+      progressRatio: Math.max(0, Math.min(1, timeMs / Math.max(1, durationMs))),
+      milestone:
+        this.activeMilestone && performance.now() - this.milestoneStartAt < 1200
+          ? this.activeMilestone
+          : null,
+      fps: this.fps,
+      lastDeltaMs: this.lastDeltaMs,
+      avgAbsErrorMs:
+        this.errorSamples > 0
+          ? Math.round((this.errorSumAbs / this.errorSamples) * 10) / 10
+          : 0,
+      fastCount: this.fastCount,
+      lateCount: this.lateCount,
+      visibleNotes: this.visibleNoteCount,
+      totalNotes: this.notes.length,
+      activeHoldCount,
+    };
+  }
+
+  private pushHud(force: boolean, timeMs: number) {
+    if (force) this.lastHudPushAt = performance.now();
+    this.cfg.onHudUpdate(this.buildSnapshot(timeMs));
+  }
+
+  private render(now: number) {
+    const ctx = this.ctx;
+    const W = this.width;
+    const H = this.height;
+    ctx.clearRect(0, 0, W, H);
+
+    const keyCount = this.cfg.chart.keyCount;
+    const laneMaxW = Math.min(W * 0.94, keyCount * (keyCount >= 7 ? 74 : 92));
+    const laneW = laneMaxW / keyCount;
+    const boardX = (W - laneMaxW) / 2;
+
+    const isUp = this.cfg.scrollDirection === 'up';
+    const judgeY = isUp ? H * (1 - this.cfg.judgeLinePos) : H * this.cfg.judgeLinePos;
+    const pxPerMs = (0.34 + this.cfg.noteSpeed * 0.22) * (H / 760);
+    const lookAheadMs = (H / Math.max(0.05, pxPerMs)) + 300;
+    const noteH = Math.max(14, Math.min(28, 22 * this.cfg.noteScale));
+    const timeMs = this.getChartTimeMs();
+
+    // 1. Lane board background
+    ctx.save();
+    ctx.fillStyle = this.laneSkin.colors.laneBg;
+    ctx.fillRect(boardX, 0, laneMaxW, H);
+
+    ctx.strokeStyle = this.lineSkin.colors.judgeLine;
+    ctx.globalAlpha = 0.28;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(boardX, 0);
+    ctx.lineTo(boardX, H);
+    ctx.moveTo(boardX + laneMaxW, 0);
+    ctx.lineTo(boardX + laneMaxW, H);
+    ctx.stroke();
+    ctx.restore();
+
+    // 2. Lane dividers & pressed feedback beams
+    for (let i = 0; i < keyCount; i++) {
+      const lx = boardX + i * laneW;
+      if (i > 0) {
+        ctx.fillStyle = this.laneSkin.colors.laneDivider;
+        ctx.fillRect(lx, 0, 1, H);
+      }
+
+      const glow = this.laneGlow[i];
+      if (glow > 0.02) {
+        const grad = ctx.createLinearGradient(0, judgeY, 0, isUp ? H : 0);
+        grad.addColorStop(0, this.laneSkin.colors.lanePress);
+        grad.addColorStop(1, 'transparent');
+        ctx.save();
+        ctx.globalAlpha = glow;
+        ctx.fillStyle = grad;
+        ctx.fillRect(lx, isUp ? judgeY : 0, laneW, isUp ? H - judgeY : judgeY);
+        ctx.restore();
+      }
+    }
+
+    // 3. Measure / beat grid lines
+    const bpm = Math.max(40, this.cfg.chart.bpm || 120);
+    const beatMs = 60000 / bpm;
+    const firstBeat = Math.floor((timeMs - 600) / beatMs) * beatMs;
+    ctx.save();
+    for (let bt = firstBeat; bt < timeMs + lookAheadMs; bt += beatMs) {
+      if (bt < 0) continue;
+      const dist = (bt - timeMs) * pxPerMs;
+      const by = isUp ? judgeY + dist : judgeY - dist;
+      if (by < -10 || by > H + 10) continue;
+      const isMeasure = Math.round(bt / beatMs) % 4 === 0;
+      ctx.fillStyle = isMeasure ? 'rgba(255,255,255,0.13)' : 'rgba(255,255,255,0.045)';
+      ctx.fillRect(boardX, by, laneMaxW, isMeasure ? 1.5 : 1);
+    }
+    ctx.restore();
+
+    // 4. Render visible notes using culling cursor (high-density optimization)
+    let visible = 0;
+    for (let i = this.firstActiveIdx; i < this.notes.length; i++) {
+      const note = this.notes[i];
+      if (note.state === 'hit' || note.state === 'missed') continue;
+      if (note.timeMs - timeMs > lookAheadMs) break; // sorted!
+
+      const headDist = (note.timeMs - timeMs) * pxPerMs;
+      const tailDist = (note.timeMs + note.durationMs - timeMs) * pxPerMs;
+      let headY = isUp ? judgeY + headDist : judgeY - headDist;
+      const tailY = isUp ? judgeY + tailDist : judgeY - tailDist;
+
+      if (note.state === 'holding') headY = judgeY;
+
+      const minY = Math.min(headY, tailY);
+      const maxY = Math.max(headY, tailY);
+      if (maxY < -60 || minY > H + 60) continue;
+      visible += 1;
+
+      const lx = boardX + note.lane * laneW;
+      const padX = Math.max(4, laneW * 0.08);
+      const nw = laneW - padX * 2;
+      const nx = lx + padX;
+      const isOuter = note.lane === 0 || note.lane === keyCount - 1;
+      const isCenter = keyCount % 2 === 1 && note.lane === Math.floor(keyCount / 2);
+
+      const primaryColor = note.accent
+        ? this.noteSkin.colors.noteAccent
+        : isCenter
+          ? this.noteSkin.colors.noteAccent
+          : isOuter
+            ? this.noteSkin.colors.notePrimary
+            : this.noteSkin.colors.noteSecondary;
+
+      if (note.type === 'hold' && note.durationMs > 0) {
+        ctx.save();
+        const bodyPad = nw * 0.2;
+        const bx = nx + bodyPad;
+        const bw = nw - bodyPad * 2;
+        const bodyTop = Math.min(headY, tailY);
+        const bodyH = Math.max(2, Math.abs(tailY - headY));
+
+        const bodyGrad = ctx.createLinearGradient(0, bodyTop, 0, bodyTop + bodyH);
+        bodyGrad.addColorStop(0, `${this.noteSkin.colors.noteHold}cc`);
+        bodyGrad.addColorStop(1, `${primaryColor}99`);
+        ctx.fillStyle = bodyGrad;
+        ctx.fillRect(bx, bodyTop, bw, bodyH);
+
+        ctx.strokeStyle = note.state === 'holding' ? '#FFFFFF' : primaryColor;
+        ctx.lineWidth = note.state === 'holding' ? 2.5 : 1.5;
+        ctx.strokeRect(bx, bodyTop, bw, bodyH);
+
+        ctx.fillStyle = '#FFFFFF';
+        ctx.globalAlpha = 0.85;
+        ctx.fillRect(bx - 2, tailY - 3, bw + 4, 6);
+        ctx.restore();
+      }
+
+      ctx.save();
+      if (this.cfg.effectsEnabled) {
+        ctx.shadowColor = primaryColor;
+        ctx.shadowBlur = note.state === 'holding' ? 18 : 10;
+      }
+      const headGrad = ctx.createLinearGradient(nx, headY - noteH / 2, nx + nw, headY + noteH / 2);
+      headGrad.addColorStop(0, primaryColor);
+      headGrad.addColorStop(1, '#FFFFFF');
+      ctx.fillStyle = headGrad;
+
+      this.drawNoteShape(ctx, nx, headY - noteH / 2, nw, noteH, this.noteSkin.noteShape);
+      ctx.fill();
+
+      ctx.shadowBlur = 0;
+      ctx.fillStyle = 'rgba(255,255,255,0.9)';
+      ctx.fillRect(nx + 4, headY - 2, nw - 8, 4);
+      ctx.restore();
+    }
+    this.visibleNoteCount = visible;
+
+    // 5. Judgement line & key receptors
+    ctx.save();
+    if (this.cfg.effectsEnabled) {
+      ctx.shadowColor = this.lineSkin.colors.judgeGlow;
+      ctx.shadowBlur = 20;
+    }
+    ctx.fillStyle = this.lineSkin.colors.judgeLine;
+    ctx.fillRect(boardX, judgeY - 2.5, laneMaxW, 5);
+    ctx.restore();
+
+    for (let i = 0; i < keyCount; i++) {
+      const lx = boardX + i * laneW;
+      const pressed = this.keyPressed[i];
+      const padX = Math.max(4, laneW * 0.08);
+      const rw = laneW - padX * 2;
+      const ry = isUp ? judgeY - 34 : judgeY + 10;
+
+      ctx.save();
+      ctx.fillStyle = pressed ? this.lineSkin.colors.judgeLine : 'rgba(255,255,255,0.06)';
+      ctx.strokeStyle = pressed ? '#FFFFFF' : 'rgba(255,255,255,0.22)';
+      ctx.lineWidth = pressed ? 2 : 1;
+      this.drawRoundRect(ctx, lx + padX, ry, rw, 26, 8);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = pressed ? '#0B0B12' : 'rgba(245,245,250,0.88)';
+      ctx.font = '700 12px "Orbitron", "Inter", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      const label = formatKeyCode(this.cfg.keyBindings[i] || `K${i + 1}`);
+      ctx.fillText(label, lx + laneW / 2, ry + 13.5);
+      ctx.restore();
+    }
+
+    // 6. Hit burst effects
+    if (this.cfg.effectsEnabled) {
+      for (const b of this.bursts) {
+        const age = (now - b.startAt) / 380;
+        const cx = boardX + b.lane * laneW + laneW / 2;
+        const radius = laneW * 0.25 + age * (laneW * 0.65);
+        ctx.save();
+        ctx.globalAlpha = Math.max(0, 1 - age);
+        ctx.strokeStyle = b.color;
+        ctx.lineWidth = 4 * (1 - age) + 1;
+        ctx.beginPath();
+        ctx.ellipse(cx, judgeY, radius, radius * 0.42, 0, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+
+    // 7. Combo & Milestone
+    const centerY = isUp ? H * 0.56 : H * 0.42;
+    if (this.combo >= 2) {
+      const bump =
+        this.floatingJudge && now - this.floatingJudge.startAt < 140
+          ? 1 + (1 - (now - this.floatingJudge.startAt) / 140) * 0.22
+          : 1;
+      ctx.save();
+      ctx.translate(W / 2, centerY);
+      ctx.scale(bump, bump);
+      if (this.cfg.effectsEnabled) {
+        ctx.shadowColor = this.comboSkin.colors.comboGlow;
+        ctx.shadowBlur = this.combo >= 100 ? 28 : 16;
+      }
+      ctx.font = `900 ${this.combo >= 100 ? 58 : 50}px "Orbitron", "Inter", sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = this.comboSkin.colors.comboPrimary;
+      ctx.fillText(String(this.combo), 0, 0);
+
+      ctx.shadowBlur = 0;
+      ctx.font = '700 12px "Orbitron", "Inter", sans-serif';
+      ctx.fillStyle = 'rgba(245,245,250,0.72)';
+      ctx.fillText('COMBO', 0, 34);
+      ctx.restore();
+    }
+
+    if (this.activeMilestone && now - this.milestoneStartAt < 1100 && this.cfg.effectsEnabled) {
+      const p = (now - this.milestoneStartAt) / 1100;
+      const alpha = p < 0.2 ? p / 0.2 : 1 - (p - 0.2) / 0.8;
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, alpha);
+      ctx.font = '800 22px "Orbitron", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillStyle = this.comboSkin.colors.judgeLine;
+      ctx.shadowColor = this.comboSkin.colors.comboGlow;
+      ctx.shadowBlur = 24;
+      ctx.fillText(`${this.activeMilestone} COMBO!`, W / 2, centerY - 62 - p * 18);
+      ctx.restore();
+    }
+
+    // 8. Floating judgement label
+    if (this.floatingJudge) {
+      const age = (now - this.floatingJudge.startAt) / 520;
+      if (age < 1) {
+        const alpha = age < 0.15 ? 1 : 1 - (age - 0.15) / 0.85;
+        const scale = age < 0.12 ? 1.24 - age * 2 : 1;
+        const jy = centerY + 68;
+        ctx.save();
+        ctx.translate(W / 2, jy);
+        ctx.scale(scale, scale);
+        ctx.globalAlpha = Math.max(0, alpha);
+        ctx.font = '900 28px "Orbitron", "Inter", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = this.floatingJudge.color;
+        if (this.cfg.effectsEnabled) {
+          ctx.shadowColor = this.floatingJudge.color;
+          ctx.shadowBlur = 18;
+        }
+        ctx.fillText(this.floatingJudge.text, 0, 0);
+
+        if (this.floatingJudge.deltaLabel) {
+          ctx.shadowBlur = 0;
+          ctx.font = '700 11px "Inter", sans-serif';
+          ctx.fillStyle = this.floatingJudge.deltaLabel === 'FAST' ? '#00D9FF' : '#FFBE3B';
+          ctx.fillText(this.floatingJudge.deltaLabel, 0, 22);
+        }
+        ctx.restore();
+      }
+    }
+
+    // 9. Optional Hit Error Bar (FAST / LATE visual timing calibrator when Debug enabled)
+    if (this.cfg.showSyncDebug) {
+      const barW = Math.min(260, laneMaxW * 0.85);
+      const barX = (W - barW) / 2;
+      const barY = isUp ? judgeY - 58 : judgeY + 52;
+      const maxRange = 180;
+      ctx.save();
+      ctx.fillStyle = 'rgba(11, 11, 18, 0.72)';
+      this.drawRoundRect(ctx, barX, barY, barW, 12, 6);
+      ctx.fill();
+
+      // Perfect zone indicator
+      const perfW = (this.cfg.windows.perfectMs / maxRange) * (barW / 2);
+      ctx.fillStyle = 'rgba(0, 217, 255, 0.28)';
+      ctx.fillRect(W / 2 - perfW, barY + 2, perfW * 2, 8);
+
+      // Center 0ms marker
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillRect(W / 2 - 1, barY - 2, 2, 16);
+
+      // Individual recent timing ticks
+      for (const tick of this.errorTicks) {
+        const age = (now - tick.at) / 3500;
+        const tx = W / 2 + (tick.deltaMs / maxRange) * (barW / 2);
+        ctx.globalAlpha = Math.max(0.1, 1 - age);
+        ctx.fillStyle = tick.color;
+        ctx.fillRect(tx - 1.5, barY + 1, 3, 10);
+      }
+      ctx.restore();
+    }
+  }
+
+  private drawNoteShape(
+    ctx: CanvasRenderingContext2D,
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+    shape: SkinPalette['noteShape']
+  ) {
+    if (shape === 'bar') {
+      ctx.beginPath();
+      ctx.rect(x, y + h * 0.15, w, h * 0.7);
+      return;
+    }
+    if (shape === 'pill') {
+      this.drawRoundRect(ctx, x, y, w, h, h / 2);
+      return;
+    }
+    if (shape === 'sharp') {
+      ctx.beginPath();
+      ctx.moveTo(x + 8, y);
+      ctx.lineTo(x + w, y);
+      ctx.lineTo(x + w - 8, y + h);
+      ctx.lineTo(x, y + h);
+      ctx.closePath();
+      return;
+    }
+    if (shape === 'diamond') {
+      ctx.beginPath();
+      ctx.moveTo(x + w * 0.1, y);
+      ctx.lineTo(x + w * 0.9, y);
+      ctx.lineTo(x + w, y + h * 0.5);
+      ctx.lineTo(x + w * 0.9, y + h);
+      ctx.lineTo(x + w * 0.1, y + h);
+      ctx.lineTo(x, y + h * 0.5);
+      ctx.closePath();
+      return;
+    }
+    this.drawRoundRect(ctx, x, y, w, h, 7);
+  }
+
+  private drawRoundRect(
+    ctx: CanvasRenderingContext2D,
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+    r: number
+  ) {
+    const rad = Math.min(r, w / 2, h / 2);
+    ctx.beginPath();
+    ctx.moveTo(x + rad, y);
+    ctx.arcTo(x + w, y, x + w, y + h, rad);
+    ctx.arcTo(x + w, y + h, x, y + h, rad);
+    ctx.arcTo(x, y + h, x, y, rad);
+    ctx.arcTo(x, y, x + w, y, rad);
+    ctx.closePath();
+  }
+}

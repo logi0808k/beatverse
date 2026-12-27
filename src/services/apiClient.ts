@@ -1,0 +1,371 @@
+import type { AiChartGenerationRequest, AiChartGenerationResponse, BackendHealth } from '../types/ai';
+import type {
+  BugReportCategory,
+  BugReportItem,
+  BugReportStatus,
+  UserFeedbackItem,
+} from '../types/beta';
+
+const API_BASE = import.meta.env.VITE_API_BASE_URL?.replace(/\/$/, '') || '';
+
+async function fetchWithTimeout(
+  url: string,
+  init: RequestInit = {},
+  timeoutMs = 20000
+): Promise<Response> {
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      throw new Error('서버 응답 시간이 초과되었습니다. 네트워크 연결을 확인한 뒤 다시 시도해 주세요.');
+    }
+    throw new Error('서버에 연결할 수 없습니다. 인터넷 연결 또는 서버 실행 상태를 확인해 주세요.');
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
+function buildFriendlyApiError(status: number, body: unknown, fallback: string): Error & {
+  status?: number;
+  code?: string;
+} {
+  const obj = (body && typeof body === 'object' ? body : {}) as {
+    error?: string;
+    message?: string;
+    code?: string;
+  };
+  let msg = obj.error || obj.message || '';
+  if (!msg) {
+    if (status === 400) msg = '입력한 내용을 다시 확인해 주세요.';
+    else if (status === 401) msg = '인증이 필요합니다. 다시 로그인하거나 관리자 키를 확인해 주세요.';
+    else if (status === 403) msg = '접근 권한이 없습니다.';
+    else if (status === 404) msg = '요청한 항목을 찾을 수 없습니다.';
+    else if (status === 409) msg = '이미 동일한 요청이 처리되었습니다.';
+    else if (status === 429) msg = '요청이 너무 많습니다. 잠시 후 다시 시도해 주세요.';
+    else if (status === 503) msg = '현재 해당 서버 기능이 비활성화되어 있거나 점검 중입니다.';
+    else if (status >= 500) msg = '서버 처리 중 일시적인 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.';
+    else msg = `${fallback} (HTTP ${status})`;
+  }
+  const err = new Error(msg) as Error & { status?: number; code?: string };
+  err.status = status;
+  err.code = obj.code;
+  return err;
+}
+
+function buildAdminHeaders(opts: { accessToken?: string | null; adminKey?: string | null }): HeadersInit {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (opts.accessToken) headers.Authorization = `Bearer ${opts.accessToken}`;
+  if (opts.adminKey) headers['X-Beta-Admin-Key'] = opts.adminKey;
+  return headers;
+}
+
+export async function fetchBackendHealth(): Promise<BackendHealth> {
+  try {
+    const res = await fetchWithTimeout(`${API_BASE}/api/health`, {}, 6000);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    return {
+      ok: Boolean(data.ok),
+      apiReachable: true,
+      appVersion: String(data.appVersion || '0.9.0-beta'),
+      betaMode: Boolean(data.betaMode ?? true),
+      betaStorageMode: data.betaStorageMode === 'supabase' ? 'supabase' : 'local_file',
+      betaAdminKeyConfigured: Boolean(data.betaAdminKeyConfigured),
+      geminiConfigured: Boolean(data.geminiConfigured),
+      geminiModel: String(data.geminiModel || 'gemini-3.5-flash-lite'),
+      supabaseServerConfigured: Boolean(data.supabaseServerConfigured),
+      rateLimit: data.rateLimit ?? { max: 10, windowMs: 60000 },
+    };
+  } catch {
+    return {
+      ok: false,
+      apiReachable: false,
+      appVersion: '0.9.0-beta',
+      betaMode: true,
+      betaStorageMode: 'local_file',
+      betaAdminKeyConfigured: false,
+      geminiConfigured: false,
+      geminiModel: 'gemini-3.5-flash-lite',
+      supabaseServerConfigured: false,
+      rateLimit: { max: 10, windowMs: 60000 },
+    };
+  }
+}
+
+export async function requestGeminiChartGeneration(
+  payload: AiChartGenerationRequest
+): Promise<AiChartGenerationResponse> {
+  const res = await fetchWithTimeout(
+    `${API_BASE}/api/ai/analyze-and-chart`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    },
+    95000
+  );
+
+  const data = await res.json().catch(() => null);
+  if (!res.ok) {
+    throw buildFriendlyApiError(
+      res.status,
+      data,
+      res.status === 503
+        ? 'Gemini AI 서버 키가 설정되지 않았습니다. 수동 편집기 또는 로컬 DSP 자동 채보(베타)를 이용해 주세요.'
+        : 'AI 채보 생성 요청 실패'
+    );
+  }
+  return data as AiChartGenerationResponse;
+}
+
+export async function checkGeminiServerKey(): Promise<{ ok: boolean; message: string }> {
+  try {
+    const res = await fetchWithTimeout(`${API_BASE}/api/ai/check-key`, { method: 'POST' }, 12000);
+    const data = (await res.json().catch(() => ({}))) as { ok?: boolean; message?: string };
+    return {
+      ok: Boolean(res.ok && data.ok),
+      message: data.message || (res.ok ? 'Gemini API 연결 정상' : `키 확인 실패 (HTTP ${res.status})`),
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      message: err instanceof Error ? err.message : '백엔드 API 서버에 연결할 수 없습니다.',
+    };
+  }
+}
+
+// --- Open Beta Public Submission APIs ---
+
+export async function submitBugReport(payload: {
+  category: BugReportCategory;
+  title: string;
+  description: string;
+  pageRoute: string;
+  browserInfo: string;
+  viewport: string;
+  theme: 'dark' | 'light';
+  appVersion: string;
+}): Promise<{ id: string; status: BugReportStatus; createdAt: string; storageMode: 'supabase' | 'local_file' }> {
+  const res = await fetchWithTimeout(
+    `${API_BASE}/api/beta/bug-reports`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    },
+    15000
+  );
+  const data = await res.json().catch(() => null);
+  if (!res.ok) {
+    throw buildFriendlyApiError(res.status, data, '버그 제보 저장에 실패했습니다.');
+  }
+  return data as { id: string; status: BugReportStatus; createdAt: string; storageMode: 'supabase' | 'local_file' };
+}
+
+export async function submitUserFeedback(payload: {
+  playSessionId: string;
+  chartId: string;
+  chartTitle: string;
+  difficulty: 'easy' | 'normal' | 'hard' | 'expert';
+  keyCount: 4 | 6 | 7 | 8;
+  rating: number;
+  tags: string[];
+  comment: string;
+  appVersion: string;
+}): Promise<{ id: string; createdAt: string; storageMode: 'supabase' | 'local_file' }> {
+  const res = await fetchWithTimeout(
+    `${API_BASE}/api/beta/feedback`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    },
+    15000
+  );
+  const data = await res.json().catch(() => null);
+  if (!res.ok) {
+    throw buildFriendlyApiError(res.status, data, '피드백 저장에 실패했습니다.');
+  }
+  return data as { id: string; createdAt: string; storageMode: 'supabase' | 'local_file' };
+}
+
+// --- Open Beta Admin APIs (Server-Verified) ---
+
+export async function checkAdminStatus(auth: {
+  accessToken?: string | null;
+  adminKey?: string | null;
+}): Promise<{
+  authorized: boolean;
+  method?: string;
+  adminLabel?: string;
+  storageMode?: 'supabase' | 'local_file';
+  adminKeyConfigured?: boolean;
+  error?: string;
+}> {
+  try {
+    const res = await fetchWithTimeout(
+      `${API_BASE}/api/admin/beta/status`,
+      { headers: buildAdminHeaders(auth) },
+      10000
+    );
+    const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+    return {
+      authorized: Boolean(res.ok && data.authorized),
+      method: data.method as string | undefined,
+      adminLabel: data.adminLabel as string | undefined,
+      storageMode: data.storageMode as 'supabase' | 'local_file' | undefined,
+      adminKeyConfigured: Boolean(data.adminKeyConfigured),
+      error: (data.error as string | undefined) || undefined,
+    };
+  } catch (err) {
+    return {
+      authorized: false,
+      error: err instanceof Error ? err.message : '관리자 권한 확인 중 오류가 발생했습니다.',
+    };
+  }
+}
+
+export async function fetchAdminBugReports(auth: {
+  accessToken?: string | null;
+  adminKey?: string | null;
+}): Promise<{ reports: BugReportItem[]; storageMode: 'supabase' | 'local_file' }> {
+  const res = await fetchWithTimeout(
+    `${API_BASE}/api/admin/beta/reports`,
+    { headers: buildAdminHeaders(auth) },
+    15000
+  );
+  const data = await res.json().catch(() => null);
+  if (!res.ok) {
+    throw buildFriendlyApiError(res.status, data, '버그 제보 목록 조회에 실패했습니다.');
+  }
+  return data as { reports: BugReportItem[]; storageMode: 'supabase' | 'local_file' };
+}
+
+export async function updateAdminBugReport(
+  id: string,
+  patch: { status: BugReportStatus; adminNote: string },
+  auth: { accessToken?: string | null; adminKey?: string | null }
+): Promise<{ id: string; status: BugReportStatus; adminNote: string; updatedAt: string }> {
+  const res = await fetchWithTimeout(
+    `${API_BASE}/api/admin/beta/reports/${encodeURIComponent(id)}`,
+    {
+      method: 'PATCH',
+      headers: buildAdminHeaders(auth),
+      body: JSON.stringify(patch),
+    },
+    15000
+  );
+  const data = await res.json().catch(() => null);
+  if (!res.ok) {
+    throw buildFriendlyApiError(res.status, data, '제보 상태 업데이트에 실패했습니다.');
+  }
+  return data as { id: string; status: BugReportStatus; adminNote: string; updatedAt: string };
+}
+
+export async function fetchAdminFeedback(auth: {
+  accessToken?: string | null;
+  adminKey?: string | null;
+}): Promise<{ feedback: UserFeedbackItem[]; storageMode: 'supabase' | 'local_file' }> {
+  const res = await fetchWithTimeout(
+    `${API_BASE}/api/admin/beta/feedback`,
+    { headers: buildAdminHeaders(auth) },
+    15000
+  );
+  const data = await res.json().catch(() => null);
+  if (!res.ok) {
+    throw buildFriendlyApiError(res.status, data, '피드백 목록 조회에 실패했습니다.');
+  }
+  return data as { feedback: UserFeedbackItem[]; storageMode: 'supabase' | 'local_file' };
+}
+
+// --- Authenticated Profile APIs (Server-Verified JWT) ---
+
+export interface RawProfileRow {
+  id: string;
+  username: string;
+  avatar_url: string | null;
+  bio: string | null;
+  level: number;
+  total_xp: number;
+  total_plays: number;
+  total_clears: number;
+  best_score: number;
+  average_accuracy: number;
+  max_combo_ever: number;
+  settings?: Record<string, unknown> | null;
+  created_at: string;
+}
+
+export async function fetchServerProfileMe(accessToken: string): Promise<{
+  profile: RawProfileRow;
+  skins: string[];
+  achievements: string[];
+}> {
+  const res = await fetchWithTimeout(
+    `${API_BASE}/api/profile/me`,
+    {
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+      },
+    },
+    12000
+  );
+  const data = await res.json().catch(() => null);
+  if (!res.ok) {
+    throw buildFriendlyApiError(res.status, data, '프로필 정보를 불러오지 못했습니다.');
+  }
+  return data as { profile: RawProfileRow; skins: string[]; achievements: string[] };
+}
+
+export async function patchServerProfileMe(
+  accessToken: string,
+  patch: {
+    username?: string;
+    bio?: string;
+    avatarUrl?: string | null;
+    settings?: Record<string, unknown>;
+  }
+): Promise<{ profile: RawProfileRow }> {
+  const res = await fetchWithTimeout(
+    `${API_BASE}/api/profile/me`,
+    {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${accessToken}`,
+      },
+      body: JSON.stringify(patch),
+    },
+    15000
+  );
+  const data = await res.json().catch(() => null);
+  if (!res.ok) {
+    throw buildFriendlyApiError(res.status, data, '프로필 저장에 실패했습니다.');
+  }
+  return data as { profile: RawProfileRow };
+}
+
+export async function uploadServerProfileAvatar(
+  accessToken: string,
+  payload: { dataBase64: string; mimeType: string }
+): Promise<{ avatarUrl: string; profile: RawProfileRow }> {
+  const res = await fetchWithTimeout(
+    `${API_BASE}/api/profile/avatar`,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${accessToken}`,
+      },
+      body: JSON.stringify(payload),
+    },
+    25000
+  );
+  const data = await res.json().catch(() => null);
+  if (!res.ok) {
+    throw buildFriendlyApiError(res.status, data, '프로필 이미지 업로드에 실패했습니다.');
+  }
+  return data as { avatarUrl: string; profile: RawProfileRow };
+}

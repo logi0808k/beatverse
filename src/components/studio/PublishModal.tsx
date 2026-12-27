@@ -1,0 +1,242 @@
+import { useState } from 'react';
+import { CheckCircle2, Globe, Lock, ShieldAlert, Upload } from 'lucide-react';
+import { useAuth } from '../../contexts/AuthContext';
+import { validateAndRepairChart } from '../../lib/chartValidator';
+import type { Chart, Visibility } from '../../types/game';
+import { Button } from '../ui/Button';
+import { DifficultyBadge } from '../ui/Badge';
+import { Modal } from '../ui/Modal';
+
+export function PublishModal({
+  open,
+  onClose,
+  chart,
+  hasTestPlayed,
+  onPublish,
+}: {
+  open: boolean;
+  onClose: () => void;
+  chart: Chart;
+  hasTestPlayed: boolean;
+  onPublish: (updatedMeta: {
+    title: string;
+    description: string;
+    visibility: Visibility;
+    levelRating: number;
+    thumbnailUrl: string;
+    versionSummary: string;
+  }) => Promise<void>;
+}) {
+  const { isConfigured, user, setAuthModalOpen } = useAuth();
+  const [title, setTitle] = useState(chart.title);
+  const [description, setDescription] = useState(chart.description);
+  const [visibility, setVisibility] = useState<Visibility>(chart.visibility);
+  const [levelRating, setLevelRating] = useState(chart.levelRating);
+  const [thumbnailUrl, setThumbnailUrl] = useState(chart.thumbnailUrl);
+  const [versionSummary, setVersionSummary] = useState(
+    chart.version > 1 ? '패턴 및 싱크 개선' : '최초 게시'
+  );
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const check = validateAndRepairChart(
+    chart.notes,
+    {
+      keyCount: chart.keyCount,
+      durationMs: Math.max(5000, (chart.endTimeSec - chart.startTimeSec) * 1000),
+      bpm: chart.bpm,
+      difficulty: chart.difficulty,
+    },
+    false
+  );
+
+  const handleConfirm = async () => {
+    setError(null);
+    if (!title.trim()) {
+      setError('맵 제목을 입력해 주세요.');
+      return;
+    }
+    if (chart.notes.length < 5) {
+      setError('최소 5개 이상의 노트가 필요합니다.');
+      return;
+    }
+    setSubmitting(true);
+    try {
+      await onPublish({
+        title: title.trim(),
+        description: description.trim(),
+        visibility,
+        levelRating,
+        thumbnailUrl: thumbnailUrl.trim(),
+        versionSummary: versionSummary.trim() || '업데이트',
+      });
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '게시 중 오류가 발생했습니다.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      title="커뮤니티 맵 게시"
+      subtitle="게시 전 채보 정보, 검증 결과, 공개 범위를 최종 확인합니다."
+      maxWidth="max-w-xl"
+    >
+      {!isConfigured || !user ? (
+        <div className="space-y-4">
+          <div className="flex items-start gap-3 rounded-xl border border-[#FFBE3B]/40 bg-[#FFBE3B]/10 p-4 text-xs text-[var(--bv-text-muted)]">
+            <ShieldAlert className="mt-0.5 h-5 w-5 shrink-0 text-[#FFBE3B]" />
+            <div className="space-y-1">
+              <p className="font-semibold text-[#FFBE3B]">커뮤니티 게시는 Supabase 로그인이 필요합니다</p>
+              <p>
+                {!isConfigured
+                  ? '현재 Supabase가 연결되지 않아 로컬 임시 저장만 가능합니다. 연결 후 실제 커뮤니티에 공개할 수 있습니다.'
+                  : '먼저 로그인하여 본인 계정으로 맵을 게시해 주세요.'}
+              </p>
+            </div>
+          </div>
+          <div className="flex justify-end gap-2">
+            <Button variant="secondary" onClick={onClose}>
+              닫기
+            </Button>
+            {isConfigured && (
+              <Button
+                onClick={() => {
+                  onClose();
+                  setAuthModalOpen(true);
+                }}
+              >
+                로그인하기
+              </Button>
+            )}
+          </div>
+        </div>
+      ) : (
+        <div className="space-y-4 text-xs">
+          {/* Checklist */}
+          <div className="grid gap-2 rounded-xl bg-black/30 p-3 sm:grid-cols-2">
+            <div className="flex items-center gap-2">
+              <CheckCircle2
+                className={`h-4 w-4 ${hasTestPlayed ? 'text-[#2DE0A0]' : 'text-[#FFBE3B]'}`}
+              />
+              <span>{hasTestPlayed ? '테스트 플레이 완료' : '테스트 플레이 권장'}</span>
+            </div>
+            <div className="flex items-center gap-2">
+              <CheckCircle2
+                className={`h-4 w-4 ${check.report.valid ? 'text-[#2DE0A0]' : 'text-[#FF4F7D]'}`}
+              />
+              <span>
+                검증 점수 {check.report.score}/100 ({chart.notes.length} 노트)
+              </span>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <DifficultyBadge difficulty={chart.difficulty} rating={levelRating} />
+            <span className="font-display text-[var(--bv-secondary)]">{chart.keyCount}K</span>
+            <span className="text-[var(--bv-text-subtle)]">{chart.bpm} BPM</span>
+          </div>
+
+          <label className="block space-y-1">
+            <span className="text-[var(--bv-text-muted)]">맵 제목</span>
+            <input
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              className="w-full rounded-xl border border-[var(--bv-border)] bg-[var(--bv-bg-elevated)] px-3 py-2 text-sm text-[var(--bv-text)] outline-none focus:border-[var(--bv-primary)]"
+            />
+          </label>
+
+          <label className="block space-y-1">
+            <span className="text-[var(--bv-text-muted)]">설명</span>
+            <textarea
+              rows={3}
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              placeholder="패턴 특징이나 제작 코멘트를 작성해 주세요."
+              className="w-full rounded-xl border border-[var(--bv-border)] bg-[var(--bv-bg-elevated)] px-3 py-2 text-sm text-[var(--bv-text)] outline-none focus:border-[var(--bv-primary)]"
+            />
+          </label>
+
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className="space-y-1">
+              <span className="text-[var(--bv-text-muted)]">난이도 레벨 (1~20)</span>
+              <input
+                type="number"
+                min={1}
+                max={20}
+                value={levelRating}
+                onChange={(e) => setLevelRating(Number(e.target.value) || 5)}
+                className="w-full rounded-xl border border-[var(--bv-border)] bg-[var(--bv-bg-elevated)] px-3 py-2 text-sm text-[var(--bv-text)] outline-none focus:border-[var(--bv-primary)]"
+              />
+            </label>
+            <label className="space-y-1">
+              <span className="text-[var(--bv-text-muted)]">버전 요약</span>
+              <input
+                value={versionSummary}
+                onChange={(e) => setVersionSummary(e.target.value)}
+                className="w-full rounded-xl border border-[var(--bv-border)] bg-[var(--bv-bg-elevated)] px-3 py-2 text-sm text-[var(--bv-text)] outline-none focus:border-[var(--bv-primary)]"
+              />
+            </label>
+          </div>
+
+          <label className="block space-y-1">
+            <span className="text-[var(--bv-text-muted)]">썸네일 URL</span>
+            <input
+              value={thumbnailUrl}
+              onChange={(e) => setThumbnailUrl(e.target.value)}
+              className="w-full rounded-xl border border-[var(--bv-border)] bg-[var(--bv-bg-elevated)] px-3 py-2 text-sm text-[var(--bv-text)] outline-none focus:border-[var(--bv-primary)]"
+            />
+          </label>
+
+          <div className="space-y-1.5">
+            <span className="text-[var(--bv-text-muted)]">공개 범위</span>
+            <div className="grid grid-cols-3 gap-2">
+              {([
+                { id: 'public', label: '전체 공개', icon: Globe },
+                { id: 'unlisted', label: '링크 공개', icon: Globe },
+                { id: 'private', label: '비공개', icon: Lock },
+              ] as const).map((opt) => {
+                const Icon = opt.icon;
+                const active = visibility === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setVisibility(opt.id)}
+                    className={`flex items-center justify-center gap-1.5 rounded-xl border py-2 font-semibold transition ${
+                      active
+                        ? 'border-[var(--bv-primary)] bg-[var(--bv-primary-soft)] text-[var(--bv-text)]'
+                        : 'border-[var(--bv-border)] bg-[var(--bv-bg-elevated)] text-[var(--bv-text-muted)]'
+                    }`}
+                  >
+                    <Icon className="h-3.5 w-3.5" />
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {error && (
+            <div className="rounded-xl border border-[#FF4F7D]/40 bg-[#FF4F7D]/10 p-3 text-[#FF88A8]">
+              {error}
+            </div>
+          )}
+
+          <div className="flex justify-end gap-2 pt-2">
+            <Button variant="secondary" onClick={onClose}>
+              취소
+            </Button>
+            <Button loading={submitting} icon={<Upload className="h-4 w-4" />} onClick={handleConfirm}>
+              게시하기
+            </Button>
+          </div>
+        </div>
+      )}
+    </Modal>
+  );
+}

@@ -1,0 +1,389 @@
+import crypto from 'node:crypto';
+
+const ALLOWED_AVATAR_MIMES = new Map([
+  ['image/png', 'png'],
+  ['image/jpeg', 'jpg'],
+  ['image/jpg', 'jpg'],
+  ['image/webp', 'webp'],
+  ['image/gif', 'gif'],
+]);
+
+const MAX_AVATAR_BYTES = 2 * 1024 * 1024;
+
+function getSupabaseServerConfig() {
+  const url = (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '')
+    .trim()
+    .replace(/\/$/, '');
+  const serviceKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
+  return {
+    url,
+    serviceKey,
+    configured: Boolean(url && serviceKey),
+  };
+}
+
+export function isProfileServerConfigured() {
+  return getSupabaseServerConfig().configured;
+}
+
+export function validateProfilePatch(input) {
+  const patch = {};
+
+  if (input.username !== undefined) {
+    const clean = String(input.username).trim();
+    if (clean.length < 2 || clean.length > 24) {
+      const err = new Error('닉네임은 2자 이상 24자 이하로 입력해 주세요.');
+      err.status = 400;
+      err.code = 'INVALID_USERNAME';
+      throw err;
+    }
+    patch.username = clean;
+  }
+
+  if (input.bio !== undefined) {
+    const cleanBio = String(input.bio ?? '').trim();
+    if (cleanBio.length > 240) {
+      const err = new Error('자기소개는 240자 이하로 입력해 주세요.');
+      err.status = 400;
+      err.code = 'INVALID_BIO';
+      throw err;
+    }
+    patch.bio = cleanBio;
+  }
+
+  if (input.avatarUrl !== undefined) {
+    if (input.avatarUrl === null || input.avatarUrl === '') {
+      patch.avatar_url = null;
+    } else {
+      const urlStr = String(input.avatarUrl).trim();
+      if (!/^https?:\/\/.+/i.test(urlStr) || urlStr.length > 500) {
+        const err = new Error('올바른 프로필 이미지 URL 형식이 아닙니다.');
+        err.status = 400;
+        err.code = 'INVALID_AVATAR_URL';
+        throw err;
+      }
+      patch.avatar_url = urlStr;
+    }
+  }
+
+  if (input.settings !== undefined) {
+    if (!input.settings || typeof input.settings !== 'object' || Array.isArray(input.settings)) {
+      const err = new Error('설정 형식이 올바르지 않습니다.');
+      err.status = 400;
+      err.code = 'INVALID_SETTINGS';
+      throw err;
+    }
+    patch.settings = input.settings;
+  }
+
+  if (Object.keys(patch).length === 0) {
+    const err = new Error('변경할 프로필 항목이 없습니다.');
+    err.status = 400;
+    err.code = 'EMPTY_PATCH';
+    throw err;
+  }
+
+  patch.updated_at = new Date().toISOString();
+  return patch;
+}
+
+export function validateAvatarPayload({ dataBase64, mimeType }) {
+  const cleanMime = String(mimeType || '').split(';')[0].trim().toLowerCase();
+  const ext = ALLOWED_AVATAR_MIMES.get(cleanMime);
+  if (!ext) {
+    const err = new Error('지원되는 이미지 형식(PNG, JPG, WEBP, GIF)만 업로드할 수 있습니다.');
+    err.status = 400;
+    err.code = 'INVALID_IMAGE_TYPE';
+    throw err;
+  }
+
+  const rawB64 = String(dataBase64 || '').replace(/^data:[^;]+;base64,/, '').trim();
+  if (!rawB64) {
+    const err = new Error('이미지 데이터가 비어 있습니다.');
+    err.status = 400;
+    err.code = 'EMPTY_IMAGE';
+    throw err;
+  }
+
+  const buffer = Buffer.from(rawB64, 'base64');
+  if (buffer.length === 0 || buffer.length > MAX_AVATAR_BYTES) {
+    const err = new Error('프로필 이미지는 2MB 이하만 업로드할 수 있습니다.');
+    err.status = 400;
+    err.code = 'IMAGE_TOO_LARGE';
+    throw err;
+  }
+
+  return { buffer, mimeType: cleanMime, ext };
+}
+
+function deriveDefaultUsername(authUser) {
+  const metaName = String(authUser.userMetadata?.username || '').trim();
+  const emailPrefix = String(authUser.email || '').split('@')[0] || '';
+  let base = (metaName || emailPrefix || 'Player')
+    .replace(/[^a-zA-Z0-9가-힣_-]/g, '')
+    .slice(0, 18);
+  if (base.length < 2) base = 'Player';
+  return base;
+}
+
+async function serviceRest(pathAndQuery, init = {}, fetchImpl = fetch) {
+  const cfg = getSupabaseServerConfig();
+  if (!cfg.configured) {
+    const err = new Error('서버 Supabase 환경변수가 설정되지 않았습니다.');
+    err.status = 503;
+    err.code = 'SUPABASE_SERVER_UNCONFIGURED';
+    throw err;
+  }
+
+  const res = await fetchImpl(`${cfg.url}/rest/v1/${pathAndQuery}`, {
+    ...init,
+    headers: {
+      apikey: cfg.serviceKey,
+      Authorization: `Bearer ${cfg.serviceKey}`,
+      'Content-Type': 'application/json',
+      ...(init.headers || {}),
+    },
+  });
+
+  const text = await res.text().catch(() => '');
+  let parsed = null;
+  try {
+    parsed = text ? JSON.parse(text) : null;
+  } catch {
+    parsed = null;
+  }
+
+  if (!res.ok) {
+    const pgCode = parsed?.code;
+    const rawMsg = parsed?.message || text || res.statusText;
+    if (pgCode === '23505' || /duplicate key/i.test(rawMsg)) {
+      const err = new Error('이미 사용 중인 닉네임입니다. 다른 닉네임을 입력해 주세요.');
+      err.status = 409;
+      err.code = 'USERNAME_TAKEN';
+      throw err;
+    }
+    if (pgCode === '23514' || /check constraint/i.test(rawMsg)) {
+      const err = new Error('입력 값이 허용 범위를 벗어났습니다. 닉네임은 2~24자로 입력해 주세요.');
+      err.status = 400;
+      err.code = 'CONSTRAINT_VIOLATION';
+      throw err;
+    }
+    const err = new Error(`프로필 저장 오류 (HTTP ${res.status}): ${String(rawMsg).slice(0, 180)}`);
+    err.status = res.status >= 400 && res.status < 500 ? res.status : 502;
+    throw err;
+  }
+
+  return parsed;
+}
+
+export async function verifySupabaseUserFromRequest(req, fetchImpl = fetch) {
+  const cfg = getSupabaseServerConfig();
+  if (!cfg.configured) {
+    const err = new Error('서버 Supabase 환경변수가 설정되지 않았습니다.');
+    err.status = 503;
+    err.code = 'SUPABASE_SERVER_UNCONFIGURED';
+    throw err;
+  }
+
+  const authHeader = String(req.headers.authorization || '');
+  if (!authHeader.startsWith('Bearer ')) {
+    const err = new Error('로그인이 필요합니다.');
+    err.status = 401;
+    err.code = 'AUTH_REQUIRED';
+    throw err;
+  }
+
+  const token = authHeader.slice(7).trim();
+  if (!token) {
+    const err = new Error('인증 토큰이 비어 있습니다.');
+    err.status = 401;
+    err.code = 'AUTH_REQUIRED';
+    throw err;
+  }
+
+  const res = await fetchImpl(`${cfg.url}/auth/v1/user`, {
+    headers: {
+      apikey: cfg.serviceKey,
+      Authorization: `Bearer ${token}`,
+    },
+  });
+
+  if (!res.ok) {
+    const err = new Error('로그인 세션이 만료되었거나 유효하지 않습니다. 다시 로그인해 주세요.');
+    err.status = 401;
+    err.code = 'INVALID_SESSION';
+    throw err;
+  }
+
+  const user = await res.json();
+  if (!user?.id) {
+    const err = new Error('사용자 정보를 확인할 수 없습니다.');
+    err.status = 401;
+    err.code = 'INVALID_SESSION';
+    throw err;
+  }
+
+  return {
+    userId: String(user.id),
+    email: String(user.email || ''),
+    userMetadata: user.user_metadata && typeof user.user_metadata === 'object' ? user.user_metadata : {},
+  };
+}
+
+export async function ensureProfileRow(authUser, fetchImpl = fetch) {
+  const rows = await serviceRest(
+    `profiles?id=eq.${encodeURIComponent(authUser.userId)}&select=*&limit=1`,
+    {},
+    fetchImpl
+  );
+  if (Array.isArray(rows) && rows[0]) {
+    return rows[0];
+  }
+
+  // Auto-bootstrap missing profile row (e.g. account created before SQL trigger was installed)
+  const baseName = deriveDefaultUsername(authUser);
+  const candidates = [
+    baseName,
+    `${baseName.slice(0, 16)}_${crypto.createHash('md5').update(authUser.userId).digest('hex').slice(0, 4)}`,
+    `Player_${crypto.randomBytes(3).toString('hex')}`,
+  ];
+
+  let created = null;
+  for (const name of candidates) {
+    try {
+      const inserted = await serviceRest(
+        'profiles',
+        {
+          method: 'POST',
+          headers: { Prefer: 'return=representation' },
+          body: JSON.stringify({ id: authUser.userId, username: name }),
+        },
+        fetchImpl
+      );
+      created = Array.isArray(inserted) ? inserted[0] : inserted;
+      if (created) break;
+    } catch (err) {
+      if (err?.code === 'USERNAME_TAKEN') continue;
+      throw err;
+    }
+  }
+
+  if (!created) {
+    const err = new Error('프로필 초기화에 실패했습니다. 잠시 후 다시 시도해 주세요.');
+    err.status = 500;
+    throw err;
+  }
+
+  // Ensure default skin is granted
+  await serviceRest(
+    'user_skins?on_conflict=user_id,skin_id',
+    {
+      method: 'POST',
+      headers: { Prefer: 'resolution=ignore-duplicates,return=minimal' },
+      body: JSON.stringify({ user_id: authUser.userId, skin_id: 'default' }),
+    },
+    fetchImpl
+  ).catch(() => {});
+
+  return created;
+}
+
+export async function getAuthenticatedProfileBundle(req, fetchImpl = fetch) {
+  const authUser = await verifySupabaseUserFromRequest(req, fetchImpl);
+  const profile = await ensureProfileRow(authUser, fetchImpl);
+  const [skins, achievements] = await Promise.all([
+    serviceRest(
+      `user_skins?user_id=eq.${encodeURIComponent(authUser.userId)}&select=skin_id`,
+      {},
+      fetchImpl
+    ).catch(() => []),
+    serviceRest(
+      `user_achievements?user_id=eq.${encodeURIComponent(authUser.userId)}&select=achievement_id`,
+      {},
+      fetchImpl
+    ).catch(() => []),
+  ]);
+
+  return {
+    profile,
+    skins: Array.isArray(skins) ? skins.map((s) => s.skin_id) : [],
+    achievements: Array.isArray(achievements) ? achievements.map((a) => a.achievement_id) : [],
+  };
+}
+
+export async function updateAuthenticatedProfile(req, body, fetchImpl = fetch) {
+  const authUser = await verifySupabaseUserFromRequest(req, fetchImpl);
+  await ensureProfileRow(authUser, fetchImpl);
+  const patch = validateProfilePatch(body || {});
+
+  const updated = await serviceRest(
+    `profiles?id=eq.${encodeURIComponent(authUser.userId)}`,
+    {
+      method: 'PATCH',
+      headers: { Prefer: 'return=representation' },
+      body: JSON.stringify(patch),
+    },
+    fetchImpl
+  );
+
+  const row = Array.isArray(updated) ? updated[0] : updated;
+  if (!row) {
+    const err = new Error('프로필을 찾을 수 없어 저장하지 못했습니다.');
+    err.status = 404;
+    throw err;
+  }
+  return { profile: row };
+}
+
+export async function uploadAuthenticatedAvatar(req, body, fetchImpl = fetch) {
+  const cfg = getSupabaseServerConfig();
+  const authUser = await verifySupabaseUserFromRequest(req, fetchImpl);
+  await ensureProfileRow(authUser, fetchImpl);
+  const { buffer, mimeType, ext } = validateAvatarPayload(body || {});
+
+  // Ensure public avatars bucket exists (safe no-op if already present)
+  await fetchImpl(`${cfg.url}/storage/v1/bucket`, {
+    method: 'POST',
+    headers: {
+      apikey: cfg.serviceKey,
+      Authorization: `Bearer ${cfg.serviceKey}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ id: 'avatars', name: 'avatars', public: true }),
+  }).catch(() => {});
+
+  const objectPath = `${authUser.userId}/avatar_${Date.now()}.${ext}`;
+  const upRes = await fetchImpl(`${cfg.url}/storage/v1/object/avatars/${objectPath}`, {
+    method: 'POST',
+    headers: {
+      apikey: cfg.serviceKey,
+      Authorization: `Bearer ${cfg.serviceKey}`,
+      'Content-Type': mimeType,
+      'x-upsert': 'true',
+    },
+    body: buffer,
+  });
+
+  if (!upRes.ok) {
+    const errText = await upRes.text().catch(() => '');
+    const err = new Error(`프로필 이미지 업로드 실패 (HTTP ${upRes.status}): ${errText.slice(0, 140)}`);
+    err.status = 502;
+    throw err;
+  }
+
+  const avatarUrl = `${cfg.url}/storage/v1/object/public/avatars/${objectPath}`;
+  const updated = await serviceRest(
+    `profiles?id=eq.${encodeURIComponent(authUser.userId)}`,
+    {
+      method: 'PATCH',
+      headers: { Prefer: 'return=representation' },
+      body: JSON.stringify({ avatar_url: avatarUrl, updated_at: new Date().toISOString() }),
+    },
+    fetchImpl
+  );
+
+  return {
+    avatarUrl,
+    profile: Array.isArray(updated) ? updated[0] : updated,
+  };
+}

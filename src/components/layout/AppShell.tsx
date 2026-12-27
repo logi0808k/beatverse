@@ -1,0 +1,268 @@
+import { useState, type ReactNode } from 'react';
+import { motion } from 'framer-motion';
+import {
+  Bug,
+  Compass,
+  Disc3,
+  Globe,
+  Home,
+  LogIn,
+  Menu,
+  Settings,
+  Shield,
+  Sliders,
+  Swords,
+  Trophy,
+  User,
+  X,
+} from 'lucide-react';
+import { useAuth } from '../../contexts/AuthContext';
+import { APP_BETA_VERSION } from '../../types/beta';
+import { cn } from '../../lib/utils';
+import type { AppRoute } from '../../types/game';
+import { Button } from '../ui/Button';
+
+const NAV_ITEMS: { id: AppRoute; label: string; icon: typeof Home }[] = [
+  { id: 'home', label: 'Home', icon: Home },
+  { id: 'play', label: 'Play', icon: Disc3 },
+  { id: 'pvp', label: 'PvP', icon: Swords },
+  { id: 'studio', label: 'Studio', icon: Sliders },
+  { id: 'community', label: 'Community', icon: Globe },
+  { id: 'ranking', label: 'Ranking', icon: Trophy },
+  { id: 'profile', label: 'Profile', icon: User },
+  { id: 'settings', label: 'Settings', icon: Settings },
+];
+
+export function AppShell({
+  route,
+  onNavigate,
+  onOpenBugReport,
+  onOpenBetaNotice,
+  children,
+}: {
+  route: AppRoute;
+  onNavigate: (r: AppRoute) => void;
+  onOpenBugReport: () => void;
+  onOpenBetaNotice: () => void;
+  children: ReactNode;
+}) {
+  const { profile, user, isConfigured, setAuthModalOpen } = useAuth();
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+  const activeNav = route === 'song' ? 'play' : route;
+
+  return (
+    <div className="flex min-h-screen flex-col">
+      {/* Top Navigation */}
+      <header className="bv-glass sticky top-0 z-40 border-b border-[var(--bv-border)]">
+        <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-4 px-4 sm:px-6">
+          {/* Logo */}
+          <button
+            type="button"
+            onClick={() => onNavigate('home')}
+            className="flex shrink-0 items-center gap-2.5 focus:outline-none"
+          >
+            <div className="bv-gradient-bg flex h-9 w-9 items-center justify-center rounded-xl shadow-[var(--bv-glow-primary)]">
+              <div className="flex items-end gap-[3px]">
+                <span className="h-3 w-[3px] rounded-full bg-white/90" />
+                <span className="h-5 w-[3px] rounded-full bg-white" />
+                <span className="h-2.5 w-[3px] rounded-full bg-white/85" />
+              </div>
+            </div>
+            <div className="text-left leading-none">
+              <div className="flex items-center gap-1.5">
+                <span className="font-display text-base font-extrabold tracking-wider bv-gradient-text">
+                  BEATVERSE
+                </span>
+                <span
+                  title={`오픈 베타 (${APP_BETA_VERSION})`}
+                  className="rounded-md border border-[#00D9FF]/45 bg-[#00D9FF]/15 px-1.5 py-0.5 font-display text-[9px] font-extrabold tracking-wider text-[#00D9FF]"
+                >
+                  BETA
+                </span>
+              </div>
+              <div className="mt-0.5 text-[10px] font-medium tracking-widest text-[var(--bv-text-subtle)]">
+                AI RHYTHM PLATFORM
+              </div>
+            </div>
+          </button>
+
+          {/* Desktop Navigation */}
+          <nav className="hidden items-center gap-1 lg:flex" aria-label="주요 메뉴">
+            {NAV_ITEMS.map((item) => {
+              const Icon = item.icon;
+              const isActive = activeNav === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => onNavigate(item.id)}
+                  className={cn(
+                    'relative flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold transition-colors',
+                    isActive
+                      ? 'text-[var(--bv-text)]'
+                      : 'text-[var(--bv-text-muted)] hover:bg-white/5 hover:text-[var(--bv-text)]'
+                  )}
+                >
+                  {isActive && (
+                    <motion.span
+                      layoutId="nav-active-pill"
+                      transition={{ type: 'spring', stiffness: 420, damping: 30 }}
+                      className="absolute inset-0 rounded-xl border border-[var(--bv-border-strong)] bg-[var(--bv-primary-soft)]"
+                    />
+                  )}
+                  <Icon className="relative z-10 h-3.5 w-3.5" />
+                  <span className="relative z-10">{item.label}</span>
+                </button>
+              );
+            })}
+          </nav>
+
+          {/* Right User / Auth controls */}
+          <div className="flex items-center gap-2">
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={onOpenBugReport}
+              icon={<Bug className="h-3.5 w-3.5 text-[#FFBE3B]" />}
+              title="버그 제보하기"
+              className="border border-white/10"
+            >
+              <span className="hidden md:inline">버그 제보</span>
+            </Button>
+
+            {!isConfigured && (
+              <span
+                title="Supabase 미연결: 로컬 체험 모드로 실행 중"
+                className="hidden shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-[#FFBE3B]/35 bg-[#FFBE3B]/10 px-2.5 py-1 text-[10px] font-semibold text-[#FFBE3B] xl:inline-flex"
+              >
+                <Compass className="h-3 w-3 shrink-0" />
+                로컬 체험
+              </span>
+            )}
+
+            {user ? (
+              <button
+                type="button"
+                onClick={() => onNavigate('profile')}
+                className="flex items-center gap-2.5 rounded-xl border border-[var(--bv-border)] bg-[var(--bv-panel)] py-1.5 pl-2 pr-3 transition hover:border-[var(--bv-border-strong)]"
+              >
+                <div className="bv-gradient-bg flex h-7 w-7 items-center justify-center rounded-lg text-xs font-bold text-white">
+                  {profile.username.slice(0, 1).toUpperCase()}
+                </div>
+                <div className="hidden text-left leading-tight sm:block">
+                  <div className="text-xs font-semibold text-[var(--bv-text)]">
+                    {profile.username}
+                  </div>
+                  <div className="font-display text-[10px] text-[var(--bv-secondary)]">
+                    Lv.{profile.level}
+                  </div>
+                </div>
+              </button>
+            ) : (
+              <Button
+                size="sm"
+                variant="secondary"
+                icon={<LogIn className="h-3.5 w-3.5" />}
+                onClick={() => setAuthModalOpen(true)}
+              >
+                <span className="hidden sm:inline">{isConfigured ? '로그인' : '계정 연결'}</span>
+              </Button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen((v) => !v)}
+              className="rounded-xl p-2 text-[var(--bv-text-muted)] transition hover:bg-white/6 hover:text-[var(--bv-text)] lg:hidden"
+              aria-label="메뉴 열기"
+            >
+              {mobileMenuOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
+            </button>
+          </div>
+        </div>
+
+        {/* Mobile drawer nav */}
+        {mobileMenuOpen && (
+          <nav className="grid grid-cols-2 gap-1.5 border-t border-[var(--bv-border)] bg-[var(--bv-panel)] p-3 sm:grid-cols-4 lg:hidden">
+            {NAV_ITEMS.map((item) => {
+              const Icon = item.icon;
+              const isActive = activeNav === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => {
+                    onNavigate(item.id);
+                    setMobileMenuOpen(false);
+                  }}
+                  className={cn(
+                    'flex items-center gap-2 rounded-xl px-3 py-2.5 text-xs font-semibold transition',
+                    isActive
+                      ? 'border border-[var(--bv-border-strong)] bg-[var(--bv-primary-soft)] text-[var(--bv-text)]'
+                      : 'text-[var(--bv-text-muted)] hover:bg-white/5'
+                  )}
+                >
+                  <Icon className="h-4 w-4" />
+                  <span>{item.label}</span>
+                </button>
+              );
+            })}
+          </nav>
+        )}
+      </header>
+
+      {/* Main Content */}
+      <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6 sm:py-8">
+        {children}
+      </main>
+
+      {/* Subtle Footer */}
+      <footer className="border-t border-[var(--bv-border)] py-5 pb-16 text-center text-[11px] text-[var(--bv-text-subtle)] sm:pb-6">
+        <div className="mx-auto flex max-w-7xl flex-col items-center justify-between gap-2 px-6 sm:flex-row">
+          <div className="flex items-center gap-2">
+            <span className="font-display tracking-wider text-[var(--bv-text-muted)]">
+              BEATVERSE
+            </span>
+            <span className="rounded bg-[#00D9FF]/12 px-1.5 py-0.5 font-display text-[9px] font-bold text-[#00D9FF]">
+              OPEN BETA · {APP_BETA_VERSION}
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center justify-center gap-3 sm:pr-28">
+            <button
+              type="button"
+              onClick={onOpenBetaNotice}
+              className="text-[var(--bv-text-muted)] transition hover:text-[var(--bv-text)] hover:underline"
+            >
+              베타 안내
+            </button>
+            <button
+              type="button"
+              onClick={onOpenBugReport}
+              className="text-[#FFBE3B] transition hover:underline"
+            >
+              버그 제보
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate('admin')}
+              className="inline-flex items-center gap-1 text-[var(--bv-text-subtle)] transition hover:text-[var(--bv-text)] hover:underline"
+            >
+              <Shield className="h-3 w-3" /> 운영자 콘솔
+            </button>
+          </div>
+        </div>
+      </footer>
+
+      {/* Always-accessible Floating Bug Report Pill (bottom-right) */}
+      <button
+        type="button"
+        onClick={onOpenBugReport}
+        aria-label="버그 제보 열기"
+        className="bv-glass fixed bottom-5 right-5 z-40 inline-flex items-center gap-2 rounded-full border border-[#FFBE3B]/40 px-3.5 py-2 text-xs font-semibold text-[var(--bv-text)] shadow-xl transition hover:scale-105 hover:border-[#FFBE3B]"
+      >
+        <Bug className="h-4 w-4 text-[#FFBE3B]" />
+        <span className="hidden sm:inline">버그 제보</span>
+      </button>
+    </div>
+  );
+}

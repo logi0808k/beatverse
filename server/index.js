@@ -1,0 +1,486 @@
+import 'dotenv/config';
+import express from 'express';
+import cors from 'cors';
+import helmet from 'helmet';
+import rateLimit from 'express-rate-limit';
+import path from 'node:path';
+import fs from 'node:fs';
+import http from 'node:http';
+import { fileURLToPath } from 'node:url';
+import { WebSocketServer } from 'ws';
+import { z } from 'zod';
+import {
+  DEFAULT_GEMINI_MODEL,
+  generateChartWithGemini,
+  getActiveGeminiModel,
+  verifyGeminiKeyAndModel,
+} from './geminiChartService.js';
+import {
+  getAuthenticatedProfileBundle,
+  updateAuthenticatedProfile,
+  uploadAuthenticatedAvatar,
+} from './profileService.js';
+import { fetchYouTubeOEmbed } from './youtubeService.js';
+import { PvpRoomManager } from './pvpService.js';
+import {
+  BUG_CATEGORIES,
+  BUG_STATUSES,
+  createBugReport,
+  createUserFeedback,
+  getBetaStorageMode,
+  listBugReports,
+  listUserFeedback,
+  updateBugReportStatus,
+  verifyAdminRequest,
+} from './betaService.js';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+const PORT = Number(process.env.PORT) || 8787;
+const CORS_ORIGIN = process.env.CORS_ORIGIN || 'http://localhost:5173';
+const GEMINI_API_KEY = process.env.GEMINI_API_KEY || '';
+const GEMINI_MODEL = process.env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL;
+const AI_RATE_LIMIT_MAX = Number(process.env.AI_RATE_LIMIT_MAX) || 10;
+const AI_RATE_LIMIT_WINDOW_MS = Number(process.env.AI_RATE_LIMIT_WINDOW_MS) || 60000;
+
+const app = express();
+app.set('trust proxy', 1); // Required behind Render / Railway / Cloudflare reverse proxies for accurate rate limiting
+const pvpManager = new PvpRoomManager();
+
+const ALLOWED_ORIGINS = new Set(
+  [
+    ...String(CORS_ORIGIN || '')
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean),
+    process.env.RENDER_EXTERNAL_URL?.trim(),
+    process.env.RAILWAY_PUBLIC_DOMAIN ? `https://${process.env.RAILWAY_PUBLIC_DOMAIN.trim()}` : '',
+  ].filter(Boolean)
+);
+
+app.use(
+  helmet({
+    contentSecurityPolicy: false,
+    crossOriginEmbedderPolicy: false,
+  })
+);
+app.use(
+  cors({
+    origin: (origin, callback) => {
+      if (
+        !origin ||
+        ALLOWED_ORIGINS.has(origin) ||
+        origin.startsWith('http://localhost:') ||
+        origin.startsWith('http://127.0.0.1:')
+      ) {
+        callback(null, true);
+      } else {
+        callback(null, false);
+      }
+    },
+    credentials: true,
+  })
+);
+app.use(express.json({ limit: '18mb' }));
+
+// Global basic limiter
+app.use(
+  '/api/',
+  rateLimit({
+    windowMs: 60000,
+    max: 120,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: { error: '요청이 너무 많습니다. 잠시 후 다시 시도해 주세요.' },
+  })
+);
+
+// Stricter rate limit for AI endpoint
+const aiLimiter = rateLimit({
+  windowMs: AI_RATE_LIMIT_WINDOW_MS,
+  max: AI_RATE_LIMIT_MAX,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    error: `AI 채보 생성 요청 제한을 초과했습니다. (${Math.round(AI_RATE_LIMIT_WINDOW_MS / 1000)}초당 최대 ${AI_RATE_LIMIT_MAX}회)`,
+    code: 'RATE_LIMITED',
+  },
+});
+
+// Anti-spam rate limiters for Open Beta bug reports & user feedback
+const betaBugLimiter = rateLimit({
+  windowMs: 10 * 60 * 1000,
+  max: Number(process.env.BETA_REPORT_RATE_LIMIT_MAX) || 8,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    error: '단시간에 너무 많은 버그 제보가 요청되었습니다. 잠시 후 다시 시도해 주세요.',
+    code: 'RATE_LIMITED',
+  },
+});
+
+const betaFeedbackLimiter = rateLimit({
+  windowMs: 10 * 60 * 1000,
+  max: Number(process.env.BETA_FEEDBACK_RATE_LIMIT_MAX) || 15,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    error: '단시간에 너무 많은 피드백이 제출되었습니다. 잠시 후 다시 시도해 주세요.',
+    code: 'RATE_LIMITED',
+  },
+});
+
+const BugReportSchema = z.object({
+  category: z.enum(BUG_CATEGORIES),
+  title: z.string().trim().min(3, '제목은 3자 이상 입력해 주세요.').max(120),
+  description: z.string().trim().min(10, '상세 설명은 10자 이상 입력해 주세요.').max(2000),
+  pageRoute: z.string().max(140).optional(),
+  browserInfo: z.string().max(220).optional(),
+  viewport: z.string().max(40).optional(),
+  theme: z.enum(['dark', 'light']).optional(),
+  appVersion: z.string().max(32).optional(),
+});
+
+const FeedbackSchema = z.object({
+  playSessionId: z.string().trim().min(4).max(120),
+  chartId: z.string().max(120).optional(),
+  chartTitle: z.string().max(140).optional(),
+  difficulty: z.enum(['easy', 'normal', 'hard', 'expert']).optional(),
+  keyCount: z.union([z.literal(4), z.literal(6), z.literal(7), z.literal(8)]).optional(),
+  rating: z.number().int().min(1).max(5),
+  tags: z.array(z.string().max(40)).max(8).optional(),
+  comment: z.string().max(1000).optional(),
+  appVersion: z.string().max(32).optional(),
+});
+
+const UpdateReportSchema = z.object({
+  status: z.enum(BUG_STATUSES),
+  adminNote: z.string().max(500).optional(),
+});
+
+const AiRequestSchema = z.object({
+  title: z.string().min(1).max(160),
+  artist: z.string().min(1).max(160),
+  youtubeUrl: z.string().max(400).optional(),
+  keyCount: z.union([z.literal(4), z.literal(6), z.literal(7), z.literal(8)]),
+  difficulty: z.enum(['easy', 'normal', 'hard', 'expert']),
+  rightsConfirmed: z.literal(true),
+  audioBase64: z.string().max(15_000_000).optional(),
+  audioMimeType: z.string().max(80).optional(),
+  analysis: z.object({
+    fileName: z.string().max(260),
+    durationSec: z.number().positive().max(900),
+    durationMs: z.number().positive().max(900000),
+    sampleRate: z.number().positive(),
+    estimatedBpm: z.number().min(40).max(300),
+    bpmConfidence: z.number().min(0).max(1).optional(),
+    timeSignature: z.string().max(12).optional(),
+    musicStartMs: z.number().min(0),
+    musicEndMs: z.number().min(0),
+    averageEnergy: z.number().min(0).max(1).optional(),
+    peakEnergy: z.number().min(0).max(1).optional(),
+    beatTimesMs: z.array(z.number()).max(4000).default([]),
+    strongBeatsMs: z.array(z.number()).max(2000).default([]),
+    weakBeatsMs: z.array(z.number()).max(2000).default([]),
+    onsets: z
+      .array(
+        z.object({
+          timeMs: z.number().min(0),
+          strength: z.number().min(0).max(1),
+          band: z.enum(['kick', 'snare', 'hihat', 'melody']),
+        })
+      )
+      .max(2000)
+      .default([]),
+    sections: z
+      .array(
+        z.object({
+          name: z.enum(['intro', 'verse', 'build', 'break', 'climax', 'outro']),
+          startMs: z.number().min(0),
+          endMs: z.number().positive(),
+          energy: z.number().min(0).max(1),
+          mood: z.string().max(80),
+        })
+      )
+      .max(30)
+      .default([]),
+    energyEnvelope: z.array(z.number()).max(200).default([]),
+    repeatRegions: z
+      .array(
+        z.object({
+          startMs: z.number().min(0),
+          endMs: z.number().positive(),
+          label: z.string().max(80),
+        })
+      )
+      .max(20)
+      .default([]),
+  }),
+});
+
+app.get('/api/health', (_req, res) => {
+  res.json({
+    ok: true,
+    apiReachable: true,
+    appVersion: '0.9.0-beta',
+    betaMode: true,
+    betaStorageMode: getBetaStorageMode(),
+    betaAdminKeyConfigured: Boolean((process.env.BETA_ADMIN_KEY || '').trim().length >= 8),
+    geminiConfigured: Boolean(GEMINI_API_KEY),
+    geminiModel: getActiveGeminiModel(GEMINI_MODEL),
+    supabaseServerConfigured: Boolean(
+      (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL) &&
+        process.env.SUPABASE_SERVICE_ROLE_KEY
+    ),
+    rateLimit: { max: AI_RATE_LIMIT_MAX, windowMs: AI_RATE_LIMIT_WINDOW_MS },
+  });
+});
+
+// Safe server-side Gemini API key & generateContent probe (never reveals key value)
+app.post('/api/ai/check-key', aiLimiter, async (_req, res) => {
+  const result = await verifyGeminiKeyAndModel({
+    geminiApiKey: GEMINI_API_KEY,
+    geminiModel: GEMINI_MODEL,
+  });
+  return res.status(result.status || (result.ok ? 200 : 502)).json({
+    ok: result.ok,
+    configured: result.configured,
+    model: result.model || getActiveGeminiModel(GEMINI_MODEL),
+    code: result.code,
+    message: result.message,
+  });
+});
+
+// Authenticated user profile bootstrap / edit / avatar endpoints (JWT verified server-side)
+app.get('/api/profile/me', async (req, res, next) => {
+  try {
+    const bundle = await getAuthenticatedProfileBundle(req);
+    return res.json(bundle);
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.patch('/api/profile/me', async (req, res, next) => {
+  try {
+    const result = await updateAuthenticatedProfile(req, req.body);
+    return res.json(result);
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.post('/api/profile/avatar', async (req, res, next) => {
+  try {
+    const result = await uploadAuthenticatedAvatar(req, req.body);
+    return res.json(result);
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.get('/api/youtube/oembed', async (req, res, next) => {
+  try {
+    const rawUrl = String(req.query.url || '');
+    if (!rawUrl) {
+      return res.status(400).json({ error: 'url 쿼리 파라미터가 필요합니다.' });
+    }
+    const data = await fetchYouTubeOEmbed(rawUrl);
+    return res.json(data);
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.post('/api/ai/analyze-and-chart', aiLimiter, async (req, res, next) => {
+  try {
+    const parsed = AiRequestSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({
+        error: '요청 데이터가 올바르지 않습니다. 오디오 사용 권한 확인 및 분석 결과를 점검해 주세요.',
+        code: 'INVALID_REQUEST',
+        details: parsed.error.issues.slice(0, 6).map((i) => `${i.path.join('.')}: ${i.message}`),
+      });
+    }
+
+    const result = await generateChartWithGemini(parsed.data, {
+      geminiApiKey: GEMINI_API_KEY,
+      geminiModel: GEMINI_MODEL,
+    });
+    return res.json(result);
+  } catch (err) {
+    next(err);
+  }
+});
+
+// ============================================================================
+// OPEN BETA — Bug Reports, User Feedback & Server-Verified Admin Operations
+// ============================================================================
+
+app.post('/api/beta/bug-reports', betaBugLimiter, async (req, res, next) => {
+  try {
+    const parsed = BugReportSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({
+        error: parsed.error.issues[0]?.message || '버그 제보 입력 형식을 확인해 주세요.',
+        code: 'INVALID_REQUEST',
+      });
+    }
+    const created = await createBugReport(parsed.data);
+    return res.status(201).json(created);
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.post('/api/beta/feedback', betaFeedbackLimiter, async (req, res, next) => {
+  try {
+    const parsed = FeedbackSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({
+        error: parsed.error.issues[0]?.message || '피드백 입력 형식을 확인해 주세요.',
+        code: 'INVALID_REQUEST',
+      });
+    }
+    const created = await createUserFeedback(parsed.data);
+    return res.status(201).json(created);
+  } catch (err) {
+    next(err);
+  }
+});
+
+async function requireAdmin(req, res, next) {
+  const check = await verifyAdminRequest(req);
+  if (!check.authorized) {
+    return res.status(check.status || 403).json({
+      error: check.error || '관리자 권한이 필요합니다.',
+      code: check.code || 'ADMIN_REQUIRED',
+    });
+  }
+  req.adminAuth = check;
+  next();
+}
+
+app.get('/api/admin/beta/status', async (req, res) => {
+  const check = await verifyAdminRequest(req);
+  if (!check.authorized) {
+    return res.status(check.status || 401).json({
+      authorized: false,
+      storageMode: getBetaStorageMode(),
+      adminKeyConfigured: Boolean((process.env.BETA_ADMIN_KEY || '').trim().length >= 8),
+      error: check.error,
+      code: check.code,
+    });
+  }
+  return res.json({
+    authorized: true,
+    method: check.method,
+    adminLabel: check.adminLabel,
+    storageMode: getBetaStorageMode(),
+  });
+});
+
+app.get('/api/admin/beta/reports', requireAdmin, async (_req, res, next) => {
+  try {
+    const reports = await listBugReports();
+    return res.json({ reports, storageMode: getBetaStorageMode() });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.patch('/api/admin/beta/reports/:id', requireAdmin, async (req, res, next) => {
+  try {
+    const parsed = UpdateReportSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({
+        error: '올바른 상태 값(received / investigating / resolved)을 선택해 주세요.',
+        code: 'INVALID_REQUEST',
+      });
+    }
+    const updated = await updateBugReportStatus(req.params.id, parsed.data);
+    return res.json(updated);
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.get('/api/admin/beta/feedback', requireAdmin, async (_req, res, next) => {
+  try {
+    const feedback = await listUserFeedback();
+    return res.json({ feedback, storageMode: getBetaStorageMode() });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.get('/api/pvp/rooms', (_req, res) => {
+  return res.json(pvpManager.getStats());
+});
+
+// Serve production SPA build if dist/ exists
+const distDir = path.resolve(__dirname, '../dist');
+if (fs.existsSync(distDir)) {
+  app.use(express.static(distDir));
+  app.get(/^\/(?!api\/).*/, (_req, res) => {
+    res.sendFile(path.join(distDir, 'index.html'));
+  });
+}
+
+// Error handler
+app.use((err, _req, res, _next) => {
+  const status = Number(err?.status) || 500;
+  console.error(`[BEATVERSE API ERROR]`, err?.message || err);
+  res.status(status).json({
+    error: err?.message || '서버 처리 중 오류가 발생했습니다.',
+    code: err?.code || 'INTERNAL_ERROR',
+  });
+});
+
+const server = http.createServer(app);
+const wss = new WebSocketServer({ server, path: '/ws/pvp' });
+
+wss.on('connection', (ws) => {
+  ws.isAlive = true;
+  pvpManager.registerClient(ws);
+
+  ws.on('pong', () => {
+    ws.isAlive = true;
+  });
+
+  ws.on('message', (data) => {
+    pvpManager.handleMessage(ws, data.toString('utf8'));
+  });
+
+  ws.on('close', () => {
+    pvpManager.handleDisconnect(ws);
+  });
+
+  ws.on('error', () => {
+    pvpManager.handleDisconnect(ws);
+  });
+});
+
+// Heartbeat interval to clean up dead sockets
+const wsHeartbeat = setInterval(() => {
+  for (const ws of wss.clients) {
+    if (ws.isAlive === false) {
+      pvpManager.handleDisconnect(ws);
+      ws.terminate();
+      continue;
+    }
+    ws.isAlive = false;
+    ws.ping();
+  }
+}, 20000);
+
+wss.on('close', () => clearInterval(wsHeartbeat));
+
+server.listen(PORT, () => {
+  console.log(
+    `BEATVERSE API + PvP WebSocket Server listening on http://localhost:${PORT} (Gemini: ${
+      GEMINI_API_KEY ? 'configured' : 'NOT configured'
+    })`
+  );
+});
