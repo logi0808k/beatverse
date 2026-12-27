@@ -15,6 +15,7 @@ import {
   validateAvatarPayload,
   validateProfilePatch,
 } from '../server/profileService.js';
+import { deleteChartAuthorized } from '../server/chartService.js';
 
 describe('server shared modules', () => {
   afterEach(() => {
@@ -352,5 +353,79 @@ describe('server shared modules', () => {
     });
     expect(cov.filledGaps).toBeGreaterThanOrEqual(1);
     expect(cov.notes[cov.notes.length - 1].timeMs).toBeGreaterThan(220_000);
+  });
+
+  it('strictly blocks other users from deleting charts and allows ONLY owner or admin', async () => {
+    const prevUrl = process.env.SUPABASE_URL;
+    const prevKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+    process.env.SUPABASE_URL = 'https://example.supabase.co';
+    process.env.SUPABASE_SERVICE_ROLE_KEY = 'service-role-secret';
+
+    const chartId = '11111111-2222-4333-8444-555555555555';
+    const ownerId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    const otherUserId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+    const adminUserId = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+
+    let deleteCalls = 0;
+    const makeMockFetch = (actingUserId: string, isAdmin: boolean) => async (url: string, init?: RequestInit) => {
+      const method = init?.method || 'GET';
+      if (url.endsWith('/auth/v1/user')) {
+        return new Response(JSON.stringify({ id: actingUserId, email: 'u@test.com' }), { status: 200 });
+      }
+      if (method === 'GET' && url.includes('/rest/v1/charts?')) {
+        return new Response(JSON.stringify([{ id: chartId, creator_id: ownerId, title: 'My Song' }]), {
+          status: 200,
+        });
+      }
+      if (method === 'GET' && url.includes('/rest/v1/profiles?')) {
+        return new Response(JSON.stringify([{ id: actingUserId, is_admin: isAdmin }]), { status: 200 });
+      }
+      if (method === 'DELETE' && url.includes('/rest/v1/charts?')) {
+        deleteCalls += 1;
+        return new Response(null, { status: 204 });
+      }
+      return new Response('Not found', { status: 404 });
+    };
+
+    try {
+      // 1. Unauthenticated -> 401
+      await expect(
+        deleteChartAuthorized({ headers: {} }, chartId, makeMockFetch(otherUserId, false) as unknown as typeof fetch)
+      ).rejects.toMatchObject({ status: 401 });
+      expect(deleteCalls).toBe(0);
+
+      // 2. Other non-admin user -> 403 DELETE_FORBIDDEN (never calls DELETE!)
+      await expect(
+        deleteChartAuthorized(
+          { headers: { authorization: 'Bearer other-jwt' } },
+          chartId,
+          makeMockFetch(otherUserId, false) as unknown as typeof fetch
+        )
+      ).rejects.toMatchObject({ status: 403, code: 'DELETE_FORBIDDEN' });
+      expect(deleteCalls).toBe(0);
+
+      // 3. Chart creator (owner) -> Allowed!
+      const ownerRes = await deleteChartAuthorized(
+        { headers: { authorization: 'Bearer owner-jwt' } },
+        chartId,
+        makeMockFetch(ownerId, false) as unknown as typeof fetch
+      );
+      expect(ownerRes).toEqual({ deleted: true, chartId, byAdmin: false });
+      expect(deleteCalls).toBe(1);
+
+      // 4. Verified Admin (non-owner) -> Allowed!
+      const adminRes = await deleteChartAuthorized(
+        { headers: { authorization: 'Bearer admin-jwt' } },
+        chartId,
+        makeMockFetch(adminUserId, true) as unknown as typeof fetch
+      );
+      expect(adminRes).toEqual({ deleted: true, chartId, byAdmin: true });
+      expect(deleteCalls).toBe(2);
+    } finally {
+      if (prevUrl === undefined) delete process.env.SUPABASE_URL;
+      else process.env.SUPABASE_URL = prevUrl;
+      if (prevKey === undefined) delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+      else process.env.SUPABASE_SERVICE_ROLE_KEY = prevKey;
+    }
   });
 });

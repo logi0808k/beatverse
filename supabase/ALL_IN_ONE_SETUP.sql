@@ -1187,3 +1187,19 @@ insert into public.user_skins (user_id, skin_id)
 select p.id, 'default'
 from public.profiles p
 on conflict do nothing;
+
+
+-- >>> FILE: migrations\005_chart_delete_admin_rls.sql <<<
+-- ============================================================================
+-- BEATVERSE Migration 005 — Owner + Admin Chart Deletion RLS Policy
+-- ============================================================================
+
+drop policy if exists "charts_delete_own" on public.charts;
+create policy "charts_delete_own" on public.charts for delete
+  using (
+    auth.uid() = creator_id
+    or exists (
+      select 1 from public.profiles
+      where id = auth.uid() and is_admin = true
+    )
+  );

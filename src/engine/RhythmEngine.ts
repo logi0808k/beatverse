@@ -2,6 +2,8 @@ import { getSkinById } from '../lib/skins';
 import { formatKeyCode } from '../data/keyLayouts';
 import type { ChartNote, JudgementCounts, JudgementType, SkinPalette } from '../types/game';
 import {
+  INITIAL_HEALTH,
+  applyHealthDelta,
   calculateAccuracy,
   calculateScore,
   countTotalJudgements,
@@ -76,6 +78,10 @@ export class RhythmEngine {
   private rafId: number | null = null;
   private paused = false;
   private ended = false;
+  private failed = false;
+  private health = INITIAL_HEALTH;
+  private displayHealth = INITIAL_HEALTH;
+  private damageSeq = 0;
   private disposed = false;
   private lastHudPushAt = 0;
   private lastFrameMs = 0;
@@ -367,13 +373,25 @@ export class RhythmEngine {
     }
   }
 
-  private recordJudgement(lane: number, j: JudgementType, deltaMs?: number) {
+  private recordJudgement(
+    lane: number,
+    j: JudgementType,
+    deltaMs?: number,
+    isHoldTailMiss = false
+  ) {
+    if (this.ended) return;
     this.counts[j] += 1;
     const next = getNextComboState(this.combo, this.maxCombo, j);
     this.combo = next.combo;
     this.maxCombo = next.maxCombo;
     this.lastJudgement = j;
     this.lastJudgementSeq += 1;
+
+    const hpUpdate = applyHealthDelta(this.health, j, isHoldTailMiss);
+    this.health = hpUpdate.health;
+    if (hpUpdate.delta < 0) {
+      this.damageSeq += 1;
+    }
 
     const now = performance.now();
     if (typeof deltaMs === 'number' && Number.isFinite(deltaMs)) {
@@ -411,6 +429,19 @@ export class RhythmEngine {
       this.bursts.push({ lane, color, startAt: now, judgement: j });
     }
 
+    // Check HP depletion -> STAGE OUT (Fail)
+    if (this.cfg.enableFail !== false && hpUpdate.failed) {
+      this.health = 0;
+      this.displayHealth = 0;
+      this.failed = true;
+      this.ended = true;
+      this.cfg.onFailSfx?.();
+      const finalSnap = this.buildSnapshot(this.getChartTimeMs());
+      this.cfg.onHudUpdate(finalSnap);
+      this.cfg.onFinish(finalSnap, this.cfg.chart.notes);
+      return;
+    }
+
     this.cfg.onJudgementSfx(j);
     this.pushHud(true, this.getChartTimeMs());
   }
@@ -429,6 +460,9 @@ export class RhythmEngine {
       const target = this.keyPressed[i] ? 1 : 0;
       this.laneGlow[i] += (target - this.laneGlow[i]) * Math.min(1, dt * 18);
     }
+
+    // Smooth HP gauge interpolation
+    this.displayHealth += (this.health - this.displayHealth) * Math.min(1, dt * 12);
 
     // Expire visual bursts & debug ticks
     this.bursts = this.bursts.filter((b) => now - b.startAt < 380);
@@ -458,10 +492,13 @@ export class RhythmEngine {
         note.state = 'missed';
         if (note.type === 'hold' && note.durationMs > 0) {
           this.recordJudgement(note.lane, 'MISS');
-          this.recordJudgement(note.lane, 'MISS');
+          if (!this.ended) {
+            this.recordJudgement(note.lane, 'MISS', undefined, true);
+          }
         } else {
           this.recordJudgement(note.lane, 'MISS');
         }
+        if (this.ended) return;
       } else if (note.state === 'holding') {
         const endMs = note.timeMs + note.durationMs;
         if (judgeTime >= endMs + missMs * 0.5) {
@@ -527,6 +564,9 @@ export class RhythmEngine {
       counts: { ...this.counts },
       paused: this.paused,
       ended: this.ended,
+      failed: this.failed,
+      health: this.health,
+      damageSeq: this.damageSeq,
       progressRatio: Math.max(0, Math.min(1, timeMs / Math.max(1, durationMs))),
       milestone:
         this.activeMilestone && performance.now() - this.milestoneStartAt < 1200
@@ -851,6 +891,63 @@ export class RhythmEngine {
         ctx.fillStyle = tick.color;
         ctx.fillRect(tx - 1.5, barY + 1, 3, 10);
       }
+      ctx.restore();
+    }
+
+    // 10. Rhythm Plus V2-style vertical neon HP gauge beside the highway (desktop/tablet)
+    const rightSpace = W - (boardX + laneMaxW);
+    if (rightSpace >= 42) {
+      const gaugeW = 10;
+      const gaugeH = Math.min(340, Math.max(180, H * 0.46));
+      const gaugeX = boardX + laneMaxW + 16;
+      const gaugeY = Math.max(88, Math.min(H - gaugeH - 48, judgeY - gaugeH + 24));
+      const ratio = Math.max(0, Math.min(1, this.displayHealth / INITIAL_HEALTH));
+      const isDanger = this.displayHealth <= 30;
+      const isWarn = this.displayHealth <= 55;
+      const pulse = isDanger ? 0.72 + Math.sin(now * 0.014) * 0.28 : 1;
+
+      ctx.save();
+      // Track capsule
+      ctx.fillStyle = 'rgba(11, 11, 18, 0.72)';
+      ctx.strokeStyle = isDanger
+        ? `rgba(255, 59, 107, ${0.45 + pulse * 0.45})`
+        : 'rgba(255, 255, 255, 0.16)';
+      ctx.lineWidth = 1.5;
+      this.drawRoundRect(ctx, gaugeX, gaugeY, gaugeW, gaugeH, 5);
+      ctx.fill();
+      ctx.stroke();
+
+      // Fill bar from bottom up
+      if (ratio > 0.005) {
+        const fillH = Math.max(6, (gaugeH - 4) * ratio);
+        const fillY = gaugeY + gaugeH - 2 - fillH;
+        const grad = ctx.createLinearGradient(0, gaugeY + gaugeH, 0, gaugeY);
+        if (isDanger) {
+          grad.addColorStop(0, '#FF1E56');
+          grad.addColorStop(1, '#FF6B8B');
+        } else if (isWarn) {
+          grad.addColorStop(0, '#FF7A3B');
+          grad.addColorStop(1, '#FFE066');
+        } else {
+          grad.addColorStop(0, '#9B6CFF');
+          grad.addColorStop(0.5, '#00D9FF');
+          grad.addColorStop(1, '#2DE0A0');
+        }
+        ctx.shadowColor = isDanger ? '#FF2A5F' : isWarn ? '#FFBE3B' : '#00D9FF';
+        ctx.shadowBlur = isDanger ? 16 * pulse : 10;
+        ctx.fillStyle = grad;
+        this.drawRoundRect(ctx, gaugeX + 2, fillY, gaugeW - 4, fillH, 3);
+        ctx.fill();
+        ctx.shadowBlur = 0;
+      }
+
+      // Crisp HP label beneath gauge
+      ctx.font = '700 10px Orbitron, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillStyle = isDanger ? '#FF5E84' : isWarn ? '#FFBE3B' : '#00D9FF';
+      ctx.fillText('HP', gaugeX + gaugeW / 2, gaugeY - 8);
+      ctx.fillStyle = isDanger ? '#FF88A8' : 'rgba(245, 245, 250, 0.82)';
+      ctx.fillText(`${Math.ceil(this.displayHealth)}`, gaugeX + gaugeW / 2, gaugeY + gaugeH + 16);
       ctx.restore();
     }
   }

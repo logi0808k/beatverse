@@ -295,6 +295,7 @@ export interface RawProfileRow {
   average_accuracy: number;
   max_combo_ever: number;
   settings?: Record<string, unknown> | null;
+  is_admin?: boolean;
   created_at: string;
 }
 
@@ -368,4 +369,29 @@ export async function uploadServerProfileAvatar(
     throw buildFriendlyApiError(res.status, data, '프로필 이미지 업로드에 실패했습니다.');
   }
   return data as { avatarUrl: string; profile: RawProfileRow };
+}
+
+export async function deleteServerChart(
+  chartId: string,
+  accessToken: string
+): Promise<{ deleted: boolean; chartId: string; byAdmin: boolean }> {
+  const res = await fetchWithTimeout(
+    `${API_BASE}/api/charts/${encodeURIComponent(chartId)}`,
+    {
+      method: 'DELETE',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+      },
+    },
+    15000
+  );
+  const data = await res.json().catch(() => null);
+  if (!res.ok) {
+    throw buildFriendlyApiError(
+      res.status,
+      data,
+      '이 맵을 삭제할 권한이 없습니다. 제작자 본인 또는 관리자만 삭제할 수 있습니다.'
+    );
+  }
+  return data as { deleted: boolean; chartId: string; byAdmin: boolean };
 }

@@ -1,6 +1,17 @@
 import { useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
-import { Award, CheckCircle2, Home, RotateCcw, ShieldCheck, Sparkles, Trophy, XCircle } from 'lucide-react';
+import {
+  AlertOctagon,
+  Award,
+  CheckCircle2,
+  HeartCrack,
+  Home,
+  RotateCcw,
+  ShieldCheck,
+  Sparkles,
+  Trophy,
+  XCircle,
+} from 'lucide-react';
 import { ACHIEVEMENTS } from '../../lib/achievements';
 import { getLevelStateFromTotalXp } from '../../lib/progression';
 import { getSkinById } from '../../lib/skins';
@@ -43,9 +54,15 @@ export function ResultView({
 
   const lvlState = getLevelStateFromTotalXp(totalXpAfter);
   const leveledUp = result.levelAfter > result.levelBefore;
+  const isStageOut = Boolean(result.failed);
+  const reachedPct = Math.max(
+    0,
+    Math.min(100, Math.round((result.progressRatio ?? 0) * 100))
+  );
 
-  const gradeColor =
-    result.grade === 'S+'
+  const gradeColor = isStageOut
+    ? '#FF2A5F'
+    : result.grade === 'S+'
       ? '#FFE066'
       : result.grade === 'S'
         ? '#00D9FF'
@@ -61,8 +78,50 @@ export function ResultView({
     result.previousBestScore !== null ? result.score - result.previousBestScore : null;
 
   return (
-    <div className="fixed inset-0 z-50 overflow-y-auto bg-[#0B0B12]/96 px-4 py-8 backdrop-blur-xl">
+    <div
+      className="fixed inset-0 z-50 overflow-y-auto px-4 py-8 backdrop-blur-xl"
+      style={{
+        background: isStageOut
+          ? 'radial-gradient(ellipse at top, rgba(255, 24, 68, 0.24) 0%, rgba(11, 11, 18, 0.97) 58%)'
+          : 'rgba(11, 11, 18, 0.96)',
+      }}
+    >
       <div className="mx-auto max-w-3xl space-y-6">
+        {/* Dedicated STAGE OUT / FAILED Hero Banner (Rhythm Plus V2 inspired) */}
+        {isStageOut && (
+          <motion.div
+            initial={{ opacity: 0, scale: 0.92, y: -16 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            className="relative overflow-hidden rounded-3xl border border-[#FF3B6B]/55 bg-gradient-to-r from-[#2A0B16] via-[#400E20] to-[#260A15] p-6 text-center shadow-[0_0_50px_rgba(255,30,86,0.32)]"
+          >
+            <div className="relative z-10 flex flex-col items-center gap-2">
+              <div className="inline-flex items-center gap-2 rounded-full border border-[#FF4F7D]/50 bg-[#FF1E56]/25 px-3.5 py-1 font-display text-xs font-extrabold tracking-widest text-[#FF8CA8]">
+                <HeartCrack className="h-4 w-4 text-[#FF3B6B]" />
+                HEALTH DEPLETED · GAME OVER
+              </div>
+              <div className="font-display text-4xl font-black tracking-wider text-white drop-shadow-[0_0_24px_rgba(255,42,95,0.8)] sm:text-5xl">
+                STAGE OUT
+              </div>
+              <p className="text-xs text-white/80">
+                연속 MISS로 체력이 모두 소진되어 곡의{' '}
+                <strong className="font-display text-[#FF8CA8]">{reachedPct}%</strong> 지점에서 아웃되었습니다.
+              </p>
+              <div className="mt-2 w-full max-w-md space-y-1">
+                <div className="flex justify-between text-[10px] font-semibold text-white/60">
+                  <span>진행률</span>
+                  <span className="font-display text-[#FF8CA8]">{reachedPct}% / 100%</span>
+                </div>
+                <div className="h-2 w-full overflow-hidden rounded-full bg-black/50">
+                  <div
+                    className="h-full rounded-full bg-gradient-to-r from-[#FF1E56] to-[#FF7A9C]"
+                    style={{ width: `${reachedPct}%` }}
+                  />
+                </div>
+              </div>
+            </div>
+          </motion.div>
+        )}
+
         {/* Level-Up Celebration Banner */}
         {leveledUp && (
           <motion.div
@@ -90,13 +149,19 @@ export function ResultView({
         <motion.div
           initial={{ opacity: 0, y: 20 }}
           animate={{ opacity: 1, y: 0 }}
-          className="bv-panel overflow-hidden p-6 sm:p-8"
+          className={`bv-panel overflow-hidden p-6 sm:p-8 ${
+            isStageOut ? 'border-[#FF3B6B]/45' : ''
+          }`}
         >
           {/* Header */}
           <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[var(--bv-border)] pb-5">
             <div>
               <div className="flex flex-wrap items-center gap-2">
-                {result.cleared ? (
+                {isStageOut ? (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-[#FF1E56]/20 px-3 py-1 text-xs font-extrabold text-[#FF6B8B]">
+                    <AlertOctagon className="h-3.5 w-3.5" /> STAGE OUT (체력 소진)
+                  </span>
+                ) : result.cleared ? (
                   <span className="inline-flex items-center gap-1 rounded-full bg-[#2DE0A0]/15 px-3 py-1 text-xs font-bold text-[#2DE0A0]">
                     <CheckCircle2 className="h-3.5 w-3.5" /> CLEAR
                   </span>
@@ -138,7 +203,7 @@ export function ResultView({
                 backgroundColor: `${gradeColor}14`,
               }}
             >
-              {result.grade}
+              {isStageOut ? 'OUT' : result.grade}
             </motion.div>
           </div>
 
@@ -291,13 +356,27 @@ export function ResultView({
             )}
           </div>
 
+          {/* Recovery tip when STAGE OUT */}
+          {isStageOut && (
+            <div className="mt-5 rounded-2xl border border-[#FF3B6B]/30 bg-[#FF1E56]/8 px-4 py-3 text-xs text-white/80">
+              <strong className="text-[#FF8CA8]">TIP:</strong> 연속 MISS가 누적되면 체력이 빠르게 줄어듭니다.
+              설정에서 <strong>노트 속도</strong>나 <strong>오디오 오프셋</strong>을 조정하거나, 한 단계 낮은 난이도로 연습해 보세요!
+            </div>
+          )}
+
           {/* Open Beta Post-Play Feedback */}
           <PostPlayFeedbackCard result={result} />
 
           {/* Actions */}
           <div className="mt-6 flex flex-col gap-3 sm:flex-row">
-            <Button size="lg" className="flex-1" icon={<RotateCcw className="h-4 w-4" />} onClick={onRetry}>
-              다시 플레이
+            <Button
+              size="lg"
+              variant={isStageOut ? 'danger' : 'primary'}
+              className="flex-1"
+              icon={<RotateCcw className="h-4 w-4" />}
+              onClick={onRetry}
+            >
+              {isStageOut ? '다시 도전하기' : '다시 플레이'}
             </Button>
             <Button
               size="lg"

@@ -217,6 +217,29 @@ export class BeatverseAudioEngine {
     osc.stop(t + 0.06);
   }
 
+  playFailSfx() {
+    if (this.sfxVolume <= 0.001) return;
+    const ctx = this.ensureContext();
+    if (!this.sfxGain) return;
+    const t = ctx.currentTime;
+
+    // Dramatic descending arcade power-down chord for STAGE OUT
+    [220, 165, 110].forEach((freq, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = idx === 2 ? 'sawtooth' : 'triangle';
+      const start = t + idx * 0.08;
+      osc.frequency.setValueAtTime(freq, start);
+      osc.frequency.exponentialRampToValueAtTime(Math.max(42, freq * 0.42), start + 0.36);
+      gain.gain.setValueAtTime(0.18, start);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + 0.42);
+      osc.connect(gain);
+      gain.connect(this.sfxGain!);
+      osc.start(start);
+      osc.stop(start + 0.44);
+    });
+  }
+
   playClickSfx(accent = false) {
     if (this.sfxVolume <= 0.001) return;
     const ctx = this.ensureContext();

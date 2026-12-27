@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
+  INITIAL_HEALTH,
+  applyHealthDelta,
   calculateAccuracy,
   calculateGrade,
   calculateScore,
@@ -60,5 +62,28 @@ describe('scoring & judgement engine', () => {
     expect(getNextComboState(99, 99, 'GOOD')).toEqual({ combo: 100, maxCombo: 100, milestone: 100 });
     expect(getNextComboState(299, 299, 'PERFECT')).toEqual({ combo: 300, maxCombo: 300, milestone: 300 });
     expect(getNextComboState(120, 120, 'MISS')).toEqual({ combo: 0, maxCombo: 120, milestone: null });
+  });
+
+  it('drains health on MISS/OFFBEAT, recovers on PERFECT/GOOD, and triggers OUT at 0 HP', () => {
+    let hp = INITIAL_HEALTH;
+    expect(hp).toBe(100);
+
+    // 11 consecutive MISSes leave player barely alive in critical red danger
+    for (let i = 0; i < 11; i++) {
+      const res = applyHealthDelta(hp, 'MISS');
+      hp = res.health;
+      expect(res.failed).toBe(false);
+    }
+    expect(hp).toBeLessThan(15);
+
+    // PERFECT recovers HP slightly (capped at 100)
+    const recovered = applyHealthDelta(hp, 'PERFECT');
+    expect(recovered.health).toBeGreaterThan(hp);
+    expect(applyHealthDelta(99.5, 'PERFECT').health).toBe(100);
+
+    // Next MISS drops remaining critical HP to 0 -> failed: true (STAGE OUT)
+    const out = applyHealthDelta(5, 'MISS');
+    expect(out.health).toBe(0);
+    expect(out.failed).toBe(true);
   });
 });

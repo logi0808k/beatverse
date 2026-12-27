@@ -99,3 +99,29 @@ export function getNextComboState(
   const milestone = combo === 50 || combo === 100 || combo === 300 || (combo > 300 && combo % 200 === 0) ? combo : null;
   return { combo, maxCombo: nextMax, milestone };
 }
+
+/**
+ * Rhythm Plus V2-inspired Health / Fail (OUT) system:
+ * Starts at 100 HP. PERFECT/GOOD recover HP, OFFBEAT drains slightly, MISS drains heavily.
+ * Reaching 0 HP immediately fails (STAGE OUT).
+ */
+export const INITIAL_HEALTH = 100;
+export const LOW_HEALTH_WARNING_THRESHOLD = 38;
+export const CRITICAL_HEALTH_THRESHOLD = 22;
+
+export const HEALTH_DELTAS: Record<JudgementType, number> = {
+  PERFECT: 1.6,
+  GOOD: 0.7,
+  OFFBEAT: -2.0,
+  MISS: -8.5,
+};
+
+export function applyHealthDelta(
+  currentHealth: number,
+  judgement: JudgementType,
+  isHoldTailMiss = false
+): { health: number; delta: number; failed: boolean } {
+  const delta = isHoldTailMiss && judgement === 'MISS' ? -2.5 : HEALTH_DELTAS[judgement];
+  const next = Math.max(0, Math.min(INITIAL_HEALTH, Math.round((currentHealth + delta) * 10) / 10));
+  return { health: next, delta, failed: next <= 0 };
+}

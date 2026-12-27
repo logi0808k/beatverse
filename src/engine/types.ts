@@ -12,6 +12,9 @@ export interface HudSnapshot {
   counts: JudgementCounts;
   paused: boolean;
   ended: boolean;
+  failed: boolean;
+  health: number; // 0..100
+  damageSeq: number;
   progressRatio: number;
   milestone: number | null;
   // Phase 2 real-time diagnostics
@@ -35,6 +38,7 @@ export interface EngineRunConfig {
   noteScale: number;
   keyBindings: string[];
   effectsEnabled: boolean;
+  enableFail?: boolean;
   showSyncDebug?: boolean;
   windows: {
     perfectMs: number;
@@ -53,5 +57,6 @@ export interface EngineRunConfig {
   getExternalTimeMs: () => number;
   onHudUpdate: (snap: HudSnapshot) => void;
   onJudgementSfx: (j: JudgementType) => void;
+  onFailSfx?: () => void;
   onFinish: (finalSnap: HudSnapshot, playedNotes: ChartNote[], report?: ChartValidationReport) => void;
 }

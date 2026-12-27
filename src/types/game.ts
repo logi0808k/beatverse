@@ -201,6 +201,8 @@ export interface PlayResult {
   totalJudgements: number;
   counts: JudgementCounts;
   cleared: boolean;
+  failed?: boolean;
+  progressRatio?: number;
   fullCombo: boolean;
   allPerfect: boolean;
   durationPlayedSec: number;

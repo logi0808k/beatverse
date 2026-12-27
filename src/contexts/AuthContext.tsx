@@ -149,6 +149,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         maxComboEver: Number(p.max_combo_ever) || 0,
         unlockedSkinsCount: Math.max(1, resolvedSkins.length),
         createdAt: p.created_at,
+        isAdmin: Boolean(p.is_admin),
         isLocalGuest: false,
       });
       if (p.settings && typeof p.settings === 'object' && Object.keys(p.settings).length > 0) {

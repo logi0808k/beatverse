@@ -20,6 +20,7 @@ import {
   updateAuthenticatedProfile,
   uploadAuthenticatedAvatar,
 } from './profileService.js';
+import { deleteChartAuthorized } from './chartService.js';
 import { fetchYouTubeOEmbed } from './youtubeService.js';
 import { PvpRoomManager } from './pvpService.js';
 import {
@@ -274,6 +275,16 @@ app.patch('/api/profile/me', async (req, res, next) => {
 app.post('/api/profile/avatar', async (req, res, next) => {
   try {
     const result = await uploadAuthenticatedAvatar(req, req.body);
+    return res.json(result);
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Server-verified chart deletion (ONLY chart owner OR verified admin may delete)
+app.delete('/api/charts/:id', async (req, res, next) => {
+  try {
+    const result = await deleteChartAuthorized(req, req.params.id);
     return res.json(result);
   } catch (err) {
     next(err);

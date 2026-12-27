@@ -18,7 +18,14 @@ import {
   toggleLocalLike,
 } from '../lib/localStore';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
-import { calculateAccuracy, calculateGrade, calculateScore, isChartCleared } from '../engine/scoring';
+import { deleteServerChart } from './apiClient';
+import {
+  calculateAccuracy,
+  calculateGrade,
+  calculateScore,
+  countTotalJudgements,
+  isChartCleared,
+} from '../engine/scoring';
 import { generateCoverDataUrl, uid } from '../lib/utils';
 import { resolveThumbnailUrl } from '../lib/youtube';
 import type { Chart, ChartNote, DifficultyKey, JudgementCounts, KeyCount, PlayResult } from '../types/game';
@@ -302,10 +309,41 @@ export async function publishChartToSupabase(
   );
 }
 
-export async function deletePublishedChart(chartId: string): Promise<void> {
+export async function deletePublishedChart(
+  chartId: string,
+  accessToken?: string | null
+): Promise<void> {
   if (!isSupabaseConfigured || !supabase || !UUID_RE.test(chartId)) return;
-  const { error } = await supabase.from('charts').delete().eq('id', chartId);
+
+  const token =
+    accessToken ??
+    (await supabase.auth.getSession().then((r) => r.data.session?.access_token ?? null));
+
+  // Primary path: server-verified JWT + owner/admin check
+  if (token) {
+    try {
+      await deleteServerChart(chartId, token);
+      return;
+    } catch (err) {
+      const status = (err as { status?: number })?.status;
+      const code = (err as { code?: string })?.code;
+      // If server explicitly rejected (401/403/404), NEVER bypass!
+      if (status && status !== 503 && code !== 'SUPABASE_SERVER_UNCONFIGURED') {
+        throw err;
+      }
+    }
+  }
+
+  // Fallback path: direct Supabase RLS-protected delete (verifies >= 1 row actually deleted)
+  const { data, error } = await supabase
+    .from('charts')
+    .delete()
+    .eq('id', chartId)
+    .select('id');
   if (error) throw new Error(`맵 삭제 실패: ${error.message}`);
+  if (!data || data.length === 0) {
+    throw new Error('이 맵을 삭제할 권한이 없습니다. 제작자 본인 또는 관리자만 삭제할 수 있습니다.');
+  }
 }
 
 export async function fetchChartVersions(chartId: string): Promise<ChartVersionItem[]> {
@@ -331,19 +369,34 @@ export async function recordPlayResult(params: {
   maxCombo: number;
   durationPlayedSec: number;
   userId: string | null;
+  failed?: boolean;
+  progressRatio?: number;
   timingStats?: { avgAbsErrorMs: number; fastCount: number; lateCount: number };
 }): Promise<{ result: PlayResult; newLocalXp?: number; newLocalAchievements?: string[] }> {
-  const { chart, counts, maxCombo, durationPlayedSec, userId, timingStats } = params;
+  const {
+    chart,
+    counts,
+    maxCombo,
+    durationPlayedSec,
+    userId,
+    failed = false,
+    progressRatio = 1,
+    timingStats,
+  } = params;
   const totalJudgements = counts.PERFECT + counts.GOOD + counts.OFFBEAT + counts.MISS;
+  const chartTotalJudgements = Math.max(totalJudgements, countTotalJudgements(chart.notes));
+  const unplayedMisses = failed ? Math.max(0, chartTotalJudgements - totalJudgements) : 0;
   const accuracy = calculateAccuracy(counts);
-  const score = calculateScore(counts, totalJudgements, maxCombo);
-  const cleared = isChartCleared(accuracy);
+  const score = calculateScore(counts, failed ? chartTotalJudgements : totalJudgements, maxCombo);
+  const cleared = !failed && isChartCleared(accuracy);
   const grade = calculateGrade(accuracy, cleared);
-  const fullCombo = counts.MISS === 0 && totalJudgements > 0;
+  const fullCombo = !failed && counts.MISS === 0 && totalJudgements > 0;
   const allPerfect = fullCombo && counts.GOOD === 0 && counts.OFFBEAT === 0;
 
   // Authenticated Supabase path: SERVER-VERIFIED RPC!
   if (isSupabaseConfigured && supabase && userId) {
+    // On STAGE OUT, include remaining unplayed notes as misses in RPC so failing early can never spoof CLEAR!
+    const rpcMiss = counts.MISS + unplayedMisses;
     const { data, error } = await supabase.rpc('submit_play_record', {
       p_chart_id: chart.id,
       p_song_id: chart.songId,
@@ -352,7 +405,7 @@ export async function recordPlayResult(params: {
       p_perfect: counts.PERFECT,
       p_good: counts.GOOD,
       p_offbeat: counts.OFFBEAT,
-      p_miss: counts.MISS,
+      p_miss: rpcMiss,
       p_max_combo: maxCombo,
       p_duration_played_sec: Math.round(durationPlayedSec * 100) / 100,
       p_source: chart.source,
@@ -372,20 +425,22 @@ export async function recordPlayResult(params: {
         keyCount: chart.keyCount,
         score: serverScore,
         maxScore: 1_000_000,
-        accuracy: Number(server.accuracy ?? accuracy),
-        grade: (server.grade as PlayResult['grade']) ?? grade,
+        accuracy: failed ? accuracy : Number(server.accuracy ?? accuracy),
+        grade: failed ? 'F' : ((server.grade as PlayResult['grade']) ?? grade),
         maxCombo,
         totalJudgements,
         counts,
-        cleared: Boolean(server.cleared ?? cleared),
-        fullCombo: Boolean(server.fullCombo ?? fullCombo),
-        allPerfect,
+        cleared: failed ? false : Boolean(server.cleared ?? cleared),
+        failed,
+        progressRatio,
+        fullCombo: failed ? false : Boolean(server.fullCombo ?? fullCombo),
+        allPerfect: failed ? false : allPerfect,
         durationPlayedSec,
         source: chart.source,
         xpEarned: Number(server.xpEarned ?? 0),
-        xpBreakdown: [{ label: '서버 검증 경험치 합계', amount: Number(server.xpEarned ?? 0) }],
+        xpBreakdown: [{ label: failed ? '도전 경험치 (아웃)' : '서버 검증 경험치 합계', amount: Number(server.xpEarned ?? 0) }],
         previousBestScore: prevBest,
-        isNewBest: prevBest === null || serverScore > prevBest,
+        isNewBest: !failed && (prevBest === null || serverScore > prevBest),
         levelBefore: Number(server.levelBefore ?? 1),
         levelAfter: Number(server.levelAfter ?? 1),
         unlockedSkins: Array.isArray(server.unlockedSkins) ? (server.unlockedSkins as string[]) : [],
@@ -460,6 +515,8 @@ export async function recordPlayResult(params: {
     totalJudgements,
     counts,
     cleared,
+    failed,
+    progressRatio,
     fullCombo,
     allPerfect,
     durationPlayedSec,

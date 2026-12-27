@@ -334,6 +334,8 @@ export default function App() {
           maxCombo: snap.maxCombo,
           durationPlayedSec,
           userId: user?.id ?? null,
+          failed: snap.failed,
+          progressRatio: snap.progressRatio,
           timingStats: {
             avgAbsErrorMs: snap.avgAbsErrorMs,
             fastCount: snap.fastCount,

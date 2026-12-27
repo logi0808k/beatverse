@@ -60,7 +60,7 @@ export function SongDetailPage({
   onBack: () => void;
   onDeleted: () => void;
 }) {
-  const { user, isConfigured, setAuthModalOpen } = useAuth();
+  const { user, session, profile, isConfigured, setAuthModalOpen } = useAuth();
   const { pushToast } = useToast();
 
   const [comments, setComments] = useState<CommentItem[]>([]);
@@ -73,6 +73,8 @@ export function SongDetailPage({
   const [reportDetails, setReportDetails] = useState('');
 
   const isOwner = Boolean(user && chart.creatorId === user.id);
+  const isAdmin = Boolean(user && profile.isAdmin);
+  const canDelete = !chart.isBuiltin && (isOwner || isAdmin);
 
   useEffect(() => {
     fetchComments(chart.id).then(setComments);
@@ -114,10 +116,15 @@ export function SongDetailPage({
   };
 
   const handleDelete = async () => {
-    if (!window.confirm('이 맵을 정말 삭제하시겠습니까?')) return;
+    if (!canDelete) return;
+    const msg =
+      isAdmin && !isOwner
+        ? '[관리자 권한] 다른 사용자가 제작한 이 맵을 정말 삭제하시겠습니까?'
+        : '이 맵을 정말 삭제하시겠습니까?';
+    if (!window.confirm(msg)) return;
     try {
-      await deletePublishedChart(chart.id);
-      pushToast('success', '맵이 삭제되었습니다');
+      await deletePublishedChart(chart.id, session?.access_token);
+      pushToast('success', isAdmin && !isOwner ? '관리자 권한으로 맵이 삭제되었습니다' : '맵이 삭제되었습니다');
       onDeleted();
     } catch (err) {
       pushToast('error', '삭제 실패', err instanceof Error ? err.message : undefined);
@@ -286,9 +293,16 @@ export function SongDetailPage({
               >
                 <Flag className="h-4 w-4" />
               </Button>
-              {isOwner && (
-                <Button size="icon" variant="danger" aria-label="맵 삭제" onClick={handleDelete}>
-                  <Trash2 className="h-4 w-4" />
+              {canDelete && (
+                <Button
+                  size={isAdmin && !isOwner ? 'sm' : 'icon'}
+                  variant="danger"
+                  aria-label="맵 삭제"
+                  title={isAdmin && !isOwner ? '관리자 권한으로 삭제' : '내 맵 삭제'}
+                  icon={<Trash2 className="h-4 w-4" />}
+                  onClick={handleDelete}
+                >
+                  {isAdmin && !isOwner ? '관리자 삭제' : undefined}
                 </Button>
               )}
             </div>

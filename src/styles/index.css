@@ -138,6 +138,24 @@
   background: linear-gradient(120deg, var(--bv-primary) 0%, #6d5dfc 52%, var(--bv-secondary) 100%);
 }
 
+@keyframes bv-danger-pulse {
+  0%,
+  100% {
+    opacity: 0.72;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+.bv-danger-vignette {
+  animation: bv-danger-pulse 1.05s ease-in-out infinite;
+}
+
+.bv-danger-vignette-critical {
+  animation: bv-danger-pulse 0.58s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

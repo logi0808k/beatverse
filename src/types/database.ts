@@ -14,6 +14,7 @@ export interface UserProfile {
   maxComboEver: number;
   unlockedSkinsCount: number;
   createdAt: string;
+  isAdmin?: boolean;
   isLocalGuest?: boolean;
 }
 
