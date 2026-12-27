@@ -4,7 +4,6 @@ import {
   Bug,
   Eye,
   EyeOff,
-  Heart,
   Loader2,
   Pause,
   Play,
@@ -106,9 +105,6 @@ export function GamePlayView({
   const [showSyncDebug, setShowSyncDebug] = useState(false);
   const [debugMetrics, setDebugMetrics] = useState({ driftMs: 0, ytMs: 0 });
   const [forfeitPromptOpen, setForfeitPromptOpen] = useState(false);
-  const [damageFlash, setDamageFlash] = useState(false);
-  const damageTimerRef = useRef<number | null>(null);
-  const lastDamageSeqRef = useRef(0);
   const lastPvpPushAtRef = useRef(0);
   const pvpPushRef = useRef(pvpConfig?.onProgressPush);
   pvpPushRef.current = pvpConfig?.onProgressPush;
@@ -184,10 +180,6 @@ export function GamePlayView({
       window.clearTimeout(ytBufferTimerRef.current);
       ytBufferTimerRef.current = null;
     }
-    if (damageTimerRef.current !== null) {
-      window.clearTimeout(damageTimerRef.current);
-      damageTimerRef.current = null;
-    }
   }, []);
 
   const stopAllMedia = useCallback(() => {
@@ -243,15 +235,6 @@ export function GamePlayView({
       getExternalTimeMs: getActiveTimeMs,
       onHudUpdate: (snap) => {
         setHud(snap);
-        if (snap.damageSeq > lastDamageSeqRef.current) {
-          lastDamageSeqRef.current = snap.damageSeq;
-          setDamageFlash(true);
-          if (damageTimerRef.current !== null) window.clearTimeout(damageTimerRef.current);
-          damageTimerRef.current = window.setTimeout(() => {
-            damageTimerRef.current = null;
-            setDamageFlash(false);
-          }, 220);
-        }
         if (hasYouTube) {
           setDebugMetrics({
             driftMs: Math.round(monoClockRef.current.lastDriftMs),
@@ -286,8 +269,6 @@ export function GamePlayView({
     });
     engineRef.current = engine;
     pausedRef.current = false;
-    lastDamageSeqRef.current = 0;
-    setDamageFlash(false);
     setHud((prev) => ({ ...prev, health: INITIAL_HEALTH, failed: false, damageSeq: 0 }));
     setStarted(true);
     setPaused(false);
@@ -567,10 +548,10 @@ export function GamePlayView({
         </div>
       </div>
 
-      {/* Rhythm Plus V2-style Low-HP Red Danger Vignette & Damage Hit Flash */}
-      {hpDangerRatio > 0 && (
+      {/* Rhythm Plus V2-style Low-HP Red Danger Vignette (ONLY shown when HP drops below threshold) */}
+      {hpDangerRatio > 0 && !pvpConfig && (
         <div
-          className={`pointer-events-none absolute inset-0 z-[15] transition-opacity duration-200 ${
+          className={`pointer-events-none absolute inset-0 z-[15] transition-opacity duration-300 ${
             isCriticalHp ? 'bv-danger-vignette-critical' : 'bv-danger-vignette'
           }`}
           style={{
@@ -581,16 +562,6 @@ export function GamePlayView({
               0.32 +
               hpDangerRatio * 0.52
             ).toFixed(3)})`,
-          }}
-        />
-      )}
-      {damageFlash && started && !paused && (
-        <div
-          className="pointer-events-none absolute inset-0 z-[16]"
-          style={{
-            boxShadow: 'inset 0 0 85px rgba(255, 38, 86, 0.55)',
-            background:
-              'radial-gradient(ellipse at center, transparent 62%, rgba(255, 38, 86, 0.24) 100%)',
           }}
         />
       )}
@@ -635,49 +606,6 @@ export function GamePlayView({
           </div>
 
           <div className="pointer-events-auto flex items-center gap-3 sm:gap-5">
-            {!pvpConfig && (
-              <div className="flex items-center gap-2 rounded-xl border border-white/10 bg-black/45 px-2.5 py-1.5 backdrop-blur-sm">
-                <Heart
-                  className={`h-3.5 w-3.5 shrink-0 ${
-                    hud.health <= CRITICAL_HEALTH_THRESHOLD
-                      ? 'animate-pulse fill-[#FF3B6B] text-[#FF3B6B]'
-                      : hud.health <= 55
-                        ? 'fill-[#FFBE3B] text-[#FFBE3B]'
-                        : 'fill-[#2DE0A0] text-[#2DE0A0]'
-                  }`}
-                />
-                <div className="w-16 sm:w-20">
-                  <div className="flex justify-between font-display text-[9px] font-bold">
-                    <span className="text-white/55">HP</span>
-                    <span
-                      className={
-                        hud.health <= CRITICAL_HEALTH_THRESHOLD
-                          ? 'text-[#FF6B8B]'
-                          : hud.health <= 55
-                            ? 'text-[#FFBE3B]'
-                            : 'text-[#2DE0A0]'
-                      }
-                    >
-                      {Math.ceil(hud.health)}%
-                    </span>
-                  </div>
-                  <div className="mt-0.5 h-1.5 w-full overflow-hidden rounded-full bg-white/12">
-                    <div
-                      className="h-full rounded-full transition-all duration-150"
-                      style={{
-                        width: `${Math.max(0, Math.min(100, hud.health))}%`,
-                        background:
-                          hud.health <= 30
-                            ? 'linear-gradient(90deg, #FF1E56, #FF6B8B)'
-                            : hud.health <= 55
-                              ? 'linear-gradient(90deg, #FF7A3B, #FFE066)'
-                              : 'linear-gradient(90deg, #00D9FF, #2DE0A0)',
-                      }}
-                    />
-                  </div>
-                </div>
-              </div>
-            )}
             <div className="hidden text-right sm:block">
               <div className="text-[10px] font-semibold tracking-wider text-white/50">SCORE</div>
               <div className="font-display text-lg font-extrabold text-white">

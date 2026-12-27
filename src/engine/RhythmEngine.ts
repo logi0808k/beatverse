@@ -894,34 +894,45 @@ export class RhythmEngine {
       ctx.restore();
     }
 
-    // 10. Rhythm Plus V2-style vertical neon HP gauge beside the highway (desktop/tablet)
-    const rightSpace = W - (boardX + laneMaxW);
-    if (rightSpace >= 42) {
-      const gaugeW = 10;
-      const gaugeH = Math.min(340, Math.max(180, H * 0.46));
-      const gaugeX = boardX + laneMaxW + 16;
-      const gaugeY = Math.max(88, Math.min(H - gaugeH - 48, judgeY - gaugeH + 24));
+    // 10. Rhythm Plus V2-style horizontal straight HP bar aligned to the bottom of the highway
+    if (this.cfg.enableFail !== false) {
+      const barPad = 8;
+      const barX = boardX + barPad;
+      const barW = Math.max(120, laneMaxW - barPad * 2);
+      const barH = 10;
+      const barY = H - 22;
       const ratio = Math.max(0, Math.min(1, this.displayHealth / INITIAL_HEALTH));
-      const isDanger = this.displayHealth <= 30;
+      const isDanger = this.displayHealth <= 38;
+      const isCritical = this.displayHealth <= 22;
       const isWarn = this.displayHealth <= 55;
-      const pulse = isDanger ? 0.72 + Math.sin(now * 0.014) * 0.28 : 1;
+      const pulse = isDanger ? 0.68 + Math.sin(now * (isCritical ? 0.016 : 0.01)) * 0.32 : 1;
 
       ctx.save();
-      // Track capsule
-      ctx.fillStyle = 'rgba(11, 11, 18, 0.72)';
+      // Subtle label row right above the bottom bar
+      ctx.font = '700 10px "Orbitron", sans-serif';
+      ctx.textBaseline = 'bottom';
+      ctx.textAlign = 'left';
+      ctx.fillStyle = isDanger ? '#FF6B8B' : isWarn ? '#FFBE3B' : 'rgba(245, 245, 250, 0.72)';
+      ctx.fillText(isDanger ? 'HP DANGER' : 'HP', barX + 2, barY - 4);
+
+      ctx.textAlign = 'right';
+      ctx.fillStyle = isDanger ? '#FF88A8' : isWarn ? '#FFE066' : '#00D9FF';
+      ctx.fillText(`${Math.ceil(this.displayHealth)}%`, barX + barW - 2, barY - 4);
+
+      // Horizontal capsule track
+      ctx.fillStyle = 'rgba(11, 11, 18, 0.82)';
       ctx.strokeStyle = isDanger
-        ? `rgba(255, 59, 107, ${0.45 + pulse * 0.45})`
-        : 'rgba(255, 255, 255, 0.16)';
+        ? `rgba(255, 59, 107, ${(0.45 + pulse * 0.45).toFixed(3)})`
+        : 'rgba(255, 255, 255, 0.18)';
       ctx.lineWidth = 1.5;
-      this.drawRoundRect(ctx, gaugeX, gaugeY, gaugeW, gaugeH, 5);
+      this.drawRoundRect(ctx, barX, barY, barW, barH, 5);
       ctx.fill();
       ctx.stroke();
 
-      // Fill bar from bottom up
+      // Horizontal left-to-right neon fill
       if (ratio > 0.005) {
-        const fillH = Math.max(6, (gaugeH - 4) * ratio);
-        const fillY = gaugeY + gaugeH - 2 - fillH;
-        const grad = ctx.createLinearGradient(0, gaugeY + gaugeH, 0, gaugeY);
+        const fillW = Math.max(8, (barW - 4) * ratio);
+        const grad = ctx.createLinearGradient(barX, 0, barX + barW, 0);
         if (isDanger) {
           grad.addColorStop(0, '#FF1E56');
           grad.addColorStop(1, '#FF6B8B');
@@ -936,18 +947,10 @@ export class RhythmEngine {
         ctx.shadowColor = isDanger ? '#FF2A5F' : isWarn ? '#FFBE3B' : '#00D9FF';
         ctx.shadowBlur = isDanger ? 16 * pulse : 10;
         ctx.fillStyle = grad;
-        this.drawRoundRect(ctx, gaugeX + 2, fillY, gaugeW - 4, fillH, 3);
+        this.drawRoundRect(ctx, barX + 2, barY + 2, fillW, barH - 4, 3);
         ctx.fill();
         ctx.shadowBlur = 0;
       }
-
-      // Crisp HP label beneath gauge
-      ctx.font = '700 10px Orbitron, sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillStyle = isDanger ? '#FF5E84' : isWarn ? '#FFBE3B' : '#00D9FF';
-      ctx.fillText('HP', gaugeX + gaugeW / 2, gaugeY - 8);
-      ctx.fillStyle = isDanger ? '#FF88A8' : 'rgba(245, 245, 250, 0.82)';
-      ctx.fillText(`${Math.ceil(this.displayHealth)}`, gaugeX + gaugeW / 2, gaugeY + gaugeH + 16);
       ctx.restore();
     }
   }
