@@ -290,9 +290,21 @@ export function validateAndRepairChart(
 
   const holdCount = finalNotes.filter((n) => n.type === 'hold' && n.durationMs > 0).length;
 
+  const lastNoteEndMs = finalNotes.reduce((m, n) => Math.max(m, n.timeMs + (n.durationMs || 0)), 0);
+  if (durationMs >= 20000 && finalNotes.length > 0 && lastNoteEndMs < durationMs * 0.78) {
+    warnings.push({
+      code: 'INCOMPLETE_COVERAGE',
+      severity: 'warning',
+      message: `곡 후반부 채보가 누락되었습니다 (마지막 노트 ${Math.round(lastNoteEndMs / 1000)}초 / 전체 ${Math.round(durationSec)}초).`,
+    });
+  }
+
   let score = 100;
   score -= Math.min(45, errors.length * (repair ? 4 : 15));
   score -= Math.min(35, warnings.length * 4);
+  if (durationMs >= 20000 && finalNotes.length > 0 && lastNoteEndMs < durationMs * 0.78) {
+    score -= 22;
+  }
   if (bpmAlignmentRatio < 0.7) score -= 10;
   if (finalNotes.length === 0) score = 0;
   score = Math.max(0, Math.min(100, Math.round(score)));

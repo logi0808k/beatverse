@@ -2,9 +2,11 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { validateAndRepairChart } from '../server/chartValidator.js';
 import { extractYouTubeId } from '../server/youtubeService.js';
 import {
+  ensureFullSongCoverage,
   extractSuggestedModelFromError,
   generateChartWithGemini,
   normalizeAudioMimeType,
+  planSongChunks,
   resetCachedGeminiModel,
   verifyGeminiKeyAndModel,
 } from '../server/geminiChartService.js';
@@ -232,5 +234,123 @@ describe('server shared modules', () => {
       if (prevKey === undefined) delete process.env.SUPABASE_SERVICE_ROLE_KEY;
       else process.env.SUPABASE_SERVICE_ROLE_KEY = prevKey;
     }
+  });
+
+  it('splits a full 3:50 (230s) song into multiple chunks and guarantees notes through the outro', async () => {
+    const durationMs = 230_000;
+    const bpm = 136;
+    const beatMs = 60000 / bpm;
+    const beatTimesMs: number[] = [];
+    for (let t = 1000; t < durationMs - 500; t += beatMs) {
+      beatTimesMs.push(Math.round(t));
+    }
+
+    const analysis = {
+      durationMs,
+      durationSec: 230,
+      estimatedBpm: bpm,
+      musicStartMs: 1000,
+      musicEndMs: 228_500,
+      beatTimesMs,
+      onsets: beatTimesMs.map((t, i) => ({
+        timeMs: t,
+        strength: 0.85,
+        band: i % 2 === 0 ? 'kick' : 'snare',
+      })),
+      sections: [
+        { name: 'intro', startMs: 0, endMs: 30000, energy: 0.45, mood: 'intro' },
+        { name: 'verse', startMs: 30000, endMs: 90000, energy: 0.65, mood: 'verse' },
+        { name: 'climax', startMs: 90000, endMs: 170000, energy: 0.9, mood: 'climax' },
+        { name: 'outro', startMs: 170000, endMs: 230000, energy: 0.55, mood: 'outro' },
+      ],
+      repeatRegions: [],
+    };
+
+    const chunks = planSongChunks(analysis);
+    expect(chunks.length).toBeGreaterThanOrEqual(5);
+    expect(chunks[0].startMs).toBe(1000);
+    expect(chunks[chunks.length - 1].endMs).toBeGreaterThanOrEqual(228_000);
+
+    // Simulate Gemini truncating / returning sparse notes on some chunks
+    let callCount = 0;
+    const mockFetch = async () => {
+      const idx = callCount++;
+      const chunk = chunks[Math.min(idx, chunks.length - 1)];
+      const sampleNotes =
+        idx === 0
+          ? [
+              { lane: 0, timeMs: 1500, durationMs: 0, type: 'tap' },
+              { lane: 1, timeMs: 2500, durationMs: 0, type: 'tap' },
+            ]
+          : idx % 2 === 1
+            ? [
+                { lane: 2, timeMs: chunk.startMs + 1000, durationMs: 0, type: 'tap' },
+                { lane: 3, timeMs: chunk.startMs + 2000, durationMs: 0, type: 'tap' },
+              ]
+            : [];
+
+      const payload =
+        idx === 0
+          ? {
+              metadata: {
+                title: 'Bang Bang Bang',
+                artist: 'BigBang',
+                bpm: 136,
+                durationSec: 230,
+                difficulty: 'normal',
+                timeSignature: '4/4',
+                styleSummary: 'Full length test',
+              },
+              musicalAnalysis: {
+                mood: 'high energy',
+                drumCharacter: '4-on-the-floor',
+                melodyShiftSummary: 'explosive chorus',
+                climaxRangeMs: [90000, 170000],
+              },
+              notes: sampleNotes,
+            }
+          : { notes: sampleNotes };
+
+      return new Response(
+        JSON.stringify({
+          candidates: [{ content: { parts: [{ text: JSON.stringify(payload) }] } }],
+        }),
+        { status: 200 }
+      );
+    };
+
+    const res = await generateChartWithGemini(
+      {
+        title: 'Bang Bang Bang',
+        artist: 'BigBang',
+        keyCount: 4,
+        difficulty: 'normal',
+        analysis,
+      },
+      { geminiApiKey: 'test-key', geminiModel: 'gemini-3.5-flash-lite' },
+      mockFetch as unknown as typeof fetch
+    );
+
+    expect(callCount).toBe(chunks.length);
+    expect(res.metadata.durationSec).toBe(230);
+    expect(res.notes.length).toBeGreaterThan(250);
+    const lastNoteMs = res.notes[res.notes.length - 1].timeMs;
+    expect(lastNoteMs).toBeGreaterThan(220_000);
+
+    // Verify no giant dead stretch anywhere in the 230s song
+    let maxGapMs = 0;
+    for (let i = 1; i < res.notes.length; i++) {
+      maxGapMs = Math.max(maxGapMs, res.notes[i].timeMs - res.notes[i - 1].timeMs);
+    }
+    expect(maxGapMs).toBeLessThan(6500);
+
+    // Direct test on ensureFullSongCoverage helper
+    const cov = ensureFullSongCoverage([{ lane: 0, timeMs: 1200, durationMs: 0, type: 'tap' }], {
+      analysis,
+      keyCount: 4,
+      difficulty: 'normal',
+    });
+    expect(cov.filledGaps).toBeGreaterThanOrEqual(1);
+    expect(cov.notes[cov.notes.length - 1].timeMs).toBeGreaterThan(220_000);
   });
 });

@@ -478,15 +478,18 @@ export class RhythmEngine {
       }
     }
 
-    // Check song finish
+    // Check song finish (only allow early finish shortcut within the final 6s outro window)
     const durationMs = this.getDurationMs();
     const allResolved = this.firstActiveIdx >= this.notes.length;
     const lastNote = this.notes[this.notes.length - 1];
+    const lastNoteEndMs = lastNote ? lastNote.timeMs + lastNote.durationMs : 0;
+    const nearSongEnd = timeMs >= Math.max(0, durationMs - 6000);
     if (
       timeMs >= durationMs ||
       (allResolved &&
         this.notes.length > 0 &&
-        timeMs >= lastNote.timeMs + lastNote.durationMs + 1350)
+        nearSongEnd &&
+        timeMs >= lastNoteEndMs + 1350)
     ) {
       this.ended = true;
       const finalSnap = this.buildSnapshot(timeMs);

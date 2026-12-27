@@ -104,7 +104,7 @@ export async function requestGeminiChartGeneration(
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
     },
-    95000
+    150000
   );
 
   const data = await res.json().catch(() => null);

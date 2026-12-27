@@ -302,6 +302,28 @@ function extractFeaturesFromBuffer(
     });
   }
 
+  // Evenly cap onsets across the FULL song duration (never truncate the second half!)
+  const MAX_ONSETS = 1800;
+  let balancedOnsets = onsets;
+  if (onsets.length > MAX_ONSETS) {
+    const bucketCount = 60;
+    const perBucket = Math.max(10, Math.floor(MAX_ONSETS / bucketCount));
+    const bucketMs = Math.max(1, durationMs / bucketCount);
+    const buckets: AcousticBandOnset[][] = Array.from({ length: bucketCount }, () => []);
+    for (const o of onsets) {
+      const idx = Math.min(bucketCount - 1, Math.max(0, Math.floor(o.timeMs / bucketMs)));
+      buckets[idx].push(o);
+    }
+    balancedOnsets = buckets
+      .flatMap((b) =>
+        b
+          .sort((a, c) => c.strength - a.strength)
+          .slice(0, perBucket)
+      )
+      .sort((a, c) => a.timeMs - c.timeMs)
+      .slice(0, MAX_ONSETS);
+  }
+
   return {
     fileName,
     durationSec: Math.round(durationSec * 100) / 100,
@@ -317,7 +339,7 @@ function extractFeaturesFromBuffer(
     beatTimesMs,
     strongBeatsMs,
     weakBeatsMs,
-    onsets: onsets.slice(0, 1500),
+    onsets: balancedOnsets,
     sections,
     energyEnvelope,
     repeatRegions,
