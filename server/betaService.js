@@ -192,6 +192,7 @@ export async function verifyAdminRequest(req) {
         return {
           authorized: true,
           method: 'supabase_admin',
+          adminUserId: String(user.id),
           adminLabel: String(prof.username || 'Admin'),
         };
       }

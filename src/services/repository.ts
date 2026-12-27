@@ -727,7 +727,18 @@ export async function addComment(chartId: string, userId: string, content: strin
     user_id: userId,
     content: content.trim(),
   });
-  if (error) throw new Error(`댓글 등록 실패: ${error.message}`);
+  if (error) {
+    if (/row-level security/i.test(error.message)) {
+      throw new Error('계정 정지 상태이거나 권한이 없어 댓글을 작성할 수 없습니다.');
+    }
+    throw new Error(`댓글 등록 실패: ${error.message}`);
+  }
+}
+
+export async function deleteOwnComment(commentId: string): Promise<void> {
+  if (!isSupabaseConfigured || !supabase || !UUID_RE.test(commentId)) return;
+  const { error } = await supabase.from('comments').delete().eq('id', commentId);
+  if (error) throw new Error(`댓글 삭제 실패: ${error.message}`);
 }
 
 export async function submitReport(

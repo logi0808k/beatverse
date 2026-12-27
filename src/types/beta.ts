@@ -57,3 +57,103 @@ export interface UserFeedbackItem {
   appVersion: string;
   createdAt: string;
 }
+
+export type CommentReportReason = 'profanity' | 'spam_link' | 'harassment' | 'other';
+export type MapReportReason = 'inappropriate' | 'copyright' | 'broken_chart' | 'spam' | 'other';
+export type ModerationStatus = 'open' | 'reviewing' | 'resolved' | 'dismissed';
+
+export const COMMENT_REPORT_REASON_LABELS: Record<CommentReportReason, string> = {
+  profanity: '욕설 / 비하 표현',
+  spam_link: '외부 링크 / 광고 / 스팸',
+  harassment: '괴롭힘 / 혐오 표현',
+  other: '기타 위반',
+};
+
+export const MAP_REPORT_REASON_LABELS: Record<MapReportReason, string> = {
+  broken_chart: '채보 오류 / 플레이 불가',
+  inappropriate: '부적절한 콘텐츠',
+  copyright: '저작권 문제',
+  spam: '스팸 / 도배',
+  other: '기타',
+};
+
+export interface AdminMapReportItem {
+  id: string;
+  chartId: string;
+  chartTitle: string;
+  chartExists: boolean;
+  chartDifficulty: string | null;
+  chartKeyCount: number | null;
+  creatorId: string | null;
+  creatorName: string;
+  creatorWarningCount: number;
+  creatorIsBanned: boolean;
+  reporterId: string;
+  reporterName: string;
+  reason: MapReportReason | string;
+  details: string;
+  status: ModerationStatus | string;
+  adminAction: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AdminCommentReportItem {
+  id: string;
+  commentId: string | null;
+  commentDeleted: boolean;
+  chartId: string;
+  chartTitle: string;
+  authorId: string | null;
+  authorName: string;
+  authorWarningCount: number;
+  authorIsBanned: boolean;
+  commentSnapshot: string;
+  reporterId: string;
+  reporterName: string;
+  reason: CommentReportReason | string;
+  details: string;
+  status: ModerationStatus | string;
+  adminAction: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ModerationUserItem {
+  id: string;
+  username: string;
+  level: number;
+  isAdmin: boolean;
+  warningCount: number;
+  isBanned: boolean;
+  bannedUntil: string | null;
+  banReason: string;
+  createdAt: string;
+}
+
+export interface UserWarningItem {
+  id: string;
+  userId?: string;
+  username?: string;
+  issuedByName: string;
+  targetType: 'chart' | 'comment' | 'account' | string;
+  targetId?: string;
+  reason: string;
+  acknowledged: boolean;
+  createdAt: string;
+}
+
+export interface AdminModerationOverview {
+  mapReports: AdminMapReportItem[];
+  commentReports: AdminCommentReportItem[];
+  users: ModerationUserItem[];
+  warnings: UserWarningItem[];
+}
+
+export interface OwnModerationNotice {
+  warningCount: number;
+  isBanned: boolean;
+  bannedUntil: string | null;
+  banReason: string;
+  warnings: UserWarningItem[];
+}

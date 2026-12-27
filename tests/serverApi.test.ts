@@ -17,6 +17,13 @@ import {
   validateProfilePatch,
 } from '../server/profileService.js';
 import { deleteChartAuthorized } from '../server/chartService.js';
+import {
+  isBanActive,
+  resolveCommentReportAction,
+  resolveMapReportAction,
+  setUserBanStatus,
+  submitCommentReport,
+} from '../server/moderationService.js';
 
 describe('server shared modules', () => {
   afterEach(() => {
@@ -519,5 +526,146 @@ describe('server shared modules', () => {
     expect(res.metadata.durationSec).toBe(180);
     expect(res.notes.length).toBeGreaterThan(200);
     expect(res.notes[res.notes.length - 1].timeMs).toBeGreaterThan(170_000);
+  });
+
+  it('handles comment reporting, force-delete + warn + ban, map report actions, and blocks banning admins', async () => {
+    const prevUrl = process.env.SUPABASE_URL;
+    const prevKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+    process.env.SUPABASE_URL = 'https://example.supabase.co';
+    process.env.SUPABASE_SERVICE_ROLE_KEY = 'service-role-secret';
+
+    const commentId = '11111111-1111-4111-8111-111111111111';
+    const chartId = '22222222-2222-4222-8222-222222222222';
+    const badUserId = '33333333-3333-4333-8333-333333333333';
+    const adminUserId = '44444444-4444-4444-8444-444444444444';
+    const reportId = '55555555-5555-4555-8555-555555555555';
+
+    const log: string[] = [];
+    const mockFetch = async (url: string, init?: RequestInit) => {
+      const method = init?.method || 'GET';
+      log.push(`${method} ${url}`);
+
+      if (url.endsWith('/auth/v1/user')) {
+        return new Response(JSON.stringify({ id: adminUserId, email: 'admin@test.com' }), { status: 200 });
+      }
+      if (method === 'GET' && url.includes('/rest/v1/comments?')) {
+        return new Response(
+          JSON.stringify([{ id: commentId, chart_id: chartId, user_id: badUserId, content: 'http://spam.bad 욕설' }]),
+          { status: 200 }
+        );
+      }
+      if (method === 'GET' && url.includes('/rest/v1/comment_reports?comment_id=')) {
+        return new Response(JSON.stringify([]), { status: 200 });
+      }
+      if (method === 'POST' && url.endsWith('/rest/v1/comment_reports')) {
+        return new Response(JSON.stringify([{ id: reportId }]), { status: 201 });
+      }
+      if (method === 'GET' && url.includes(`/rest/v1/comment_reports?id=eq.${reportId}`)) {
+        return new Response(
+          JSON.stringify([
+            {
+              id: reportId,
+              comment_id: commentId,
+              chart_id: chartId,
+              comment_author_id: badUserId,
+              comment_snapshot: 'http://spam.bad 욕설',
+              reason: 'spam_link',
+            },
+          ]),
+          { status: 200 }
+        );
+      }
+      if (method === 'GET' && url.includes(`/rest/v1/reports?id=eq.${reportId}`)) {
+        return new Response(
+          JSON.stringify([
+            {
+              id: reportId,
+              chart_id: chartId,
+              reason: 'inappropriate',
+              charts: { id: chartId, title: 'Bad Map', creator_id: badUserId },
+            },
+          ]),
+          { status: 200 }
+        );
+      }
+      if (method === 'GET' && url.includes(`/rest/v1/profiles?id=eq.${badUserId}`)) {
+        return new Response(
+          JSON.stringify([{ id: badUserId, username: 'troll', warning_count: 1, is_admin: false }]),
+          { status: 200 }
+        );
+      }
+      if (method === 'GET' && url.includes(`/rest/v1/profiles?id=eq.${adminUserId}`)) {
+        return new Response(
+          JSON.stringify([{ id: adminUserId, username: 'admin', warning_count: 0, is_admin: true }]),
+          { status: 200 }
+        );
+      }
+      if (method === 'POST' && url.endsWith('/rest/v1/user_warnings')) {
+        return new Response(JSON.stringify([{ id: 'w-1' }]), { status: 201 });
+      }
+      if (method === 'PATCH' && url.includes('/rest/v1/profiles?')) {
+        return new Response(
+          JSON.stringify([{ id: badUserId, is_banned: true, banned_until: null, ban_reason: 'spam' }]),
+          { status: 200 }
+        );
+      }
+      if (method === 'DELETE' || method === 'PATCH') {
+        return new Response(null, { status: 204 });
+      }
+      return new Response('Not found', { status: 404 });
+    };
+
+    try {
+      // 1. Report abusive/link comment
+      const rep = await submitCommentReport(
+        { headers: { authorization: 'Bearer user-jwt' } },
+        commentId,
+        { reason: 'spam_link', details: '외부 광고 링크 포함' },
+        mockFetch as unknown as typeof fetch
+      );
+      expect(rep.id).toBe(reportId);
+
+      // 2. Admin force-deletes comment + warns + bans author
+      const cAction = await resolveCommentReportAction(
+        reportId,
+        { action: 'delete_and_ban', reason: '욕설 및 스팸 링크', banDays: 7 },
+        { adminUserId, adminLabel: 'admin' },
+        mockFetch as unknown as typeof fetch
+      );
+      expect(cAction.ok).toBe(true);
+      expect(cAction.adminAction).toContain('댓글 강제 삭제');
+      expect(cAction.adminAction).toContain('작성자 경고');
+      expect(cAction.adminAction).toContain('7일 정지');
+      expect(log.some((l) => l.startsWith('DELETE https://example.supabase.co/rest/v1/comments?'))).toBe(true);
+
+      // 3. Admin resolves map report by deleting chart + warning creator
+      const mAction = await resolveMapReportAction(
+        reportId,
+        { action: 'delete_and_warn', reason: '부적절한 맵' },
+        { adminUserId, adminLabel: 'admin' },
+        mockFetch as unknown as typeof fetch
+      );
+      expect(mAction.chartDeleted).toBe(true);
+      expect(mAction.adminAction).toContain('맵 삭제');
+      expect(mAction.adminAction).toContain('제작자 경고');
+
+      // 4. Safeguard: cannot ban admin account!
+      await expect(
+        setUserBanStatus(
+          { userId: adminUserId, banned: true, reason: 'test' },
+          mockFetch as unknown as typeof fetch
+        )
+      ).rejects.toMatchObject({ status: 400, code: 'CANNOT_BAN_ADMIN' });
+
+      // 5. Ban expiration helper check
+      expect(isBanActive({ is_banned: true, banned_until: null })).toBe(true);
+      expect(isBanActive({ is_banned: true, banned_until: new Date(Date.now() + 60000).toISOString() })).toBe(true);
+      expect(isBanActive({ is_banned: true, banned_until: new Date(Date.now() - 60000).toISOString() })).toBe(false);
+    } finally {
+      if (prevUrl === undefined) delete process.env.SUPABASE_URL;
+      else process.env.SUPABASE_URL = prevUrl;
+      if (prevKey === undefined) delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+      else process.env.SUPABASE_SERVICE_ROLE_KEY = prevKey;
+    }
   });
 });

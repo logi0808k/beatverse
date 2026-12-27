@@ -22,6 +22,17 @@ import {
   uploadAuthenticatedAvatar,
 } from './profileService.js';
 import { deleteChartAuthorized } from './chartService.js';
+import {
+  acknowledgeOwnWarning,
+  adminForceDeleteComment,
+  getAdminModerationOverview,
+  getOwnModerationNotice,
+  issueUserWarning,
+  resolveCommentReportAction,
+  resolveMapReportAction,
+  setUserBanStatus,
+  submitCommentReport,
+} from './moderationService.js';
 import { fetchYouTubeOEmbed } from './youtubeService.js';
 import { PvpRoomManager } from './pvpService.js';
 import {
@@ -450,6 +461,102 @@ app.get('/api/admin/beta/feedback', requireAdmin, async (_req, res, next) => {
   try {
     const feedback = await listUserFeedback();
     return res.json({ feedback, storageMode: getBetaStorageMode() });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// ============================================================================
+// MODERATION — Comment Reports, Map Reports, Warnings & Bans (Server-Verified)
+// ============================================================================
+
+app.post('/api/comments/:id/report', async (req, res, next) => {
+  try {
+    const created = await submitCommentReport(req, req.params.id, req.body);
+    return res.status(201).json(created);
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.get('/api/profile/warnings', async (req, res, next) => {
+  try {
+    const data = await getOwnModerationNotice(req);
+    return res.json(data);
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.post('/api/profile/warnings/:id/ack', async (req, res, next) => {
+  try {
+    const data = await acknowledgeOwnWarning(req, req.params.id);
+    return res.json(data);
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.get('/api/admin/moderation/overview', requireAdmin, async (_req, res, next) => {
+  try {
+    const overview = await getAdminModerationOverview();
+    return res.json(overview);
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.post('/api/admin/moderation/map-reports/:id/action', requireAdmin, async (req, res, next) => {
+  try {
+    const result = await resolveMapReportAction(req.params.id, req.body, req.adminAuth);
+    return res.json(result);
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.post('/api/admin/moderation/comment-reports/:id/action', requireAdmin, async (req, res, next) => {
+  try {
+    const result = await resolveCommentReportAction(req.params.id, req.body, req.adminAuth);
+    return res.json(result);
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.delete('/api/admin/comments/:id', requireAdmin, async (req, res, next) => {
+  try {
+    const result = await adminForceDeleteComment(req.params.id);
+    return res.json(result);
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.post('/api/admin/users/:userId/warn', requireAdmin, async (req, res, next) => {
+  try {
+    const result = await issueUserWarning({
+      userId: req.params.userId,
+      reason: req.body?.reason,
+      targetType: req.body?.targetType || 'account',
+      targetId: req.body?.targetId || '',
+      adminAuth: req.adminAuth,
+    });
+    return res.json(result);
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.post('/api/admin/users/:userId/ban', requireAdmin, async (req, res, next) => {
+  try {
+    const result = await setUserBanStatus({
+      userId: req.params.userId,
+      banned: Boolean(req.body?.banned),
+      reason: req.body?.reason || '',
+      banDays: req.body?.banDays ?? null,
+    });
+    return res.json(result);
   } catch (err) {
     next(err);
   }

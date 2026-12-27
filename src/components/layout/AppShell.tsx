@@ -1,6 +1,8 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { motion } from 'framer-motion';
 import {
+  AlertTriangle,
+  Ban,
   Bug,
   Compass,
   Disc3,
@@ -17,7 +19,8 @@ import {
   X,
 } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
-import { APP_BETA_VERSION } from '../../types/beta';
+import { acknowledgeOwnWarningApi, fetchOwnModerationNotice } from '../../services/apiClient';
+import { APP_BETA_VERSION, type UserWarningItem } from '../../types/beta';
 import { cn } from '../../lib/utils';
 import type { AppRoute } from '../../types/game';
 import { Button } from '../ui/Button';
@@ -46,8 +49,43 @@ export function AppShell({
   onOpenBetaNotice: () => void;
   children: ReactNode;
 }) {
-  const { profile, user, isConfigured, setAuthModalOpen } = useAuth();
+  const { profile, user, session, isConfigured, setAuthModalOpen } = useAuth();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [unreadWarnings, setUnreadWarnings] = useState<UserWarningItem[]>([]);
+  const [banInfo, setBanInfo] = useState<{ isBanned: boolean; bannedUntil: string | null; banReason: string }>({
+    isBanned: false,
+    bannedUntil: null,
+    banReason: '',
+  });
+
+  useEffect(() => {
+    if (!session?.access_token) {
+      setUnreadWarnings([]);
+      setBanInfo({ isBanned: false, bannedUntil: null, banReason: '' });
+      return;
+    }
+    fetchOwnModerationNotice(session.access_token)
+      .then((res) => {
+        setUnreadWarnings(res.warnings.filter((w) => !w.acknowledged));
+        setBanInfo({
+          isBanned: res.isBanned,
+          bannedUntil: res.bannedUntil,
+          banReason: res.banReason,
+        });
+      })
+      .catch(() => {});
+  }, [session?.access_token]);
+
+  const handleAckWarning = async (id: string) => {
+    setUnreadWarnings((prev) => prev.filter((w) => w.id !== id));
+    if (session?.access_token) {
+      await acknowledgeOwnWarningApi(id, session.access_token).catch(() => {});
+    }
+  };
+
+  const activeBan = profile.isBanned || banInfo.isBanned;
+  const activeBanReason = profile.banReason || banInfo.banReason;
+  const activeBanUntil = profile.bannedUntil || banInfo.bannedUntil;
 
   const activeNav = route === 'song' ? 'play' : route;
 
@@ -116,6 +154,21 @@ export function AppShell({
                 </button>
               );
             })}
+            {profile.isAdmin && (
+              <button
+                type="button"
+                onClick={() => onNavigate('admin')}
+                className={cn(
+                  'relative flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold transition-colors',
+                  activeNav === 'admin'
+                    ? 'border border-[#00D9FF]/55 bg-[#00D9FF]/15 text-[#00D9FF]'
+                    : 'text-[#00D9FF]/85 hover:bg-[#00D9FF]/10 hover:text-[#00D9FF]'
+                )}
+              >
+                <Shield className="h-3.5 w-3.5" />
+                <span>Admin</span>
+              </button>
+            )}
           </nav>
 
           {/* Right User / Auth controls */}
@@ -207,9 +260,69 @@ export function AppShell({
                 </button>
               );
             })}
+            {profile.isAdmin && (
+              <button
+                type="button"
+                onClick={() => {
+                  onNavigate('admin');
+                  setMobileMenuOpen(false);
+                }}
+                className={cn(
+                  'flex items-center gap-2 rounded-xl px-3 py-2.5 text-xs font-bold transition',
+                  activeNav === 'admin'
+                    ? 'border border-[#00D9FF]/55 bg-[#00D9FF]/15 text-[#00D9FF]'
+                    : 'text-[#00D9FF] hover:bg-[#00D9FF]/10'
+                )}
+              >
+                <Shield className="h-4 w-4" />
+                <span>Admin 콘솔</span>
+              </button>
+            )}
           </nav>
         )}
       </header>
+
+      {/* Account Ban / Warning Notice Banners */}
+      {(activeBan || unreadWarnings.length > 0) && (
+        <div className="mx-auto w-full max-w-7xl space-y-2 px-4 pt-4 sm:px-6">
+          {activeBan && (
+            <div className="flex flex-wrap items-start gap-3 rounded-2xl border border-[#FF3B6B]/55 bg-[#FF1E56]/14 px-4 py-3 text-xs text-[#FF9BB4]">
+              <Ban className="mt-0.5 h-4 w-4 shrink-0 text-[#FF3B6B]" />
+              <div className="flex-1">
+                <span className="font-bold text-white">계정 이용이 정지(밴)되었습니다.</span>{' '}
+                <span>
+                  사유: {activeBanReason || '운영 정책 위반'} · 해제:{' '}
+                  {activeBanUntil
+                    ? new Date(activeBanUntil).toLocaleString('ko-KR')
+                    : '영구 정지'}
+                </span>
+                <p className="mt-0.5 text-[11px] text-white/70">
+                  정지 기간 중에는 댓글 작성 및 커뮤니티 맵 게시가 제한됩니다.
+                </p>
+              </div>
+            </div>
+          )}
+
+          {unreadWarnings.slice(0, 2).map((w) => (
+            <div
+              key={w.id}
+              className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#FFBE3B]/50 bg-[#FFBE3B]/12 px-4 py-3 text-xs text-[#FFE08A]"
+            >
+              <div className="flex items-start gap-2.5">
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#FFBE3B]" />
+                <div>
+                  <span className="font-bold text-white">관리자 경고가 접수되었습니다</span>{' '}
+                  <span className="text-white/75">({w.issuedByName})</span>
+                  <p className="mt-0.5 text-white/90">{w.reason}</p>
+                </div>
+              </div>
+              <Button size="sm" variant="secondary" onClick={() => handleAckWarning(w.id)}>
+                확인했습니다
+              </Button>
+            </div>
+          ))}
+        </div>
+      )}
 
       {/* Main Content */}
       <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6 sm:py-8">

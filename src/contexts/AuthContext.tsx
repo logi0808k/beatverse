@@ -133,6 +133,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (achIds !== undefined) {
         setRemoteAch(achIds);
       }
+      const banActive =
+        Boolean(p.is_banned) &&
+        (!p.banned_until || new Date(p.banned_until).getTime() > Date.now());
       setRemoteProfile({
         id: p.id,
         username: p.username,
@@ -150,6 +153,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         unlockedSkinsCount: Math.max(1, resolvedSkins.length),
         createdAt: p.created_at,
         isAdmin: Boolean(p.is_admin),
+        warningCount: Number(p.warning_count) || 0,
+        isBanned: banActive,
+        bannedUntil: p.banned_until ?? null,
+        banReason: p.ban_reason ?? '',
         isLocalGuest: false,
       });
       if (p.settings && typeof p.settings === 'object' && Object.keys(p.settings).length > 0) {

@@ -15,6 +15,10 @@ export interface UserProfile {
   unlockedSkinsCount: number;
   createdAt: string;
   isAdmin?: boolean;
+  warningCount?: number;
+  isBanned?: boolean;
+  bannedUntil?: string | null;
+  banReason?: string;
   isLocalGuest?: boolean;
 }
 

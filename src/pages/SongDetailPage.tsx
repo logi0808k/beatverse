@@ -20,11 +20,14 @@ import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import {
   addComment,
+  deleteOwnComment,
   deletePublishedChart,
   fetchChartVersions,
   fetchComments,
   submitReport,
 } from '../services/repository';
+import { adminDeleteCommentApi, submitCommentReportApi } from '../services/apiClient';
+import { COMMENT_REPORT_REASON_LABELS, type CommentReportReason } from '../types/beta';
 import { formatRelativeDate, formatTime } from '../lib/utils';
 import type { ChartVersionItem, CommentItem } from '../types/database';
 import type { Chart } from '../types/game';
@@ -71,6 +74,10 @@ export function SongDetailPage({
     'inappropriate' | 'copyright' | 'broken_chart' | 'spam' | 'other'
   >('broken_chart');
   const [reportDetails, setReportDetails] = useState('');
+  const [reportingComment, setReportingComment] = useState<CommentItem | null>(null);
+  const [commentReportReason, setCommentReportReason] = useState<CommentReportReason>('profanity');
+  const [commentReportDetails, setCommentReportDetails] = useState('');
+  const [submittingCommentReport, setSubmittingCommentReport] = useState(false);
 
   const isOwner = Boolean(user && chart.creatorId === user.id);
   const isAdmin = Boolean(user && profile.isAdmin);
@@ -88,6 +95,10 @@ export function SongDetailPage({
       setAuthModalOpen(true);
       return;
     }
+    if (profile.isBanned) {
+      pushToast('error', '계정 정지 중에는 댓글을 작성할 수 없습니다', profile.banReason || undefined);
+      return;
+    }
     try {
       await addComment(chart.id, user.id, commentText.trim());
       setCommentText('');
@@ -96,6 +107,51 @@ export function SongDetailPage({
       pushToast('success', '댓글이 등록되었습니다');
     } catch (err) {
       pushToast('error', '댓글 등록 실패', err instanceof Error ? err.message : undefined);
+    }
+  };
+
+  const handleDeleteComment = async (cm: CommentItem) => {
+    const isAdminForce = isAdmin && cm.userId !== user?.id;
+    const ok = window.confirm(
+      isAdminForce
+        ? `[관리자 권한] "${cm.username}"님의 댓글을 강제 삭제하시겠습니까?`
+        : '이 댓글을 삭제하시겠습니까?'
+    );
+    if (!ok) return;
+    try {
+      if (isAdminForce && session?.access_token) {
+        await adminDeleteCommentApi(cm.id, { accessToken: session.access_token });
+      } else {
+        await deleteOwnComment(cm.id);
+      }
+      setComments((prev) => prev.filter((c) => c.id !== cm.id));
+      pushToast('success', isAdminForce ? '관리자 권한으로 댓글을 강제 삭제했습니다' : '댓글이 삭제되었습니다');
+    } catch (err) {
+      pushToast('error', '댓글 삭제 실패', err instanceof Error ? err.message : undefined);
+    }
+  };
+
+  const handleCommentReportSubmit = async () => {
+    if (!reportingComment) return;
+    if (!user || !session?.access_token || !isConfigured) {
+      setReportingComment(null);
+      setAuthModalOpen(true);
+      return;
+    }
+    setSubmittingCommentReport(true);
+    try {
+      await submitCommentReportApi(
+        reportingComment.id,
+        { reason: commentReportReason, details: commentReportDetails.trim() },
+        session.access_token
+      );
+      setReportingComment(null);
+      setCommentReportDetails('');
+      pushToast('success', '댓글 신고가 접수되었습니다', '관리자가 확인 후 삭제·경고·정지 조치를 진행합니다.');
+    } catch (err) {
+      pushToast('error', '댓글 신고 실패', err instanceof Error ? err.message : undefined);
+    } finally {
+      setSubmittingCommentReport(false);
     }
   };
 
@@ -352,14 +408,17 @@ export function SongDetailPage({
             <input
               value={commentText}
               onChange={(e) => setCommentText(e.target.value)}
+              disabled={Boolean(profile.isBanned)}
               placeholder={
-                isConfigured && !chart.isBuiltin
-                  ? '채보에 대한 감상이나 피드백을 남겨보세요...'
-                  : 'Supabase에 게시된 커뮤니티 맵에서 댓글을 작성할 수 있습니다.'
+                profile.isBanned
+                  ? '계정이 정지되어 댓글을 작성할 수 없습니다.'
+                  : isConfigured && !chart.isBuiltin
+                    ? '채보에 대한 감상이나 피드백을 남겨보세요...'
+                    : 'Supabase에 게시된 커뮤니티 맵에서 댓글을 작성할 수 있습니다.'
               }
-              className="flex-1 rounded-xl border border-[var(--bv-border)] bg-[var(--bv-bg-elevated)] px-3.5 py-2 text-sm text-[var(--bv-text)] outline-none focus:border-[var(--bv-primary)]"
+              className="flex-1 rounded-xl border border-[var(--bv-border)] bg-[var(--bv-bg-elevated)] px-3.5 py-2 text-sm text-[var(--bv-text)] outline-none focus:border-[var(--bv-primary)] disabled:opacity-55"
             />
-            <Button type="submit" icon={<Send className="h-4 w-4" />}>
+            <Button type="submit" disabled={Boolean(profile.isBanned)} icon={<Send className="h-4 w-4" />}>
               등록
             </Button>
           </form>
@@ -372,20 +431,59 @@ export function SongDetailPage({
             </p>
           ) : (
             <div className="space-y-3">
-              {comments.map((cm) => (
-                <div
-                  key={cm.id}
-                  className="rounded-xl border border-[var(--bv-border)] bg-[var(--bv-bg-elevated)] p-3.5"
-                >
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="font-bold text-[var(--bv-text)]">{cm.username}</span>
-                    <span className="text-[var(--bv-text-subtle)]">
-                      {formatRelativeDate(cm.createdAt)}
-                    </span>
+              {comments.map((cm) => {
+                const canDeleteComment = Boolean(user && (cm.userId === user.id || isAdmin));
+                return (
+                  <div
+                    key={cm.id}
+                    className="rounded-xl border border-[var(--bv-border)] bg-[var(--bv-bg-elevated)] p-3.5"
+                  >
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <div className="flex items-center gap-2">
+                        <span className="font-bold text-[var(--bv-text)]">{cm.username}</span>
+                        <span className="text-[var(--bv-text-subtle)]">
+                          {formatRelativeDate(cm.createdAt)}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1">
+                        {(!user || cm.userId !== user.id) && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (!user) {
+                                setAuthModalOpen(true);
+                                return;
+                              }
+                              setReportingComment(cm);
+                              setCommentReportReason('profanity');
+                              setCommentReportDetails('');
+                            }}
+                            title="욕설 · 외부 링크 · 스팸 댓글 신고"
+                            className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] text-[var(--bv-text-subtle)] transition hover:bg-[#FFBE3B]/12 hover:text-[#FFBE3B]"
+                          >
+                            <Flag className="h-3 w-3" />
+                            <span>신고</span>
+                          </button>
+                        )}
+                        {canDeleteComment && (
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteComment(cm)}
+                            title={isAdmin && cm.userId !== user?.id ? '관리자 강제 삭제' : '내 댓글 삭제'}
+                            className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] text-[#FF7A9C] transition hover:bg-[#FF4F7D]/15"
+                          >
+                            <Trash2 className="h-3 w-3" />
+                            <span>{isAdmin && cm.userId !== user?.id ? '강제 삭제' : '삭제'}</span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                    <p className="mt-1.5 whitespace-pre-wrap break-words text-sm text-[var(--bv-text-muted)]">
+                      {cm.content}
+                    </p>
                   </div>
-                  <p className="mt-1.5 text-sm text-[var(--bv-text-muted)]">{cm.content}</p>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </Card>
@@ -467,6 +565,66 @@ export function SongDetailPage({
             </Button>
           </div>
         </div>
+      </Modal>
+
+      {/* Comment Report Modal */}
+      <Modal
+        open={Boolean(reportingComment)}
+        onClose={() => setReportingComment(null)}
+        title="댓글 신고"
+        subtitle="욕설, 외부 링크 홍보, 스팸 등 부적절한 댓글을 관리자에게 신고합니다."
+      >
+        {reportingComment && (
+          <div className="space-y-4 text-xs">
+            <div className="rounded-xl border border-[var(--bv-border)] bg-black/30 p-3">
+              <div className="text-[11px] font-semibold text-[var(--bv-text-subtle)]">
+                작성자: {reportingComment.username}
+              </div>
+              <p className="mt-1 break-words text-sm text-[var(--bv-text)]">
+                “{reportingComment.content}”
+              </p>
+            </div>
+
+            <label className="block space-y-1">
+              <span className="text-[var(--bv-text-muted)]">신고 사유</span>
+              <select
+                value={commentReportReason}
+                onChange={(e) => setCommentReportReason(e.target.value as CommentReportReason)}
+                className="w-full rounded-xl border border-[var(--bv-border)] bg-[var(--bv-bg-elevated)] px-3 py-2 text-sm text-[var(--bv-text)] outline-none"
+              >
+                {(Object.keys(COMMENT_REPORT_REASON_LABELS) as CommentReportReason[]).map((k) => (
+                  <option key={k} value={k}>
+                    {COMMENT_REPORT_REASON_LABELS[k]}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <label className="block space-y-1">
+              <span className="text-[var(--bv-text-muted)]">상세 내용 (선택)</span>
+              <textarea
+                rows={3}
+                value={commentReportDetails}
+                onChange={(e) => setCommentReportDetails(e.target.value)}
+                placeholder="욕설 표현이나 포함된 외부 링크 등 추가 설명을 작성해 주세요."
+                className="w-full rounded-xl border border-[var(--bv-border)] bg-[var(--bv-bg-elevated)] px-3 py-2 text-sm text-[var(--bv-text)] outline-none"
+              />
+            </label>
+
+            <div className="flex justify-end gap-2">
+              <Button variant="secondary" onClick={() => setReportingComment(null)}>
+                취소
+              </Button>
+              <Button
+                variant="danger"
+                loading={submittingCommentReport}
+                onClick={handleCommentReportSubmit}
+              >
+                댓글 신고 접수
+              </Button>
+            </div>
+          </div>
+        )}
       </Modal>
     </div>
   );

@@ -5,9 +5,12 @@ import type {
   YouTubeAiChartGenerationRequest,
 } from '../types/ai';
 import type {
+  AdminModerationOverview,
   BugReportCategory,
   BugReportItem,
   BugReportStatus,
+  CommentReportReason,
+  OwnModerationNotice,
   UserFeedbackItem,
 } from '../types/beta';
 
@@ -301,6 +304,10 @@ export interface RawProfileRow {
   max_combo_ever: number;
   settings?: Record<string, unknown> | null;
   is_admin?: boolean;
+  warning_count?: number;
+  is_banned?: boolean;
+  banned_until?: string | null;
+  ban_reason?: string;
   created_at: string;
 }
 
@@ -399,4 +406,190 @@ export async function deleteServerChart(
     );
   }
   return data as { deleted: boolean; chartId: string; byAdmin: boolean };
+}
+
+// --- Moderation APIs (Comment Report, Warnings, Bans, Admin Actions) ---
+
+export async function submitCommentReportApi(
+  commentId: string,
+  payload: { reason: CommentReportReason; details: string },
+  accessToken: string
+): Promise<{ id: string }> {
+  const res = await fetchWithTimeout(
+    `${API_BASE}/api/comments/${encodeURIComponent(commentId)}/report`,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${accessToken}`,
+      },
+      body: JSON.stringify(payload),
+    },
+    15000
+  );
+  const data = await res.json().catch(() => null);
+  if (!res.ok) {
+    throw buildFriendlyApiError(res.status, data, '댓글 신고 접수에 실패했습니다.');
+  }
+  return data as { id: string };
+}
+
+export async function fetchOwnModerationNotice(accessToken: string): Promise<OwnModerationNotice> {
+  const res = await fetchWithTimeout(
+    `${API_BASE}/api/profile/warnings`,
+    {
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+      },
+    },
+    10000
+  );
+  const data = await res.json().catch(() => null);
+  if (!res.ok) {
+    throw buildFriendlyApiError(res.status, data, '계정 알림 조회 실패');
+  }
+  return data as OwnModerationNotice;
+}
+
+export async function acknowledgeOwnWarningApi(warningId: string, accessToken: string): Promise<void> {
+  const res = await fetchWithTimeout(
+    `${API_BASE}/api/profile/warnings/${encodeURIComponent(warningId)}/ack`,
+    {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+      },
+    },
+    10000
+  );
+  if (!res.ok) {
+    const data = await res.json().catch(() => null);
+    throw buildFriendlyApiError(res.status, data, '경고 확인 처리 실패');
+  }
+}
+
+export async function fetchAdminModerationOverview(auth: {
+  accessToken?: string | null;
+  adminKey?: string | null;
+}): Promise<AdminModerationOverview> {
+  const res = await fetchWithTimeout(
+    `${API_BASE}/api/admin/moderation/overview`,
+    { headers: buildAdminHeaders(auth) },
+    15000
+  );
+  const data = await res.json().catch(() => null);
+  if (!res.ok) {
+    throw buildFriendlyApiError(res.status, data, '신고/제재 목록 조회에 실패했습니다.');
+  }
+  return data as AdminModerationOverview;
+}
+
+export async function resolveAdminMapReport(
+  reportId: string,
+  body: {
+    action: 'delete_chart' | 'warn_creator' | 'delete_and_warn' | 'ban_creator' | 'delete_and_ban' | 'dismiss';
+    reason?: string;
+    banDays?: number | null;
+  },
+  auth: { accessToken?: string | null; adminKey?: string | null }
+): Promise<{ ok: boolean; status: string; adminAction: string; chartDeleted: boolean }> {
+  const res = await fetchWithTimeout(
+    `${API_BASE}/api/admin/moderation/map-reports/${encodeURIComponent(reportId)}/action`,
+    {
+      method: 'POST',
+      headers: buildAdminHeaders(auth),
+      body: JSON.stringify(body),
+    },
+    15000
+  );
+  const data = await res.json().catch(() => null);
+  if (!res.ok) {
+    throw buildFriendlyApiError(res.status, data, '맵 신고 조치에 실패했습니다.');
+  }
+  return data as { ok: boolean; status: string; adminAction: string; chartDeleted: boolean };
+}
+
+export async function resolveAdminCommentReport(
+  reportId: string,
+  body: {
+    action: 'delete_comment' | 'warn_author' | 'delete_and_warn' | 'delete_and_ban' | 'dismiss';
+    reason?: string;
+    banDays?: number | null;
+  },
+  auth: { accessToken?: string | null; adminKey?: string | null }
+): Promise<{ ok: boolean; status: string; adminAction: string }> {
+  const res = await fetchWithTimeout(
+    `${API_BASE}/api/admin/moderation/comment-reports/${encodeURIComponent(reportId)}/action`,
+    {
+      method: 'POST',
+      headers: buildAdminHeaders(auth),
+      body: JSON.stringify(body),
+    },
+    15000
+  );
+  const data = await res.json().catch(() => null);
+  if (!res.ok) {
+    throw buildFriendlyApiError(res.status, data, '댓글 신고 조치에 실패했습니다.');
+  }
+  return data as { ok: boolean; status: string; adminAction: string };
+}
+
+export async function adminDeleteCommentApi(
+  commentId: string,
+  auth: { accessToken?: string | null; adminKey?: string | null }
+): Promise<void> {
+  const res = await fetchWithTimeout(
+    `${API_BASE}/api/admin/comments/${encodeURIComponent(commentId)}`,
+    {
+      method: 'DELETE',
+      headers: buildAdminHeaders(auth),
+    },
+    15000
+  );
+  if (!res.ok) {
+    const data = await res.json().catch(() => null);
+    throw buildFriendlyApiError(res.status, data, '댓글 강제 삭제에 실패했습니다.');
+  }
+}
+
+export async function adminWarnUserApi(
+  userId: string,
+  body: { reason: string; targetType?: 'chart' | 'comment' | 'account'; targetId?: string },
+  auth: { accessToken?: string | null; adminKey?: string | null }
+): Promise<{ warningCount: number; username: string }> {
+  const res = await fetchWithTimeout(
+    `${API_BASE}/api/admin/users/${encodeURIComponent(userId)}/warn`,
+    {
+      method: 'POST',
+      headers: buildAdminHeaders(auth),
+      body: JSON.stringify(body),
+    },
+    15000
+  );
+  const data = await res.json().catch(() => null);
+  if (!res.ok) {
+    throw buildFriendlyApiError(res.status, data, '경고 부여에 실패했습니다.');
+  }
+  return data as { warningCount: number; username: string };
+}
+
+export async function adminSetUserBanApi(
+  userId: string,
+  body: { banned: boolean; reason?: string; banDays?: number | null },
+  auth: { accessToken?: string | null; adminKey?: string | null }
+): Promise<{ userId: string; username: string; isBanned: boolean; bannedUntil: string | null }> {
+  const res = await fetchWithTimeout(
+    `${API_BASE}/api/admin/users/${encodeURIComponent(userId)}/ban`,
+    {
+      method: 'POST',
+      headers: buildAdminHeaders(auth),
+      body: JSON.stringify(body),
+    },
+    15000
+  );
+  const data = await res.json().catch(() => null);
+  if (!res.ok) {
+    throw buildFriendlyApiError(res.status, data, '계정 정지 상태 변경에 실패했습니다.');
+  }
+  return data as { userId: string; username: string; isBanned: boolean; bannedUntil: string | null };
 }

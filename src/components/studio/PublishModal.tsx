@@ -28,7 +28,7 @@ export function PublishModal({
     versionSummary: string;
   }) => Promise<void>;
 }) {
-  const { isConfigured, user, setAuthModalOpen } = useAuth();
+  const { isConfigured, user, profile, setAuthModalOpen } = useAuth();
   const [title, setTitle] = useState(chart.title);
   const [description, setDescription] = useState(chart.description);
   const [visibility, setVisibility] = useState<Visibility>(chart.visibility);
@@ -134,6 +134,22 @@ export function PublishModal({
                 로그인하기
               </Button>
             )}
+          </div>
+        </div>
+      ) : profile.isBanned ? (
+        <div className="space-y-4">
+          <div className="flex items-start gap-3 rounded-xl border border-[#FF3B6B]/45 bg-[#FF1E56]/12 p-4 text-xs text-[#FF9BB4]">
+            <ShieldAlert className="mt-0.5 h-5 w-5 shrink-0 text-[#FF3B6B]" />
+            <div className="space-y-1">
+              <p className="font-semibold text-white">계정이 이용 정지(밴) 상태입니다</p>
+              <p>정지 기간 중에는 커뮤니티에 새 맵을 게시할 수 없습니다.</p>
+              {profile.banReason && <p className="text-white/80">사유: {profile.banReason}</p>}
+            </div>
+          </div>
+          <div className="flex justify-end">
+            <Button variant="secondary" onClick={onClose}>
+              닫기
+            </Button>
           </div>
         </div>
       ) : (
