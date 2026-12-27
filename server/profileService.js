@@ -10,11 +10,52 @@ const ALLOWED_AVATAR_MIMES = new Map([
 
 const MAX_AVATAR_BYTES = 2 * 1024 * 1024;
 
-function getSupabaseServerConfig() {
-  const url = (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '')
+export function normalizeSupabaseProjectUrl(raw) {
+  const cleaned = String(raw || '')
     .trim()
-    .replace(/\/$/, '');
-  const serviceKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
+    .replace(/^['"]+|['"]+$/g, '')
+    .trim();
+  if (!cleaned) return '';
+
+  // Recover project ref if user accidentally pasted a Supabase Dashboard URL
+  const dashMatch = cleaned.match(/supabase\.com\/dashboard\/project\/([a-z0-9-]+)/i);
+  if (dashMatch?.[1]) {
+    return `https://${dashMatch[1]}.supabase.co`;
+  }
+
+  try {
+    const withProto = /^https?:\/\//i.test(cleaned) ? cleaned : `https://${cleaned}`;
+    const parsed = new URL(withProto);
+    // Always return pure origin (strips accidental /rest/v1, /auth/v1, trailing slashes, queries)
+    return `${parsed.protocol}//${parsed.host}`;
+  } catch {
+    return cleaned
+      .replace(/\/+(?:rest|auth|storage|functions)\/v1.*$/i, '')
+      .replace(/\/+$/, '');
+  }
+}
+
+export function resolveSupabaseServerUrl(
+  primaryRaw = process.env.SUPABASE_URL,
+  fallbackRaw = process.env.VITE_SUPABASE_URL
+) {
+  const primary = normalizeSupabaseProjectUrl(primaryRaw);
+  const fallback = normalizeSupabaseProjectUrl(fallbackRaw);
+  if (primary && /\.supabase\.(?:co|in)$/i.test(primary)) return primary;
+  if (fallback && /\.supabase\.(?:co|in)$/i.test(fallback)) return fallback;
+  return primary || fallback;
+}
+
+function cleanEnvSecret(raw) {
+  return String(raw || '')
+    .trim()
+    .replace(/^['"]+|['"]+$/g, '')
+    .trim();
+}
+
+function getSupabaseServerConfig() {
+  const url = resolveSupabaseServerUrl();
+  const serviceKey = cleanEnvSecret(process.env.SUPABASE_SERVICE_ROLE_KEY);
   return {
     url,
     serviceKey,

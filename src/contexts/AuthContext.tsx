@@ -29,7 +29,11 @@ interface AuthContextValue {
   unlockedSkins: string[];
   unlockedAchievements: string[];
   signIn: (email: string, password: string) => Promise<void>;
-  signUp: (email: string, password: string, username: string) => Promise<void>;
+  signUp: (
+    email: string,
+    password: string,
+    username: string
+  ) => Promise<{ sessionCreated: boolean }>;
   checkUsernameAvailable: (
     username: string,
     excludeUserId?: string | null
@@ -76,7 +80,16 @@ function formatSupabaseProfileError(err: { code?: string; message?: string } | n
 function shouldFallbackToDirectSupabase(err: unknown): boolean {
   const status = (err as { status?: number })?.status;
   const code = (err as { code?: string })?.code;
-  if (status === 503 || code === 'SUPABASE_SERVER_UNCONFIGURED') return true;
+  const msg = err instanceof Error ? err.message : '';
+  if (
+    status === 503 ||
+    status === 502 ||
+    status === 404 ||
+    code === 'SUPABASE_SERVER_UNCONFIGURED' ||
+    /Invalid path specified in request URL/i.test(msg)
+  ) {
+    return true;
+  }
   if (status === undefined) return true; // network/unreachable backend
   return false;
 }
@@ -236,6 +249,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setSession(nextSession);
       setUser(nextSession?.user ?? null);
       if (nextSession?.user) {
+        if (
+          typeof window !== 'undefined' &&
+          /access_token=|refresh_token=/.test(window.location.hash)
+        ) {
+          window.history.replaceState(null, '', `${window.location.pathname}#/home`);
+        }
         loadRemoteProfile(nextSession.user.id, nextSession.access_token);
       } else {
         setRemoteProfile(null);
@@ -391,11 +410,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         }
       }
 
-      // 2. Supabase Auth signUp + duplicate detection (both error-mode and obfuscated identities=[] mode)
+      // 2. Supabase Auth signUp + explicit emailRedirectTo so verification mail returns to BEATVERSE
+      const redirectOrigin =
+        typeof window !== 'undefined' && window.location?.origin
+          ? `${window.location.origin}/`
+          : undefined;
       const { data, error } = await supabase.auth.signUp({
         email: cleanEmail,
         password,
-        options: { data: { username: cleanName } },
+        options: {
+          ...(redirectOrigin ? { emailRedirectTo: redirectOrigin } : {}),
+          data: { username: cleanName },
+        },
       });
 
       if (error) {
@@ -432,6 +458,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           'EMAIL_ALREADY_EXISTS'
         );
       }
+
+      return { sessionCreated: Boolean(data?.session) };
     },
     [checkUsernameAvailable]
   );
@@ -450,9 +478,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (!isSupabaseConfigured || !supabase) {
       throw new Error('Supabase가 연결되지 않았습니다.');
     }
+    const redirectOrigin =
+      typeof window !== 'undefined' && window.location?.origin
+        ? `${window.location.origin}/`
+        : undefined;
     const { error } = await supabase.auth.resend({
       type: 'signup',
       email: email.trim(),
+      ...(redirectOrigin ? { options: { emailRedirectTo: redirectOrigin } } : {}),
     });
     if (error) throw new Error(error.message);
   }, []);

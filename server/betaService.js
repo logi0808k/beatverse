@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { resolveSupabaseServerUrl } from './profileService.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -54,9 +55,9 @@ export function computeContentHash(parts) {
 }
 
 function getSupabaseServerConfig() {
-  const url = (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '').trim().replace(/\/$/, '');
-  const serviceKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
-  const anonKey = (process.env.VITE_SUPABASE_ANON_KEY || '').trim();
+  const url = resolveSupabaseServerUrl();
+  const serviceKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim().replace(/^['"]+|['"]+$/g, '');
+  const anonKey = (process.env.VITE_SUPABASE_ANON_KEY || '').trim().replace(/^['"]+|['"]+$/g, '');
   return {
     url,
     serviceKey,

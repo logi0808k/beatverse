@@ -14,7 +14,9 @@ import {
 import {
   checkEmailRegistered,
   checkUsernameAvailability,
+  normalizeSupabaseProjectUrl,
   precheckSignupCredentials,
+  resolveSupabaseServerUrl,
   updateAuthenticatedProfile,
   validateAvatarPayload,
   validateProfilePatch,
@@ -835,5 +837,20 @@ describe('server shared modules', () => {
       if (prevKey === undefined) delete process.env.SUPABASE_SERVICE_ROLE_KEY;
       else process.env.SUPABASE_SERVICE_ROLE_KEY = prevKey;
     }
+  });
+
+  it('normalizes malformed SUPABASE_URL values to prevent PGRST125 Invalid path specified in request URL', () => {
+    expect(normalizeSupabaseProjectUrl('https://abcdefg.supabase.co/rest/v1/')).toBe(
+      'https://abcdefg.supabase.co'
+    );
+    expect(normalizeSupabaseProjectUrl('"https://abcdefg.supabase.co/auth/v1/callback"')).toBe(
+      'https://abcdefg.supabase.co'
+    );
+    expect(
+      normalizeSupabaseProjectUrl('https://supabase.com/dashboard/project/abcdefg/settings/api')
+    ).toBe('https://abcdefg.supabase.co');
+    expect(
+      resolveSupabaseServerUrl('https://beatverse-beta.onrender.com', 'https://abcdefg.supabase.co/')
+    ).toBe('https://abcdefg.supabase.co');
   });
 });

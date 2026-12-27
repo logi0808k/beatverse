@@ -1,4 +1,4 @@
-import { verifySupabaseUserFromRequest } from './profileService.js';
+import { resolveSupabaseServerUrl, verifySupabaseUserFromRequest } from './profileService.js';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -20,10 +20,8 @@ export const COMMENT_MOD_ACTIONS = [
 ];
 
 function getSupabaseServerConfig() {
-  const url = (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '')
-    .trim()
-    .replace(/\/$/, '');
-  const serviceKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
+  const url = resolveSupabaseServerUrl();
+  const serviceKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim().replace(/^['"]+|['"]+$/g, '');
   return {
     url,
     serviceKey,

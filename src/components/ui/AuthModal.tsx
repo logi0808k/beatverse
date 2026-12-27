@@ -176,10 +176,17 @@ export function AuthModal() {
         setAuthModalOpen(false);
         setPassword('');
       } else {
-        await signUp(email.trim(), password, username.trim());
-        setAwaitingEmail(email.trim());
-        setInfoMsg('회원가입 요청이 완료되었습니다. 이메일 인증이 활성화된 경우 받은 편지함에서 링크를 클릭해 주세요.');
+        const res = await signUp(email.trim(), password, username.trim());
         setPassword('');
+        if (res.sessionCreated) {
+          pushToast('success', '회원가입 완료!', '자동으로 로그인되었습니다.');
+          setAuthModalOpen(false);
+        } else {
+          setAwaitingEmail(email.trim());
+          setInfoMsg(
+            '회원가입 요청이 완료되었습니다. 받은 편지함에서 인증 메일 링크를 클릭하면 바로 가입이 완료됩니다.'
+          );
+        }
       }
     } catch (err) {
       const errCode = (err as { code?: string })?.code;
