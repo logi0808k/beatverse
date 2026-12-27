@@ -51,6 +51,7 @@ export function ProfilePage({
     unlockedAchievements,
     signOut,
     updateUsernameBio,
+    checkUsernameAvailable,
     uploadAvatar,
     setAuthModalOpen,
   } = useAuth();
@@ -85,7 +86,41 @@ export function ProfilePage({
   const [nextBio, setNextBio] = useState(ownProfile.bio ?? '');
   const [savingProfile, setSavingProfile] = useState(false);
   const [profileError, setProfileError] = useState<string | null>(null);
+  const [editNameTaken, setEditNameTaken] = useState<string | null>(null);
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
+
+  useEffect(() => {
+    if (!editing || !user) {
+      setEditNameTaken(null);
+      return;
+    }
+    const trimmed = nextName.trim();
+    if (!trimmed || trimmed.toLowerCase() === ownProfile.username.trim().toLowerCase()) {
+      setEditNameTaken(null);
+      return;
+    }
+    if (trimmed.length < 2 || trimmed.length > 24) {
+      setEditNameTaken('닉네임은 2자 이상 24자 이하로 입력해 주세요.');
+      return;
+    }
+    let cancelled = false;
+    const timer = window.setTimeout(async () => {
+      try {
+        const res = await checkUsernameAvailable(trimmed, user.id);
+        if (!cancelled) {
+          setEditNameTaken(
+            res.available ? null : res.reason || '이미 사용 중인 닉네임입니다.'
+          );
+        }
+      } catch {
+        if (!cancelled) setEditNameTaken(null);
+      }
+    }, 320);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [checkUsernameAvailable, editing, nextName, ownProfile.username, user]);
 
   useEffect(() => {
     if (isViewingOther) setTab('created');
@@ -244,14 +279,24 @@ export function ProfilePage({
                     </label>
                     <input
                       value={nextName}
-                      onChange={(e) => setNextName(e.target.value)}
+                      onChange={(e) => {
+                        setNextName(e.target.value);
+                        if (profileError) setProfileError(null);
+                      }}
                       minLength={2}
                       maxLength={24}
                       required
                       disabled={savingProfile}
                       placeholder="닉네임 입력"
-                      className="w-full rounded-xl border border-[var(--bv-border)] bg-[var(--bv-bg-elevated)] px-3 py-1.5 text-sm text-[var(--bv-text)] outline-none focus:border-[var(--bv-primary)]"
+                      className={`w-full rounded-xl border bg-[var(--bv-bg-elevated)] px-3 py-1.5 text-sm text-[var(--bv-text)] outline-none ${
+                        editNameTaken
+                          ? 'border-[#FF4F7D] focus:border-[#FF4F7D]'
+                          : 'border-[var(--bv-border)] focus:border-[var(--bv-primary)]'
+                      }`}
                     />
+                    {editNameTaken && (
+                      <p className="text-[11px] text-[#FF88A8]">{editNameTaken}</p>
+                    )}
                   </div>
                   <div className="space-y-1">
                     <label className="block text-[11px] font-semibold text-[var(--bv-text-muted)]">
@@ -272,7 +317,12 @@ export function ProfilePage({
                     </p>
                   )}
                   <div className="flex gap-2">
-                    <Button type="submit" size="sm" loading={savingProfile}>
+                    <Button
+                      type="submit"
+                      size="sm"
+                      loading={savingProfile}
+                      disabled={Boolean(editNameTaken)}
+                    >
                       저장
                     </Button>
                     <Button

@@ -1,9 +1,24 @@
-import { useState, type FormEvent } from 'react';
-import { AlertCircle, CheckCircle2, Database, KeyRound, LogIn, Mail, UserPlus } from 'lucide-react';
+import { useEffect, useState, type FormEvent } from 'react';
+import {
+  AlertCircle,
+  CheckCircle2,
+  Database,
+  KeyRound,
+  Loader2,
+  LogIn,
+  Mail,
+  UserPlus,
+} from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../contexts/ToastContext';
 import { Button } from './Button';
 import { Modal } from './Modal';
+
+type NicknameStatus =
+  | { state: 'idle' }
+  | { state: 'checking' }
+  | { state: 'available' }
+  | { state: 'taken'; reason: string };
 
 export function AuthModal() {
   const {
@@ -12,6 +27,7 @@ export function AuthModal() {
     setAuthModalOpen,
     signIn,
     signUp,
+    checkUsernameAvailable,
     resetPassword,
     resendVerification,
   } = useAuth();
@@ -21,10 +37,56 @@ export function AuthModal() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [username, setUsername] = useState('');
+  const [nicknameStatus, setNicknameStatus] = useState<NicknameStatus>({ state: 'idle' });
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
   const [awaitingEmail, setAwaitingEmail] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!authModalOpen || mode !== 'signup' || !isConfigured) {
+      setNicknameStatus({ state: 'idle' });
+      return;
+    }
+    const trimmed = username.trim();
+    if (!trimmed) {
+      setNicknameStatus({ state: 'idle' });
+      return;
+    }
+    if (trimmed.length < 2 || trimmed.length > 24) {
+      setNicknameStatus({
+        state: 'taken',
+        reason: '닉네임은 2자 이상 24자 이하로 입력해 주세요.',
+      });
+      return;
+    }
+
+    let cancelled = false;
+    setNicknameStatus({ state: 'checking' });
+    const timer = window.setTimeout(async () => {
+      try {
+        const res = await checkUsernameAvailable(trimmed);
+        if (cancelled) return;
+        if (res.available) {
+          setNicknameStatus({ state: 'available' });
+        } else {
+          setNicknameStatus({
+            state: 'taken',
+            reason: res.reason || '이미 사용 중인 닉네임입니다. 다른 닉네임을 입력해 주세요.',
+          });
+        }
+      } catch {
+        if (!cancelled) {
+          setNicknameStatus({ state: 'idle' });
+        }
+      }
+    }, 320);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [authModalOpen, checkUsernameAvailable, isConfigured, mode, username]);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -53,9 +115,16 @@ export function AuthModal() {
       setError('비밀번호를 입력해 주세요.');
       return;
     }
-    if (mode === 'signup' && username.trim().length < 2) {
-      setError('닉네임은 2자 이상 입력해 주세요.');
-      return;
+    if (mode === 'signup') {
+      const cleanName = username.trim();
+      if (cleanName.length < 2 || cleanName.length > 24) {
+        setError('닉네임은 2자 이상 24자 이하로 입력해 주세요.');
+        return;
+      }
+      if (nicknameStatus.state === 'taken') {
+        setError(nicknameStatus.reason);
+        return;
+      }
     }
 
     setSubmitting(true);
@@ -195,17 +264,44 @@ VITE_SUPABASE_ANON_KEY=YOUR_PUBLIC_ANON_KEY`}
 
           {mode === 'signup' && (
             <label className="block space-y-1.5 text-xs">
-              <span className="font-medium text-[var(--bv-text-muted)]">닉네임</span>
+              <span className="font-medium text-[var(--bv-text-muted)]">닉네임 (중복 불가)</span>
               <input
                 type="text"
                 value={username}
-                onChange={(e) => setUsername(e.target.value)}
+                onChange={(e) => {
+                  setUsername(e.target.value);
+                  if (error && /닉네임/.test(error)) setError(null);
+                }}
                 placeholder="BEAT_Runner"
                 minLength={2}
                 maxLength={24}
                 required
-                className="w-full rounded-xl border border-[var(--bv-border)] bg-[var(--bv-bg-elevated)] px-3.5 py-2.5 text-sm text-[var(--bv-text)] outline-none focus:border-[var(--bv-primary)]"
+                className={`w-full rounded-xl border bg-[var(--bv-bg-elevated)] px-3.5 py-2.5 text-sm text-[var(--bv-text)] outline-none transition ${
+                  nicknameStatus.state === 'taken'
+                    ? 'border-[#FF4F7D] focus:border-[#FF4F7D]'
+                    : nicknameStatus.state === 'available'
+                      ? 'border-[#2DE0A0]/60 focus:border-[#2DE0A0]'
+                      : 'border-[var(--bv-border)] focus:border-[var(--bv-primary)]'
+                }`}
               />
+              {nicknameStatus.state === 'checking' && (
+                <div className="flex items-center gap-1.5 text-[11px] text-[var(--bv-text-muted)]">
+                  <Loader2 className="h-3 w-3 animate-spin" />
+                  닉네임 중복 확인 중...
+                </div>
+              )}
+              {nicknameStatus.state === 'available' && (
+                <div className="flex items-center gap-1.5 text-[11px] text-[#2DE0A0]">
+                  <CheckCircle2 className="h-3.5 w-3.5" />
+                  사용 가능한 닉네임입니다.
+                </div>
+              )}
+              {nicknameStatus.state === 'taken' && (
+                <div className="flex items-center gap-1.5 text-[11px] text-[#FF7A9C]">
+                  <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                  {nicknameStatus.reason}
+                </div>
+              )}
             </label>
           )}
 
@@ -239,6 +335,10 @@ VITE_SUPABASE_ANON_KEY=YOUR_PUBLIC_ANON_KEY`}
           <Button
             type="submit"
             loading={submitting}
+            disabled={
+              mode === 'signup' &&
+              (nicknameStatus.state === 'taken' || nicknameStatus.state === 'checking')
+            }
             className="w-full"
             icon={
               mode === 'signin' ? (

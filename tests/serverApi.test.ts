@@ -12,6 +12,7 @@ import {
   verifyGeminiKeyAndModel,
 } from '../server/geminiChartService.js';
 import {
+  checkUsernameAvailability,
   updateAuthenticatedProfile,
   validateAvatarPayload,
   validateProfilePatch,
@@ -207,6 +208,9 @@ describe('server shared modules', () => {
       }
       if (method === 'GET' && url.includes('/rest/v1/profiles?id=eq.user-123')) {
         return new Response(JSON.stringify([]), { status: 200 }); // Missing profile row!
+      }
+      if (method === 'GET' && url.includes('/rest/v1/profiles?username=ilike.')) {
+        return new Response(JSON.stringify([]), { status: 200 }); // Username available
       }
       if (method === 'POST' && url.endsWith('/rest/v1/profiles')) {
         return new Response(JSON.stringify([{ id: 'user-123', username: 'oldname', bio: '' }]), {
@@ -661,6 +665,99 @@ describe('server shared modules', () => {
       expect(isBanActive({ is_banned: true, banned_until: null })).toBe(true);
       expect(isBanActive({ is_banned: true, banned_until: new Date(Date.now() + 60000).toISOString() })).toBe(true);
       expect(isBanActive({ is_banned: true, banned_until: new Date(Date.now() - 60000).toISOString() })).toBe(false);
+    } finally {
+      if (prevUrl === undefined) delete process.env.SUPABASE_URL;
+      else process.env.SUPABASE_URL = prevUrl;
+      if (prevKey === undefined) delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+      else process.env.SUPABASE_SERVICE_ROLE_KEY = prevKey;
+    }
+  });
+
+  it('blocks duplicate nicknames case-insensitively on check and profile rename without wildcard false positives', async () => {
+    const prevUrl = process.env.SUPABASE_URL;
+    const prevKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+    process.env.SUPABASE_URL = 'https://example.supabase.co';
+    process.env.SUPABASE_SERVICE_ROLE_KEY = 'service-role-secret';
+
+    const existingUsers = [
+      { id: 'u-admin', username: 'admin' },
+      { id: 'u-other', username: 'BeatX1' },
+    ];
+
+    let patchCalled = false;
+    const mockFetch = async (url: string, init?: RequestInit) => {
+      const method = init?.method || 'GET';
+      if (url.endsWith('/auth/v1/user')) {
+        return new Response(JSON.stringify({ id: 'u-other', email: 'other@test.com' }), {
+          status: 200,
+        });
+      }
+      if (method === 'GET' && url.includes('/rest/v1/profiles?id=eq.u-other')) {
+        return new Response(JSON.stringify([{ id: 'u-other', username: 'BeatX1', bio: '' }]), {
+          status: 200,
+        });
+      }
+      if (method === 'GET' && url.includes('/rest/v1/profiles?username=ilike.')) {
+        return new Response(JSON.stringify(existingUsers), { status: 200 });
+      }
+      if (method === 'PATCH' && url.includes('/rest/v1/profiles?id=eq.u-other')) {
+        patchCalled = true;
+        return new Response(JSON.stringify([{ id: 'u-other', username: 'beatx1', bio: '' }]), {
+          status: 200,
+        });
+      }
+      return new Response('Not found', { status: 404 });
+    };
+
+    try {
+      // Exact & case-insensitive duplicates of 'admin' must be blocked
+      const exact = await checkUsernameAvailability('admin', {}, mockFetch as unknown as typeof fetch);
+      expect(exact.available).toBe(false);
+      expect(exact.code).toBe('USERNAME_TAKEN');
+
+      const mixed = await checkUsernameAvailability('  AdMiN  ', {}, mockFetch as unknown as typeof fetch);
+      expect(mixed.available).toBe(false);
+      expect(mixed.code).toBe('USERNAME_TAKEN');
+
+      // Short / invalid names rejected before DB query
+      const tooShort = await checkUsernameAvailability('a', {}, mockFetch as unknown as typeof fetch);
+      expect(tooShort.available).toBe(false);
+      expect(tooShort.code).toBe('INVALID_USERNAME');
+
+      // Wildcard character '_' must NOT cause false positive against 'BeatX1'
+      const underscoreName = await checkUsernameAvailability(
+        'Beat_1',
+        {},
+        mockFetch as unknown as typeof fetch
+      );
+      expect(underscoreName.available).toBe(true);
+
+      // Same user keeping/re-casing own nickname is allowed
+      const selfOk = await checkUsernameAvailability(
+        'beatx1',
+        { excludeUserId: 'u-other' },
+        mockFetch as unknown as typeof fetch
+      );
+      expect(selfOk.available).toBe(true);
+
+      // Profile rename to 'ADMIN' (owned by u-admin) must fail 409 without hitting PATCH
+      await expect(
+        updateAuthenticatedProfile(
+          { headers: { authorization: 'Bearer other-jwt' } },
+          { username: 'ADMIN' },
+          mockFetch as unknown as typeof fetch
+        )
+      ).rejects.toMatchObject({ status: 409, code: 'USERNAME_TAKEN' });
+      expect(patchCalled).toBe(false);
+
+      // Profile rename to own casing succeeds
+      const renamed = await updateAuthenticatedProfile(
+        { headers: { authorization: 'Bearer other-jwt' } },
+        { username: 'beatx1' },
+        mockFetch as unknown as typeof fetch
+      );
+      expect(renamed.profile.username).toBe('beatx1');
+      expect(patchCalled).toBe(true);
     } finally {
       if (prevUrl === undefined) delete process.env.SUPABASE_URL;
       else process.env.SUPABASE_URL = prevUrl;

@@ -290,6 +290,26 @@ export async function fetchAdminFeedback(auth: {
 
 // --- Authenticated Profile APIs (Server-Verified JWT) ---
 
+export async function checkServerUsernameAvailability(
+  username: string,
+  accessToken?: string | null
+): Promise<{ available: boolean; code?: string; reason?: string; normalized?: string }> {
+  const headers: Record<string, string> = {};
+  if (accessToken) {
+    headers.Authorization = `Bearer ${accessToken}`;
+  }
+  const res = await fetchWithTimeout(
+    `${API_BASE}/api/auth/check-username?username=${encodeURIComponent(username)}`,
+    { headers },
+    8000
+  );
+  const data = await res.json().catch(() => null);
+  if (!res.ok) {
+    throw buildFriendlyApiError(res.status, data, '닉네임 중복 확인에 실패했습니다.');
+  }
+  return data as { available: boolean; code?: string; reason?: string; normalized?: string };
+}
+
 export interface RawProfileRow {
   id: string;
   username: string;

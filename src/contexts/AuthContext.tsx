@@ -9,6 +9,7 @@ import {
 } from '../lib/localStore';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import {
+  checkServerUsernameAvailability,
   fetchServerProfileMe,
   patchServerProfileMe,
   uploadServerProfileAvatar,
@@ -28,6 +29,10 @@ interface AuthContextValue {
   unlockedAchievements: string[];
   signIn: (email: string, password: string) => Promise<void>;
   signUp: (email: string, password: string, username: string) => Promise<void>;
+  checkUsernameAvailable: (
+    username: string,
+    excludeUserId?: string | null
+  ) => Promise<{ available: boolean; reason?: string }>;
   resetPassword: (email: string) => Promise<void>;
   resendVerification: (email: string) => Promise<void>;
   signOut: () => Promise<void>;
@@ -251,17 +256,117 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (error) throw new Error(error.message);
   }, []);
 
-  const signUp = useCallback(async (email: string, password: string, username: string) => {
-    if (!isSupabaseConfigured || !supabase) {
-      throw new Error('Supabase가 연결되지 않았습니다. .env에 VITE_SUPABASE_URL 및 VITE_SUPABASE_ANON_KEY를 설정해 주세요.');
-    }
-    const { error } = await supabase.auth.signUp({
-      email,
-      password,
-      options: { data: { username: username.trim() } },
-    });
-    if (error) throw new Error(error.message);
-  }, []);
+  const checkUsernameAvailable = useCallback(
+    async (
+      rawUsername: string,
+      excludeUserId?: string | null
+    ): Promise<{ available: boolean; reason?: string }> => {
+      const cleanName = rawUsername.trim();
+      if (cleanName.length < 2 || cleanName.length > 24) {
+        return {
+          available: false,
+          reason: '닉네임은 2자 이상 24자 이하로 입력해 주세요.',
+        };
+      }
+      if (/[\r\n\t]/.test(cleanName)) {
+        return {
+          available: false,
+          reason: '닉네임에 줄바꿈이나 제어 문자는 사용할 수 없습니다.',
+        };
+      }
+
+      if (!isSupabaseConfigured || !supabase) {
+        return { available: true };
+      }
+
+      const tokenForSelf =
+        excludeUserId && user?.id === excludeUserId ? session?.access_token ?? null : null;
+
+      // Primary path: backend server case-insensitive check (service role)
+      try {
+        const res = await checkServerUsernameAvailability(cleanName, tokenForSelf);
+        return {
+          available: Boolean(res.available),
+          reason: res.reason,
+        };
+      } catch (serverErr) {
+        if (!shouldFallbackToDirectSupabase(serverErr)) {
+          throw serverErr;
+        }
+      }
+
+      // Fallback path: direct Supabase case-insensitive query
+      const escaped = cleanName
+        .replace(/\\/g, '\\\\')
+        .replace(/%/g, '\\%')
+        .replace(/_/g, '\\_');
+      const { data: rows, error } = await supabase
+        .from('profiles')
+        .select('id, username')
+        .ilike('username', escaped)
+        .limit(20);
+
+      if (error) {
+        throw new Error('닉네임 중복 여부를 확인하지 못했습니다. 잠시 후 다시 시도해 주세요.');
+      }
+
+      const taken = (rows ?? []).some((r: { id: string; username: string }) => {
+        const sameName = String(r.username || '').trim().toLowerCase() === cleanName.toLowerCase();
+        const sameUser = Boolean(excludeUserId && r.id === excludeUserId);
+        return sameName && !sameUser;
+      });
+
+      if (taken) {
+        return {
+          available: false,
+          reason: '이미 사용 중인 닉네임입니다. 다른 닉네임을 입력해 주세요.',
+        };
+      }
+      return { available: true };
+    },
+    [session?.access_token, user?.id]
+  );
+
+  const signUp = useCallback(
+    async (email: string, password: string, username: string) => {
+      if (!isSupabaseConfigured || !supabase) {
+        throw new Error(
+          'Supabase가 연결되지 않았습니다. .env에 VITE_SUPABASE_URL 및 VITE_SUPABASE_ANON_KEY를 설정해 주세요.'
+        );
+      }
+
+      const cleanName = username.trim();
+      const availability = await checkUsernameAvailable(cleanName);
+      if (!availability.available) {
+        throw new Error(
+          availability.reason || '이미 사용 중인 닉네임입니다. 다른 닉네임을 입력해 주세요.'
+        );
+      }
+
+      const { error } = await supabase.auth.signUp({
+        email,
+        password,
+        options: { data: { username: cleanName } },
+      });
+      if (error) {
+        if (
+          /23505|duplicate|이미 사용 중인 닉네임|database error saving new user/i.test(
+            error.message
+          )
+        ) {
+          // Re-verify if collision happened right at signup race condition
+          const recheck = await checkUsernameAvailable(cleanName).catch(() => null);
+          if (recheck && !recheck.available) {
+            throw new Error(
+              recheck.reason || '이미 사용 중인 닉네임입니다. 다른 닉네임을 입력해 주세요.'
+            );
+          }
+        }
+        throw new Error(error.message);
+      }
+    },
+    [checkUsernameAvailable]
+  );
 
   const resetPassword = useCallback(async (email: string) => {
     if (!isSupabaseConfigured || !supabase) {
@@ -344,7 +449,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         }
       }
 
-      // Fallback path: direct Supabase client update (verifies row actually updated)
+      // Fallback path: direct Supabase client update (verifies case-insensitive uniqueness & updated row)
+      const avail = await checkUsernameAvailable(cleanName, user.id);
+      if (!avail.available) {
+        throw new Error(
+          avail.reason || '이미 사용 중인 닉네임입니다. 다른 닉네임을 입력해 주세요.'
+        );
+      }
+
       const patch: Record<string, unknown> = {
         username: cleanName,
         bio: cleanBio,
@@ -366,7 +478,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
       applyProfileRow(updatedRow as RawProfileRow);
     },
-    [user, session?.access_token, applyProfileRow]
+    [user, session?.access_token, applyProfileRow, checkUsernameAvailable]
   );
 
   const uploadAvatar = useCallback(
@@ -447,6 +559,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         unlockedAchievements,
         signIn,
         signUp,
+        checkUsernameAvailable,
         resetPassword,
         resendVerification,
         signOut,

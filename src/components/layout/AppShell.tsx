@@ -86,6 +86,7 @@ export function AppShell({
   const activeBan = profile.isBanned || banInfo.isBanned;
   const activeBanReason = profile.banReason || banInfo.banReason;
   const activeBanUntil = profile.bannedUntil || banInfo.bannedUntil;
+  const isVerifiedAdmin = Boolean(user && !profile.isLocalGuest && profile.isAdmin);
 
   const activeNav = route === 'song' ? 'play' : route;
 
@@ -154,19 +155,26 @@ export function AppShell({
                 </button>
               );
             })}
-            {profile.isAdmin && (
+            {isVerifiedAdmin && (
               <button
                 type="button"
                 onClick={() => onNavigate('admin')}
                 className={cn(
                   'relative flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold transition-colors',
                   activeNav === 'admin'
-                    ? 'border border-[#00D9FF]/55 bg-[#00D9FF]/15 text-[#00D9FF]'
+                    ? 'text-[#00D9FF]'
                     : 'text-[#00D9FF]/85 hover:bg-[#00D9FF]/10 hover:text-[#00D9FF]'
                 )}
               >
-                <Shield className="h-3.5 w-3.5" />
-                <span>Admin</span>
+                {activeNav === 'admin' && (
+                  <motion.span
+                    layoutId="nav-active-pill"
+                    transition={{ type: 'spring', stiffness: 420, damping: 30 }}
+                    className="absolute inset-0 rounded-xl border border-[#00D9FF]/55 bg-[#00D9FF]/15"
+                  />
+                )}
+                <Shield className="relative z-10 h-3.5 w-3.5" />
+                <span className="relative z-10">Admin</span>
               </button>
             )}
           </nav>
@@ -204,8 +212,13 @@ export function AppShell({
                   {profile.username.slice(0, 1).toUpperCase()}
                 </div>
                 <div className="hidden text-left leading-tight sm:block">
-                  <div className="text-xs font-semibold text-[var(--bv-text)]">
-                    {profile.username}
+                  <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--bv-text)]">
+                    <span>{profile.username}</span>
+                    {isVerifiedAdmin && (
+                      <span className="rounded bg-[#00D9FF]/20 px-1 py-0.5 font-display text-[9px] font-extrabold tracking-wider text-[#00D9FF]">
+                        ADMIN
+                      </span>
+                    )}
                   </div>
                   <div className="font-display text-[10px] text-[var(--bv-secondary)]">
                     Lv.{profile.level}
@@ -260,7 +273,7 @@ export function AppShell({
                 </button>
               );
             })}
-            {profile.isAdmin && (
+            {isVerifiedAdmin && (
               <button
                 type="button"
                 onClick={() => {
@@ -275,7 +288,7 @@ export function AppShell({
                 )}
               >
                 <Shield className="h-4 w-4" />
-                <span>Admin 콘솔</span>
+                <span>Admin</span>
               </button>
             )}
           </nav>
@@ -355,13 +368,15 @@ export function AppShell({
             >
               버그 제보
             </button>
-            <button
-              type="button"
-              onClick={() => onNavigate('admin')}
-              className="inline-flex items-center gap-1 text-[var(--bv-text-subtle)] transition hover:text-[var(--bv-text)] hover:underline"
-            >
-              <Shield className="h-3 w-3" /> 운영자 콘솔
-            </button>
+            {isVerifiedAdmin && (
+              <button
+                type="button"
+                onClick={() => onNavigate('admin')}
+                className="inline-flex items-center gap-1 text-[#00D9FF] transition hover:underline"
+              >
+                <Shield className="h-3 w-3" /> Admin
+              </button>
+            )}
           </div>
         </div>
       </footer>

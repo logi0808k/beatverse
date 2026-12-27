@@ -17,9 +17,11 @@ import {
   verifyGeminiKeyAndModel,
 } from './geminiChartService.js';
 import {
+  checkUsernameAvailability,
   getAuthenticatedProfileBundle,
   updateAuthenticatedProfile,
   uploadAuthenticatedAvatar,
+  verifySupabaseUserFromRequest,
 } from './profileService.js';
 import { deleteChartAuthorized } from './chartService.js';
 import {
@@ -263,6 +265,26 @@ app.post('/api/ai/check-key', aiLimiter, async (_req, res) => {
     code: result.code,
     message: result.message,
   });
+});
+
+// Case-insensitive username availability check (supports optional authenticated self-exclusion)
+app.get('/api/auth/check-username', async (req, res, next) => {
+  try {
+    const username = String(req.query.username || '');
+    let excludeUserId = null;
+    if (String(req.headers.authorization || '').startsWith('Bearer ')) {
+      try {
+        const authUser = await verifySupabaseUserFromRequest(req);
+        excludeUserId = authUser.userId;
+      } catch {
+        // Ignore invalid/expired token on public check endpoint
+      }
+    }
+    const result = await checkUsernameAvailability(username, { excludeUserId });
+    return res.json(result);
+  } catch (err) {
+    next(err);
+  }
 });
 
 // Authenticated user profile bootstrap / edit / avatar endpoints (JWT verified server-side)

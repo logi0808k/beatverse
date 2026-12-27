@@ -26,6 +26,63 @@ export function isProfileServerConfigured() {
   return getSupabaseServerConfig().configured;
 }
 
+function escapeIlikeExact(value) {
+  return String(value).replace(/\\/g, '\\\\').replace(/%/g, '\\%').replace(/_/g, '\\_');
+}
+
+export async function checkUsernameAvailability(
+  rawUsername,
+  { excludeUserId = null } = {},
+  fetchImpl = fetch
+) {
+  const clean = String(rawUsername || '').trim();
+  if (clean.length < 2 || clean.length > 24) {
+    return {
+      available: false,
+      code: 'INVALID_USERNAME',
+      reason: '닉네임은 2자 이상 24자 이하로 입력해 주세요.',
+    };
+  }
+  if (/[\r\n\t]/.test(clean)) {
+    return {
+      available: false,
+      code: 'INVALID_USERNAME',
+      reason: '닉네임에 줄바꿈이나 제어 문자를 사용할 수 없습니다.',
+    };
+  }
+
+  const escaped = escapeIlikeExact(clean);
+  const rows = await serviceRest(
+    `profiles?username=ilike.${encodeURIComponent(escaped)}&select=id,username&limit=20`,
+    {},
+    fetchImpl
+  );
+
+  const takenByOther = Array.isArray(rows)
+    ? rows.some((row) => {
+        const sameName =
+          String(row?.username || '')
+            .trim()
+            .toLowerCase() === clean.toLowerCase();
+        const sameUser = Boolean(excludeUserId && String(row?.id) === String(excludeUserId));
+        return sameName && !sameUser;
+      })
+    : false;
+
+  if (takenByOther) {
+    return {
+      available: false,
+      code: 'USERNAME_TAKEN',
+      reason: '이미 사용 중인 닉네임입니다. 다른 닉네임을 입력해 주세요.',
+    };
+  }
+
+  return {
+    available: true,
+    normalized: clean,
+  };
+}
+
 export function validateProfilePatch(input) {
   const patch = {};
 
@@ -251,6 +308,13 @@ export async function ensureProfileRow(authUser, fetchImpl = fetch) {
   let created = null;
   for (const name of candidates) {
     try {
+      const avail = await checkUsernameAvailability(
+        name,
+        { excludeUserId: authUser.userId },
+        fetchImpl
+      );
+      if (!avail.available) continue;
+
       const inserted = await serviceRest(
         'profiles',
         {
@@ -315,6 +379,20 @@ export async function updateAuthenticatedProfile(req, body, fetchImpl = fetch) {
   const authUser = await verifySupabaseUserFromRequest(req, fetchImpl);
   await ensureProfileRow(authUser, fetchImpl);
   const patch = validateProfilePatch(body || {});
+
+  if (patch.username !== undefined) {
+    const avail = await checkUsernameAvailability(
+      patch.username,
+      { excludeUserId: authUser.userId },
+      fetchImpl
+    );
+    if (!avail.available) {
+      const err = new Error(avail.reason || '이미 사용 중인 닉네임입니다. 다른 닉네임을 입력해 주세요.');
+      err.status = avail.code === 'USERNAME_TAKEN' ? 409 : 400;
+      err.code = avail.code || 'USERNAME_TAKEN';
+      throw err;
+    }
+  }
 
   const updated = await serviceRest(
     `profiles?id=eq.${encodeURIComponent(authUser.userId)}`,
