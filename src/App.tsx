@@ -338,6 +338,7 @@ export default function App() {
           progressRatio: snap.progressRatio,
           timingStats: {
             avgAbsErrorMs: snap.avgAbsErrorMs,
+            meanSignedErrorMs: snap.meanSignedErrorMs,
             fastCount: snap.fastCount,
             lateCount: snap.lateCount,
           },

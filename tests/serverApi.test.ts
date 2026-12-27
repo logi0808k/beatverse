@@ -12,7 +12,9 @@ import {
   verifyGeminiKeyAndModel,
 } from '../server/geminiChartService.js';
 import {
+  checkEmailRegistered,
   checkUsernameAvailability,
+  precheckSignupCredentials,
   updateAuthenticatedProfile,
   validateAvatarPayload,
   validateProfilePatch,
@@ -758,6 +760,75 @@ describe('server shared modules', () => {
       );
       expect(renamed.profile.username).toBe('beatx1');
       expect(patchCalled).toBe(true);
+    } finally {
+      if (prevUrl === undefined) delete process.env.SUPABASE_URL;
+      else process.env.SUPABASE_URL = prevUrl;
+      if (prevKey === undefined) delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+      else process.env.SUPABASE_SERVICE_ROLE_KEY = prevKey;
+    }
+  });
+
+  it('rejects duplicate sign-ups with existing email (RPC + GoTrue fallback) and guides user to login', async () => {
+    const prevUrl = process.env.SUPABASE_URL;
+    const prevKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+    process.env.SUPABASE_URL = 'https://example.supabase.co';
+    process.env.SUPABASE_SERVICE_ROLE_KEY = 'service-role-secret';
+
+    const mockFetchFallback = async (url: string) => {
+      // Simulate migration 008 RPC not yet installed -> 404, triggers GoTrue admin fallback
+      if (url.endsWith('/rest/v1/rpc/check_email_registered')) {
+        return new Response('Function not found', { status: 404 });
+      }
+      if (url.includes('/auth/v1/admin/users')) {
+        return new Response(
+          JSON.stringify({
+            users: [{ id: 'u-admin', email: 'kang1014rt@gmail.com' }],
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.includes('/rest/v1/profiles?username=ilike.')) {
+        return new Response(JSON.stringify([{ id: 'u-admin', username: 'admin' }]), {
+          status: 200,
+        });
+      }
+      return new Response('Not found', { status: 404 });
+    };
+
+    try {
+      // Existing email detected case-insensitively via GoTrue Admin fallback
+      const emailRes = await checkEmailRegistered(
+        '  Kang1014rt@Gmail.com ',
+        mockFetchFallback as unknown as typeof fetch
+      );
+      expect(emailRes.registered).toBe(true);
+
+      // Even if BOTH email and nickname already exist, EMAIL_ALREADY_EXISTS wins so UI redirects to Login!
+      const existingBoth = await precheckSignupCredentials(
+        { email: 'kang1014rt@gmail.com', username: 'admin' },
+        mockFetchFallback as unknown as typeof fetch
+      );
+      expect(existingBoth.ok).toBe(false);
+      expect(existingBoth.emailRegistered).toBe(true);
+      expect(existingBoth.code).toBe('EMAIL_ALREADY_EXISTS');
+
+      // New email + duplicate nickname -> USERNAME_TAKEN
+      const dupNickOnly = await precheckSignupCredentials(
+        { email: 'brandnew@beatverse.app', username: 'Admin' },
+        mockFetchFallback as unknown as typeof fetch
+      );
+      expect(dupNickOnly.ok).toBe(false);
+      expect(dupNickOnly.emailRegistered).toBe(false);
+      expect(dupNickOnly.code).toBe('USERNAME_TAKEN');
+
+      // Brand-new email + brand-new nickname -> allowed!
+      const fresh = await precheckSignupCredentials(
+        { email: 'brandnew@beatverse.app', username: 'NewStar' },
+        mockFetchFallback as unknown as typeof fetch
+      );
+      expect(fresh.ok).toBe(true);
+      expect(fresh.emailRegistered).toBe(false);
+      expect(fresh.usernameAvailable).toBe(true);
     } finally {
       if (prevUrl === undefined) delete process.env.SUPABASE_URL;
       else process.env.SUPABASE_URL = prevUrl;

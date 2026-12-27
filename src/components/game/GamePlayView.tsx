@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  Activity,
   AlertTriangle,
   Bug,
   Eye,
@@ -28,6 +29,7 @@ import type { Chart } from '../../types/game';
 import type { PvpPlayerProgress } from '../../types/pvp';
 import { Button } from '../ui/Button';
 import { DifficultyBadge, SourceBadge } from '../ui/Badge';
+import { AutoCalibrationModal } from './AutoCalibrationModal';
 import { YouTubeBackground, type YouTubePlayerHandle } from './YouTubeBackground';
 
 const YT_STATE_LABELS: Record<number, string> = {
@@ -115,6 +117,7 @@ export function GamePlayView({
   const [showSyncDebug, setShowSyncDebug] = useState(false);
   const [debugMetrics, setDebugMetrics] = useState({ driftMs: 0, ytMs: 0 });
   const [forfeitPromptOpen, setForfeitPromptOpen] = useState(false);
+  const [calibModalOpen, setCalibModalOpen] = useState(false);
   const lastPvpPushAtRef = useRef(0);
   const pvpPushRef = useRef(pvpConfig?.onProgressPush);
   pvpPushRef.current = pvpConfig?.onProgressPush;
@@ -140,6 +143,7 @@ export function GamePlayView({
     fps: 60,
     lastDeltaMs: null,
     avgAbsErrorMs: 0,
+    meanSignedErrorMs: 0,
     fastCount: 0,
     lateCount: 0,
     visibleNotes: 0,
@@ -476,6 +480,7 @@ export function GamePlayView({
   // Shortcuts: Escape pause (or forfeit prompt in PvP), F3 sync debug, visibilitychange auto-pause
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (calibModalOpen) return;
       if (e.code === 'F3') {
         e.preventDefault();
         setShowSyncDebug((v) => !v);
@@ -500,7 +505,7 @@ export function GamePlayView({
       window.removeEventListener('keydown', onKey);
       document.removeEventListener('visibilitychange', onVis);
     };
-  }, [countdown, pushToast, pvpConfig, started, togglePause]);
+  }, [calibModalOpen, countdown, pushToast, pvpConfig, started, togglePause]);
 
   // Guaranteed unmount cleanup
   useEffect(() => {
@@ -922,7 +927,29 @@ export function GamePlayView({
                 · <span className="text-white/40">F3 싱크 디버그</span>
               </p>
 
-              <div className="mt-6 flex flex-col gap-2.5 sm:flex-row">
+              {!pvpConfig && (
+                <div className="mt-3 flex items-center justify-between rounded-xl border border-white/10 bg-black/30 px-3 py-2 text-[11px] text-white/75">
+                  <span>
+                    현재 딜레이 보정:{' '}
+                    <strong className="font-display text-[#00D9FF]">
+                      {settings.audioOffsetMs + settings.judgeOffsetMs > 0
+                        ? `+${settings.audioOffsetMs + settings.judgeOffsetMs}`
+                        : settings.audioOffsetMs + settings.judgeOffsetMs}
+                      ms
+                    </strong>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setCalibModalOpen(true)}
+                    className="inline-flex items-center gap-1 font-bold text-[#C1A3FF] transition hover:text-white hover:underline"
+                  >
+                    <Activity className="h-3.5 w-3.5" />
+                    키보드 자동 보정
+                  </button>
+                </div>
+              )}
+
+              <div className="mt-5 flex flex-col gap-2.5 sm:flex-row">
                 <Button
                   size="lg"
                   className="flex-1"
@@ -1056,8 +1083,10 @@ export function GamePlayView({
 
                 <label className="block space-y-1">
                   <div className="flex justify-between text-white/70">
-                    <span>오디오 오프셋</span>
-                    <span className="font-display text-[#00D9FF]">{settings.audioOffsetMs} ms</span>
+                    <span>오디오 / 판정 보정</span>
+                    <span className="font-display text-[#00D9FF]">
+                      {settings.audioOffsetMs}ms / {settings.judgeOffsetMs}ms
+                    </span>
                   </div>
                   <input
                     type="range"
@@ -1069,6 +1098,15 @@ export function GamePlayView({
                     className="w-full accent-[#00D9FF]"
                   />
                 </label>
+
+                <button
+                  type="button"
+                  onClick={() => setCalibModalOpen(true)}
+                  className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-[#00D9FF]/35 bg-[#00D9FF]/12 py-2 text-xs font-bold text-[#00D9FF] transition hover:bg-[#00D9FF]/20"
+                >
+                  <Activity className="h-3.5 w-3.5" />
+                  키보드 타이밍 자동 보정 열기
+                </button>
               </div>
 
               <div className="flex flex-col gap-2">
@@ -1095,6 +1133,8 @@ export function GamePlayView({
             </div>
           </div>
         )}
+
+      <AutoCalibrationModal open={calibModalOpen} onClose={() => setCalibModalOpen(false)} />
     </div>
   );
 }

@@ -1429,3 +1429,26 @@ begin
   return new;
 end;
 $$;
+
+
+-- >>> FILE: migrations\008_prevent_duplicate_signup.sql <<<
+-- ============================================================================
+-- BEATVERSE Migration 008 — Existing Account Email Precheck Helper (Service Role Only)
+-- ============================================================================
+
+create or replace function public.check_email_registered(target_email text)
+returns boolean
+language sql
+stable
+security definer
+set search_path = public, auth
+as $$
+  select exists (
+    select 1
+    from auth.users
+    where lower(email) = lower(trim(coalesce(target_email, '')))
+  );
+$$;
+
+revoke all on function public.check_email_registered(text) from public, anon, authenticated;
+grant execute on function public.check_email_registered(text) to service_role;

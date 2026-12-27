@@ -61,6 +61,7 @@ export class RhythmEngine {
   // Timing telemetry (Phase 2)
   private lastDeltaMs: number | null = null;
   private errorSumAbs = 0;
+  private errorSumSigned = 0;
   private errorSamples = 0;
   private fastCount = 0;
   private lateCount = 0;
@@ -410,6 +411,7 @@ export class RhythmEngine {
       this.lastDeltaMs = Math.round(deltaMs);
       if (j !== 'MISS') {
         this.errorSumAbs += Math.abs(deltaMs);
+        this.errorSumSigned += deltaMs;
         this.errorSamples += 1;
         if (deltaMs < -8) this.fastCount += 1;
         else if (deltaMs > 8) this.lateCount += 1;
@@ -589,6 +591,10 @@ export class RhythmEngine {
       avgAbsErrorMs:
         this.errorSamples > 0
           ? Math.round((this.errorSumAbs / this.errorSamples) * 10) / 10
+          : 0,
+      meanSignedErrorMs:
+        this.errorSamples > 0
+          ? Math.round((this.errorSumSigned / this.errorSamples) * 10) / 10
           : 0,
       fastCount: this.fastCount,
       lateCount: this.lateCount,

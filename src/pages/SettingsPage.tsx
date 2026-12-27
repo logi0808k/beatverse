@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Activity,
   CheckCircle2,
@@ -9,6 +9,7 @@ import {
   Moon,
   RotateCcw,
   Save,
+  Sparkles,
   Sun,
   Volume2,
 } from 'lucide-react';
@@ -16,10 +17,10 @@ import { useAuth } from '../contexts/AuthContext';
 import { useSettings } from '../contexts/SettingsContext';
 import { useToast } from '../contexts/ToastContext';
 import { KEY_COUNT_OPTIONS, formatKeyCode } from '../data/keyLayouts';
-import { sharedAudioEngine } from '../lib/audioSynth';
 import { checkGeminiServerKey, fetchBackendHealth } from '../services/apiClient';
 import type { BackendHealth } from '../types/ai';
 import type { KeyCount } from '../types/game';
+import { AutoCalibrationModal } from '../components/game/AutoCalibrationModal';
 import { Button } from '../components/ui/Button';
 import { Card } from '../components/ui/Card';
 
@@ -31,56 +32,11 @@ export function SettingsPage() {
   const [listeningLane, setListeningLane] = useState<{ keys: KeyCount; lane: number } | null>(null);
   const [health, setHealth] = useState<BackendHealth | null>(null);
   const [testingKey, setTestingKey] = useState(false);
-
-  // Audio Offset quick calibrator state
-  const [calibrating, setCalibrating] = useState(false);
-  const [calibDeltas, setCalibDeltas] = useState<number[]>([]);
-  const calibBeatRef = useRef<{ timer: number | null; lastTickMs: number }>({
-    timer: null,
-    lastTickMs: 0,
-  });
+  const [calibModalOpen, setCalibModalOpen] = useState(false);
 
   useEffect(() => {
     fetchBackendHealth().then(setHealth);
-    return () => {
-      if (calibBeatRef.current.timer !== null) {
-        window.clearInterval(calibBeatRef.current.timer);
-      }
-    };
   }, []);
-
-  const toggleCalibrator = () => {
-    if (calibrating) {
-      if (calibBeatRef.current.timer !== null) {
-        window.clearInterval(calibBeatRef.current.timer);
-        calibBeatRef.current.timer = null;
-      }
-      setCalibrating(false);
-      return;
-    }
-    setCalibDeltas([]);
-    setCalibrating(true);
-    let beat = 0;
-    const fire = () => {
-      calibBeatRef.current.lastTickMs = performance.now();
-      sharedAudioEngine.playMetronomeTick(beat % 4 === 0);
-      beat += 1;
-    };
-    fire();
-    calibBeatRef.current.timer = window.setInterval(fire, 500);
-  };
-
-  const recordCalibTap = () => {
-    if (!calibrating || calibBeatRef.current.lastTickMs === 0) return;
-    const sinceLast = performance.now() - calibBeatRef.current.lastTickMs;
-    const delta = sinceLast > 250 ? sinceLast - 500 : sinceLast;
-    setCalibDeltas((prev) => [...prev.slice(-11), Math.round(delta)]);
-  };
-
-  const calibAvg =
-    calibDeltas.length > 0
-      ? Math.round(calibDeltas.reduce((s, v) => s + v, 0) / calibDeltas.length)
-      : 0;
 
   const handleTestGeminiKey = async () => {
     setTestingKey(true);
@@ -413,40 +369,51 @@ export function SettingsPage() {
                 ))}
               </div>
             </div>
-            {/* Audio offset quick calibrator */}
-            <div className="space-y-2.5 rounded-2xl border border-[var(--bv-border)] bg-black/25 p-4">
-              <div className="flex items-center justify-between">
-                <span className="flex items-center gap-1.5 font-semibold text-[var(--bv-text)]">
-                  <Activity className="h-4 w-4 text-[#00D9FF]" />
-                  오디오 싱크 측정기 (120 BPM)
-                </span>
-                <Button size="sm" variant={calibrating ? 'danger' : 'secondary'} onClick={toggleCalibrator}>
-                  {calibrating ? '정지' : '측정 시작'}
+            {/* Keyboard Timing Auto-Calibration Wizard */}
+            <div className="space-y-3 rounded-2xl border border-[#9B6CFF]/40 bg-gradient-to-br from-[#9B6CFF]/12 via-black/30 to-[#00D9FF]/10 p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <span className="flex items-center gap-1.5 font-bold text-[var(--bv-text)]">
+                    <Activity className="h-4 w-4 text-[#00D9FF]" />
+                    키보드 타이밍 자동 보정 (딜레이 제거)
+                  </span>
+                  <p className="mt-0.5 text-[11px] text-[var(--bv-text-muted)]">
+                    키보드를 누르는 타이밍을 실시간 측정해 스피커/이어폰 지연과 키보드 입력 딜레이를 자동으로 맞춰 줍니다.
+                  </p>
+                </div>
+                <Button
+                  size="sm"
+                  icon={<Sparkles className="h-3.5 w-3.5" />}
+                  onClick={() => setCalibModalOpen(true)}
+                >
+                  자동 보정 시작
                 </Button>
               </div>
-              {calibrating && (
-                <div className="flex flex-wrap items-center gap-2 pt-1">
-                  <Button size="sm" onClick={recordCalibTap}>
-                    박자에 맞춰 클릭 ({calibDeltas.length}회)
-                  </Button>
-                  {calibDeltas.length >= 4 && (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={() => {
-                        updateSettings({ audioOffsetMs: Math.max(-250, Math.min(250, calibAvg)) });
-                        pushToast('success', `오디오 오프셋 적용됨: ${calibAvg}ms`);
-                        toggleCalibrator();
-                      }}
-                    >
-                      평균 {calibAvg >= 0 ? `+${calibAvg}` : calibAvg}ms 적용
-                    </Button>
-                  )}
-                </div>
-              )}
-              <p className="text-[11px] text-[var(--bv-text-subtle)]">
-                메트로놈 소리에 맞춰 버튼을 4회 이상 탭하면 평균 지연 시간을 계산해 오디오 오프셋으로 적용할 수 있습니다.
-              </p>
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-black/35 px-3 py-2 text-[11px]">
+                <span className="text-[var(--bv-text-muted)]">
+                  현재 보정 합계:{' '}
+                  <strong className="font-display text-[#00D9FF]">
+                    {settings.audioOffsetMs + settings.judgeOffsetMs > 0
+                      ? `+${settings.audioOffsetMs + settings.judgeOffsetMs}`
+                      : settings.audioOffsetMs + settings.judgeOffsetMs}
+                    ms
+                  </strong>{' '}
+                  (오디오 {settings.audioOffsetMs > 0 ? `+${settings.audioOffsetMs}` : settings.audioOffsetMs}ms · 판정{' '}
+                  {settings.judgeOffsetMs > 0 ? `+${settings.judgeOffsetMs}` : settings.judgeOffsetMs}ms)
+                </span>
+                {(settings.audioOffsetMs !== 0 || settings.judgeOffsetMs !== 0) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      updateSettings({ audioOffsetMs: 0, judgeOffsetMs: 0 });
+                      pushToast('info', '오디오 및 판정 보정값이 0ms로 초기화되었습니다');
+                    }}
+                    className="font-semibold text-[var(--bv-text-subtle)] hover:text-white hover:underline"
+                  >
+                    0ms 초기화
+                  </button>
+                )}
+              </div>
             </div>
           </div>
         </Card>
@@ -624,6 +591,8 @@ export function SettingsPage() {
           </div>
         </Card>
       </div>
+
+      <AutoCalibrationModal open={calibModalOpen} onClose={() => setCalibModalOpen(false)} />
     </div>
   );
 }

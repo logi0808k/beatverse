@@ -19,6 +19,7 @@ import {
 import {
   checkUsernameAvailability,
   getAuthenticatedProfileBundle,
+  precheckSignupCredentials,
   updateAuthenticatedProfile,
   uploadAuthenticatedAvatar,
   verifySupabaseUserFromRequest,
@@ -265,6 +266,29 @@ app.post('/api/ai/check-key', aiLimiter, async (_req, res) => {
     code: result.code,
     message: result.message,
   });
+});
+
+const authPrecheckLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 25,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    error: '가입 확인 요청이 너무 많습니다. 잠시 후 다시 시도해 주세요.',
+    code: 'RATE_LIMITED',
+  },
+});
+
+// Pre-check signup email & username so already-registered users are rejected and guided to Sign In
+app.post('/api/auth/precheck-signup', authPrecheckLimiter, async (req, res, next) => {
+  try {
+    const email = req.body?.email !== undefined ? String(req.body.email) : undefined;
+    const username = req.body?.username !== undefined ? String(req.body.username) : undefined;
+    const result = await precheckSignupCredentials({ email, username });
+    return res.json(result);
+  } catch (err) {
+    next(err);
+  }
 });
 
 // Case-insensitive username availability check (supports optional authenticated self-exclusion)

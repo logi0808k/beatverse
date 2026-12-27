@@ -371,7 +371,12 @@ export async function recordPlayResult(params: {
   userId: string | null;
   failed?: boolean;
   progressRatio?: number;
-  timingStats?: { avgAbsErrorMs: number; fastCount: number; lateCount: number };
+  timingStats?: {
+    avgAbsErrorMs: number;
+    meanSignedErrorMs?: number;
+    fastCount: number;
+    lateCount: number;
+  };
 }): Promise<{ result: PlayResult; newLocalXp?: number; newLocalAchievements?: string[] }> {
   const {
     chart,
@@ -449,6 +454,7 @@ export async function recordPlayResult(params: {
           : [],
         verifiedByServer: true,
         avgAbsErrorMs: timingStats?.avgAbsErrorMs,
+        meanSignedErrorMs: timingStats?.meanSignedErrorMs,
         fastCount: timingStats?.fastCount,
         lateCount: timingStats?.lateCount,
         playedAt: new Date().toISOString(),
@@ -531,6 +537,7 @@ export async function recordPlayResult(params: {
     unlockedAchievements: [],
     verifiedByServer: false,
     avgAbsErrorMs: timingStats?.avgAbsErrorMs,
+    meanSignedErrorMs: timingStats?.meanSignedErrorMs,
     fastCount: timingStats?.fastCount,
     lateCount: timingStats?.lateCount,
     playedAt: new Date().toISOString(),

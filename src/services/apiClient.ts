@@ -290,6 +290,38 @@ export async function fetchAdminFeedback(auth: {
 
 // --- Authenticated Profile APIs (Server-Verified JWT) ---
 
+export async function precheckServerSignup(payload: {
+  email?: string;
+  username?: string;
+}): Promise<{
+  ok: boolean;
+  emailRegistered: boolean;
+  usernameAvailable: boolean | null;
+  code?: string;
+  reason?: string;
+}> {
+  const res = await fetchWithTimeout(
+    `${API_BASE}/api/auth/precheck-signup`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    },
+    8000
+  );
+  const data = await res.json().catch(() => null);
+  if (!res.ok) {
+    throw buildFriendlyApiError(res.status, data, '가입 가능 여부 확인에 실패했습니다.');
+  }
+  return data as {
+    ok: boolean;
+    emailRegistered: boolean;
+    usernameAvailable: boolean | null;
+    code?: string;
+    reason?: string;
+  };
+}
+
 export async function checkServerUsernameAvailability(
   username: string,
   accessToken?: string | null

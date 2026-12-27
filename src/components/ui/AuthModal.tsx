@@ -28,6 +28,7 @@ export function AuthModal() {
     signIn,
     signUp,
     checkUsernameAvailable,
+    checkEmailAlreadyRegistered,
     resetPassword,
     resendVerification,
   } = useAuth();
@@ -38,10 +39,47 @@ export function AuthModal() {
   const [password, setPassword] = useState('');
   const [username, setUsername] = useState('');
   const [nicknameStatus, setNicknameStatus] = useState<NicknameStatus>({ state: 'idle' });
+  const [emailExistsInSignup, setEmailExistsInSignup] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
   const [awaitingEmail, setAwaitingEmail] = useState<string | null>(null);
+
+  const switchToSignInWithNotice = (noticeMessage?: string) => {
+    setMode('signin');
+    setAwaitingEmail(null);
+    setInfoMsg(null);
+    setEmailExistsInSignup(false);
+    setError(
+      noticeMessage ??
+        '이미 가입된 계정입니다. 회원가입이 거부되었으니 비밀번호를 입력해 로그인해 주세요.'
+    );
+  };
+
+  useEffect(() => {
+    if (!authModalOpen || mode !== 'signup' || !isConfigured) {
+      setEmailExistsInSignup(false);
+      return;
+    }
+    const cleanEmail = email.trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      setEmailExistsInSignup(false);
+      return;
+    }
+
+    let cancelled = false;
+    const timer = window.setTimeout(async () => {
+      const exists = await checkEmailAlreadyRegistered(cleanEmail);
+      if (!cancelled) {
+        setEmailExistsInSignup(exists);
+      }
+    }, 360);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [authModalOpen, checkEmailAlreadyRegistered, email, isConfigured, mode]);
 
   useEffect(() => {
     if (!authModalOpen || mode !== 'signup' || !isConfigured) {
@@ -116,13 +154,16 @@ export function AuthModal() {
       return;
     }
     if (mode === 'signup') {
+      if (emailExistsInSignup) {
+        pushToast('warning', '이미 가입된 계정입니다', '회원가입이 거부되었습니다. 로그인 화면에서 로그인해 주세요.');
+        switchToSignInWithNotice(
+          '이미 가입된 이메일 계정입니다. 회원가입이 거부되었으니 로그인해 주세요.'
+        );
+        return;
+      }
       const cleanName = username.trim();
       if (cleanName.length < 2 || cleanName.length > 24) {
         setError('닉네임은 2자 이상 24자 이하로 입력해 주세요.');
-        return;
-      }
-      if (nicknameStatus.state === 'taken') {
-        setError(nicknameStatus.reason);
         return;
       }
     }
@@ -141,7 +182,19 @@ export function AuthModal() {
         setPassword('');
       }
     } catch (err) {
+      const errCode = (err as { code?: string })?.code;
       const msg = err instanceof Error ? err.message : '인증 처리 중 오류가 발생했습니다.';
+      if (
+        mode === 'signup' &&
+        (errCode === 'EMAIL_ALREADY_EXISTS' ||
+          /이미 가입된|already registered|already exists/i.test(msg))
+      ) {
+        pushToast('warning', '이미 가입된 계정입니다', '회원가입이 거부되었습니다. 로그인 화면에서 로그인해 주세요.');
+        switchToSignInWithNotice(
+          '이미 가입된 계정입니다. 회원가입이 거부되었으니 비밀번호를 입력해 로그인해 주세요.'
+        );
+        return;
+      }
       if (msg.toLowerCase().includes('email not confirmed')) {
         setAwaitingEmail(email.trim());
       }
@@ -310,11 +363,37 @@ VITE_SUPABASE_ANON_KEY=YOUR_PUBLIC_ANON_KEY`}
             <input
               type="email"
               value={email}
-              onChange={(e) => setEmail(e.target.value)}
+              onChange={(e) => {
+                setEmail(e.target.value);
+                if (error && /이미 가입된/.test(error)) setError(null);
+              }}
               placeholder="player@beatverse.app"
               required
-              className="w-full rounded-xl border border-[var(--bv-border)] bg-[var(--bv-bg-elevated)] px-3.5 py-2.5 text-sm text-[var(--bv-text)] outline-none focus:border-[var(--bv-primary)]"
+              className={`w-full rounded-xl border bg-[var(--bv-bg-elevated)] px-3.5 py-2.5 text-sm text-[var(--bv-text)] outline-none transition ${
+                mode === 'signup' && emailExistsInSignup
+                  ? 'border-[#FF4F7D] focus:border-[#FF4F7D]'
+                  : 'border-[var(--bv-border)] focus:border-[var(--bv-primary)]'
+              }`}
             />
+            {mode === 'signup' && emailExistsInSignup && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#FF4F7D]/45 bg-[#FF4F7D]/12 px-3 py-2 text-[11px] text-[#FF8CA8]">
+                <span className="flex items-center gap-1.5">
+                  <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                  이미 가입된 계정입니다. 회원가입할 수 없으니 로그인해 주세요.
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    switchToSignInWithNotice(
+                      '이미 가입된 계정입니다. 비밀번호를 입력해 로그인해 주세요.'
+                    )
+                  }
+                  className="rounded-lg bg-[#9B6CFF] px-2.5 py-1 font-bold text-white transition hover:bg-[#8A56FF]"
+                >
+                  로그인하러 가기
+                </button>
+              </div>
+            )}
           </label>
 
           {mode !== 'reset' && (
@@ -337,6 +416,7 @@ VITE_SUPABASE_ANON_KEY=YOUR_PUBLIC_ANON_KEY`}
             loading={submitting}
             disabled={
               mode === 'signup' &&
+              !emailExistsInSignup &&
               (nicknameStatus.state === 'taken' || nicknameStatus.state === 'checking')
             }
             className="w-full"

@@ -12,6 +12,7 @@ import {
   checkServerUsernameAvailability,
   fetchServerProfileMe,
   patchServerProfileMe,
+  precheckServerSignup,
   uploadServerProfileAvatar,
   type RawProfileRow,
 } from '../services/apiClient';
@@ -33,6 +34,7 @@ interface AuthContextValue {
     username: string,
     excludeUserId?: string | null
   ) => Promise<{ available: boolean; reason?: string }>;
+  checkEmailAlreadyRegistered: (email: string) => Promise<boolean>;
   resetPassword: (email: string) => Promise<void>;
   resendVerification: (email: string) => Promise<void>;
   signOut: () => Promise<void>;
@@ -327,6 +329,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [session?.access_token, user?.id]
   );
 
+  const checkEmailAlreadyRegistered = useCallback(async (rawEmail: string): Promise<boolean> => {
+    const cleanEmail = rawEmail.trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) return false;
+    if (!isSupabaseConfigured) return false;
+    try {
+      const res = await precheckServerSignup({ email: cleanEmail });
+      return Boolean(res.emailRegistered);
+    } catch {
+      return false;
+    }
+  }, []);
+
   const signUp = useCallback(
     async (email: string, password: string, username: string) => {
       if (!isSupabaseConfigured || !supabase) {
@@ -335,34 +349,88 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         );
       }
 
+      const cleanEmail = email.trim().toLowerCase();
       const cleanName = username.trim();
-      const availability = await checkUsernameAvailable(cleanName);
-      if (!availability.available) {
-        throw new Error(
-          availability.reason || '이미 사용 중인 닉네임입니다. 다른 닉네임을 입력해 주세요.'
-        );
+
+      const makeCodedError = (message: string, code: string) => {
+        const err = new Error(message) as Error & { code?: string };
+        err.code = code;
+        return err;
+      };
+
+      // 1. Server pre-check: check existing email FIRST so existing users are directed to Sign In
+      try {
+        const precheck = await precheckServerSignup({ email: cleanEmail, username: cleanName });
+        if (precheck.emailRegistered || precheck.code === 'EMAIL_ALREADY_EXISTS') {
+          throw makeCodedError(
+            '이미 가입된 계정입니다. 회원가입이 거부되었으니 로그인 화면에서 로그인해 주세요.',
+            'EMAIL_ALREADY_EXISTS'
+          );
+        }
+        if (precheck.usernameAvailable === false) {
+          throw makeCodedError(
+            precheck.reason || '이미 사용 중인 닉네임입니다. 다른 닉네임을 입력해 주세요.',
+            precheck.code || 'USERNAME_TAKEN'
+          );
+        }
+      } catch (preErr) {
+        const code = (preErr as { code?: string })?.code;
+        if (code === 'EMAIL_ALREADY_EXISTS' || code === 'USERNAME_TAKEN' || code === 'INVALID_USERNAME') {
+          throw preErr;
+        }
+        if (!shouldFallbackToDirectSupabase(preErr)) {
+          throw preErr;
+        }
+        // Fallback when backend server is unreachable: check nickname directly via Supabase
+        const availability = await checkUsernameAvailable(cleanName);
+        if (!availability.available) {
+          throw makeCodedError(
+            availability.reason || '이미 사용 중인 닉네임입니다. 다른 닉네임을 입력해 주세요.',
+            'USERNAME_TAKEN'
+          );
+        }
       }
 
-      const { error } = await supabase.auth.signUp({
-        email,
+      // 2. Supabase Auth signUp + duplicate detection (both error-mode and obfuscated identities=[] mode)
+      const { data, error } = await supabase.auth.signUp({
+        email: cleanEmail,
         password,
         options: { data: { username: cleanName } },
       });
+
       if (error) {
+        if (
+          /user already registered|already been registered|user_already_exists|email.*already|already exists/i.test(
+            error.message
+          )
+        ) {
+          throw makeCodedError(
+            '이미 가입된 계정입니다. 회원가입이 거부되었으니 로그인 화면에서 로그인해 주세요.',
+            'EMAIL_ALREADY_EXISTS'
+          );
+        }
         if (
           /23505|duplicate|이미 사용 중인 닉네임|database error saving new user/i.test(
             error.message
           )
         ) {
-          // Re-verify if collision happened right at signup race condition
           const recheck = await checkUsernameAvailable(cleanName).catch(() => null);
           if (recheck && !recheck.available) {
-            throw new Error(
-              recheck.reason || '이미 사용 중인 닉네임입니다. 다른 닉네임을 입력해 주세요.'
+            throw makeCodedError(
+              recheck.reason || '이미 사용 중인 닉네임입니다. 다른 닉네임을 입력해 주세요.',
+              'USERNAME_TAKEN'
             );
           }
         }
         throw new Error(error.message);
+      }
+
+      // When Supabase "Confirm email" is enabled, signing up with an existing email returns user with identities: []
+      if (data?.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) {
+        throw makeCodedError(
+          '이미 가입된 계정입니다. 회원가입이 거부되었으니 로그인 화면에서 로그인해 주세요.',
+          'EMAIL_ALREADY_EXISTS'
+        );
       }
     },
     [checkUsernameAvailable]
@@ -560,6 +628,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         signIn,
         signUp,
         checkUsernameAvailable,
+        checkEmailAlreadyRegistered,
         resetPassword,
         resendVerification,
         signOut,

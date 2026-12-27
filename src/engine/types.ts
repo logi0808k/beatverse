@@ -21,6 +21,7 @@ export interface HudSnapshot {
   fps: number;
   lastDeltaMs: number | null;
   avgAbsErrorMs: number;
+  meanSignedErrorMs: number;
   fastCount: number;
   lateCount: number;
   visibleNotes: number;

@@ -217,6 +217,7 @@ export interface PlayResult {
   unlockedAchievements: string[];
   verifiedByServer: boolean;
   avgAbsErrorMs?: number;
+  meanSignedErrorMs?: number;
   fastCount?: number;
   lateCount?: number;
   playedAt: string;

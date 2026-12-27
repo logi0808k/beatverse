@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { motion } from 'framer-motion';
 import {
+  Activity,
   AlertOctagon,
   Award,
   CheckCircle2,
@@ -12,7 +13,11 @@ import {
   Trophy,
   XCircle,
 } from 'lucide-react';
+import { useAuth } from '../../contexts/AuthContext';
+import { useSettings } from '../../contexts/SettingsContext';
+import { useToast } from '../../contexts/ToastContext';
 import { ACHIEVEMENTS } from '../../lib/achievements';
+import { computePostPlayOffsetSuggestion } from '../../lib/calibration';
 import { getLevelStateFromTotalXp } from '../../lib/progression';
 import { getSkinById } from '../../lib/skins';
 import { formatNumber } from '../../lib/utils';
@@ -21,6 +26,7 @@ import { Button } from '../ui/Button';
 import { DifficultyBadge } from '../ui/Badge';
 import { ProgressBar } from '../ui/ProgressBar';
 import { PostPlayFeedbackCard } from '../beta/PostPlayFeedbackCard';
+import { AutoCalibrationModal } from './AutoCalibrationModal';
 
 export function ResultView({
   result,
@@ -33,8 +39,48 @@ export function ResultView({
   onRetry: () => void;
   onBackHome: () => void;
 }) {
+  const { settings, updateSettings, persistToRemote } = useSettings();
+  const { user } = useAuth();
+  const { pushToast } = useToast();
   const [displayScore, setDisplayScore] = useState(0);
   const [displayAcc, setDisplayAcc] = useState(0);
+  const [offsetApplied, setOffsetApplied] = useState(false);
+  const [calibModalOpen, setCalibModalOpen] = useState(false);
+
+  const hitSamples =
+    result.counts.PERFECT + result.counts.GOOD + result.counts.OFFBEAT;
+  const offsetSuggestion = useMemo(
+    () =>
+      computePostPlayOffsetSuggestion({
+        meanSignedErrorMs: result.meanSignedErrorMs,
+        hitSamples,
+        currentAudioOffsetMs: settings.audioOffsetMs,
+        currentJudgeOffsetMs: settings.judgeOffsetMs,
+      }),
+    [
+      hitSamples,
+      result.meanSignedErrorMs,
+      settings.audioOffsetMs,
+      settings.judgeOffsetMs,
+    ]
+  );
+
+  const handleApplyQuickOffset = async () => {
+    const patch = {
+      audioOffsetMs: offsetSuggestion.nextAudioOffsetMs,
+      judgeOffsetMs: offsetSuggestion.nextJudgeOffsetMs,
+    };
+    updateSettings(patch);
+    setOffsetApplied(true);
+    if (user) {
+      await persistToRemote(user.id, { ...settings, ...patch }).catch(() => {});
+    }
+    pushToast(
+      'success',
+      '플레이 기록 기반 자동 보정 완료',
+      `오디오 ${patch.audioOffsetMs}ms · 키 입력 판정 ${patch.judgeOffsetMs}ms`
+    );
+  };
 
   // Smooth counting animation for final score & accuracy
   useEffect(() => {
@@ -250,7 +296,7 @@ export function ResultView({
           </div>
 
           {(typeof result.fastCount === 'number' || typeof result.lateCount === 'number') && (
-            <div className="mt-3 flex items-center justify-center gap-4 text-[11px] text-[var(--bv-text-muted)]">
+            <div className="mt-3 flex flex-wrap items-center justify-center gap-4 text-[11px] text-[var(--bv-text-muted)]">
               <span>
                 FAST <strong className="font-display text-[#00D9FF]">{result.fastCount ?? 0}</strong>
               </span>
@@ -266,9 +312,44 @@ export function ResultView({
                     <strong className="font-display text-[var(--bv-text)]">
                       {result.avgAbsErrorMs.toFixed(1)}ms
                     </strong>
+                    {typeof result.meanSignedErrorMs === 'number' && Math.abs(result.meanSignedErrorMs) >= 1 && (
+                      <span className="ml-1 text-[var(--bv-text-subtle)]">
+                        ({result.meanSignedErrorMs > 0 ? `+${result.meanSignedErrorMs}` : result.meanSignedErrorMs}ms{' '}
+                        {result.meanSignedErrorMs > 0 ? 'LATE' : 'FAST'})
+                      </span>
+                    )}
                   </span>
                 </>
               )}
+            </div>
+          )}
+
+          {/* Post-Play Automatic Keyboard Offset Recommendation */}
+          {offsetSuggestion.shouldSuggest && !offsetApplied && (
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#00D9FF]/35 bg-[#00D9FF]/10 px-4 py-3 text-xs">
+              <div className="flex items-start gap-2.5">
+                <Activity className="mt-0.5 h-4 w-4 shrink-0 text-[#00D9FF]" />
+                <div>
+                  <span className="font-bold text-white">
+                    키보드 입력이 평균{' '}
+                    {offsetSuggestion.direction === 'LATE'
+                      ? `${offsetSuggestion.adjustMs}ms 늦게(LATE)`
+                      : `${Math.abs(offsetSuggestion.adjustMs)}ms 빠르게(FAST)`}{' '}
+                    감지되었습니다.
+                  </span>
+                  <p className="mt-0.5 text-[11px] text-white/75">
+                    원클릭 자동 보정을 적용하면 다음 판부터 입력 딜레이 없이 정확한 PERFECT 타이밍으로 플레이할 수 있습니다.
+                  </p>
+                </div>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <Button size="sm" onClick={handleApplyQuickOffset}>
+                  자동 보정 적용 ({offsetSuggestion.adjustMs > 0 ? `+${offsetSuggestion.adjustMs}` : offsetSuggestion.adjustMs}ms)
+                </Button>
+                <Button size="sm" variant="secondary" onClick={() => setCalibModalOpen(true)}>
+                  정밀 측정 마법사
+                </Button>
+              </div>
             </div>
           )}
 
@@ -390,6 +471,8 @@ export function ResultView({
           </div>
         </motion.div>
       </div>
+
+      <AutoCalibrationModal open={calibModalOpen} onClose={() => setCalibModalOpen(false)} />
     </div>
   );
 }

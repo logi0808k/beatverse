@@ -30,6 +30,122 @@ function escapeIlikeExact(value) {
   return String(value).replace(/\\/g, '\\\\').replace(/%/g, '\\%').replace(/_/g, '\\_');
 }
 
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+export async function checkEmailRegistered(rawEmail, fetchImpl = fetch) {
+  const cleanEmail = String(rawEmail || '').trim().toLowerCase();
+  if (!EMAIL_RE.test(cleanEmail) || cleanEmail.length > 254) {
+    return {
+      valid: false,
+      registered: false,
+      code: 'INVALID_EMAIL',
+      reason: '올바른 이메일 주소를 입력해 주세요.',
+    };
+  }
+
+  const cfg = getSupabaseServerConfig();
+  if (!cfg.configured) {
+    const err = new Error('서버 Supabase 환경변수가 설정되지 않았습니다.');
+    err.status = 503;
+    err.code = 'SUPABASE_SERVER_UNCONFIGURED';
+    throw err;
+  }
+
+  // Path 1: Fast indexed RPC check_email_registered (Migration 008+)
+  try {
+    const rpcRes = await fetchImpl(`${cfg.url}/rest/v1/rpc/check_email_registered`, {
+      method: 'POST',
+      headers: {
+        apikey: cfg.serviceKey,
+        Authorization: `Bearer ${cfg.serviceKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ target_email: cleanEmail }),
+    });
+    if (rpcRes.ok) {
+      const exists = await rpcRes.json().catch(() => false);
+      return {
+        valid: true,
+        registered: Boolean(exists),
+      };
+    }
+  } catch {
+    // Fall through to GoTrue Admin API fallback
+  }
+
+  // Path 2: Zero-migration fallback via Supabase GoTrue Admin API
+  const adminRes = await fetchImpl(`${cfg.url}/auth/v1/admin/users?page=1&per_page=1000`, {
+    headers: {
+      apikey: cfg.serviceKey,
+      Authorization: `Bearer ${cfg.serviceKey}`,
+    },
+  });
+
+  if (adminRes.ok) {
+    const payload = await adminRes.json().catch(() => null);
+    const users = Array.isArray(payload?.users)
+      ? payload.users
+      : Array.isArray(payload)
+        ? payload
+        : [];
+    const found = users.some(
+      (u) => String(u?.email || '').trim().toLowerCase() === cleanEmail
+    );
+    return {
+      valid: true,
+      registered: found,
+    };
+  }
+
+  return {
+    valid: true,
+    registered: false,
+  };
+}
+
+export async function precheckSignupCredentials({ email, username } = {}, fetchImpl = fetch) {
+  if (email !== undefined && String(email).trim() !== '') {
+    const emailCheck = await checkEmailRegistered(email, fetchImpl);
+    if (!emailCheck.valid) {
+      return {
+        ok: false,
+        emailRegistered: false,
+        usernameAvailable: null,
+        code: emailCheck.code || 'INVALID_EMAIL',
+        reason: emailCheck.reason || '올바른 이메일 주소를 입력해 주세요.',
+      };
+    }
+    if (emailCheck.registered) {
+      return {
+        ok: false,
+        emailRegistered: true,
+        usernameAvailable: null,
+        code: 'EMAIL_ALREADY_EXISTS',
+        reason: '이미 가입된 계정입니다. 회원가입할 수 없으니 로그인해 주세요.',
+      };
+    }
+  }
+
+  if (username !== undefined && String(username).trim() !== '') {
+    const nameCheck = await checkUsernameAvailability(username, {}, fetchImpl);
+    if (!nameCheck.available) {
+      return {
+        ok: false,
+        emailRegistered: false,
+        usernameAvailable: false,
+        code: nameCheck.code || 'USERNAME_TAKEN',
+        reason: nameCheck.reason || '이미 사용 중인 닉네임입니다. 다른 닉네임을 입력해 주세요.',
+      };
+    }
+  }
+
+  return {
+    ok: true,
+    emailRegistered: false,
+    usernameAvailable: true,
+  };
+}
+
 export async function checkUsernameAvailability(
   rawUsername,
   { excludeUserId = null } = {},

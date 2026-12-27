@@ -260,18 +260,23 @@ export class BeatverseAudioEngine {
 
   playMetronomeTick(accent = false) {
     const ctx = this.ensureContext();
-    const t = ctx.currentTime;
+    this.scheduleMetronomeAt(ctx.currentTime, accent);
+  }
+
+  scheduleMetronomeAt(ctxTime: number, accent = false) {
+    const ctx = this.ensureContext();
+    const t = Math.max(ctx.currentTime, ctxTime);
     const osc = ctx.createOscillator();
     const g = ctx.createGain();
-    osc.type = 'sine';
+    osc.type = accent ? 'triangle' : 'sine';
     osc.frequency.setValueAtTime(accent ? 1175 : 784, t);
-    osc.frequency.exponentialRampToValueAtTime(accent ? 587 : 392, t + 0.03);
-    g.gain.setValueAtTime(Math.max(0.18, this.musicVolume * 0.35), t);
-    g.gain.exponentialRampToValueAtTime(0.001, t + 0.045);
+    osc.frequency.exponentialRampToValueAtTime(accent ? 587 : 392, t + 0.032);
+    g.gain.setValueAtTime(Math.max(0.2, this.musicVolume * 0.38), t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.048);
     osc.connect(g);
     g.connect(ctx.destination);
     osc.start(t);
-    osc.stop(t + 0.05);
+    osc.stop(t + 0.052);
   }
 
   private scheduleSynthStep(spec: SynthPatternSpec, step: number, time: number) {
