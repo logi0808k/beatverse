@@ -36,6 +36,7 @@ export interface AudioAnalysisSummary {
 }
 
 export interface AiChartGenerationRequest {
+  mode?: 'audio_analysis';
   title: string;
   artist: string;
   youtubeUrl?: string;
@@ -45,6 +46,18 @@ export interface AiChartGenerationRequest {
   audioBase64?: string;
   audioMimeType?: string;
   rightsConfirmed: boolean;
+}
+
+export interface YouTubeAiChartGenerationRequest {
+  mode: 'youtube_url';
+  title: string;
+  artist: string;
+  youtubeUrl: string;
+  youtubeId?: string;
+  durationSec: number;
+  bpm?: number;
+  keyCount: KeyCount;
+  difficulty: DifficultyKey;
 }
 
 export interface AiChartGenerationResponse {

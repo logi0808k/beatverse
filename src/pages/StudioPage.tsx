@@ -4,11 +4,13 @@ import {
   Download,
   Eraser,
   FolderOpen,
+  Hand,
   MousePointer2,
   Pause,
   Play,
   PlusSquare,
   Redo2,
+  RotateCcw,
   Save,
   Sparkles,
   Trash2,
@@ -21,15 +23,15 @@ import {
 import { useAuth } from '../contexts/AuthContext';
 import { useSettings } from '../contexts/SettingsContext';
 import { useToast } from '../contexts/ToastContext';
-import { KEY_COUNT_OPTIONS } from '../data/keyLayouts';
+import { DIFFICULTY_META, KEY_COUNT_OPTIONS } from '../data/keyLayouts';
 import { analyzeAudioFile } from '../lib/audioAnalyzer';
 import { BeatverseAudioEngine } from '../lib/audioSynth';
 import { validateAndRepairChart } from '../lib/chartValidator';
 import { deleteDraftChart, loadDraftCharts, saveDraftChart } from '../lib/localStore';
-import { extractYouTubeId, fetchYouTubeMetadata } from '../lib/youtube';
+import { extractYouTubeId, fetchYouTubeMetadata, getYouTubeThumbnailUrl } from '../lib/youtube';
 import { publishChartToSupabase } from '../services/repository';
 import { formatTimeMs, generateCoverDataUrl, uid } from '../lib/utils';
-import type { Chart, ChartNote, DifficultyKey, KeyCount, Visibility } from '../types/game';
+import type { Chart, ChartNote, DifficultyKey, Visibility } from '../types/game';
 import { AiGeneratorPanel } from '../components/studio/AiGeneratorPanel';
 import { PublishModal } from '../components/studio/PublishModal';
 import { TimelineCanvas, type EditorTool } from '../components/studio/TimelineCanvas';
@@ -82,12 +84,13 @@ export function StudioPage({
   const { settings } = useSettings();
   const { pushToast } = useToast();
 
-  const [tab, setTab] = useState<'editor' | 'ai' | 'drafts'>('editor');
+  const [tab, setTab] = useState<'ai' | 'editor' | 'drafts'>(initialChart ? 'editor' : 'ai');
   const [chart, setChart] = useState<Chart>(() =>
     initialChart ? structuredClone(initialChart) : createBlankChart()
   );
   const [drafts, setDrafts] = useState<Chart[]>(() => loadDraftCharts());
   const [customBuffer, setCustomBuffer] = useState<AudioBuffer | null>(null);
+  const tapTimesRef = useRef<number[]>([]);
 
   // Undo / Redo history for notes
   const [undoStack, setUndoStack] = useState<ChartNote[][]>([]);
@@ -279,6 +282,37 @@ export function StudioPage({
     };
   }, [stopPreview]);
 
+  const handleTapBpm = () => {
+    const now = performance.now();
+    const recent = tapTimesRef.current.filter((t) => now - t < 4000);
+    recent.push(now);
+    tapTimesRef.current = recent.slice(-8);
+    if (recent.length >= 2) {
+      const diffs: number[] = [];
+      for (let i = 1; i < recent.length; i++) diffs.push(recent[i] - recent[i - 1]);
+      const avgMs = diffs.reduce((a, b) => a + b, 0) / diffs.length;
+      const bpm = Math.round(60000 / avgMs);
+      if (bpm >= 40 && bpm <= 300) {
+        setChart((c) => ({ ...c, bpm }));
+      }
+    }
+  };
+
+  const launchEditorTestPlay = () => {
+    stopPreview(); // Always stop editor preview so music never overlaps!
+    const ytId =
+      chart.youtubeId || (chart.youtubeUrl ? extractYouTubeId(chart.youtubeUrl) ?? undefined : undefined);
+    setHasTestPlayed(true);
+    onTestPlay(
+      {
+        ...chart,
+        youtubeId: ytId,
+        noteCount: chart.notes.length,
+      },
+      customBuffer
+    );
+  };
+
   const handleLoadYoutube = async () => {
     if (!chart.youtubeUrl) return;
     try {
@@ -409,35 +443,54 @@ export function StudioPage({
 
   return (
     <div className="space-y-6">
-      {/* Header & Tabs */}
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+      {/* Header, Tabs & Quick Studio Actions */}
+      <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
         <div>
           <h1 className="text-2xl font-extrabold text-[var(--bv-text)]">맵 제작 스튜디오</h1>
           <p className="mt-1 text-sm text-[var(--bv-text-muted)]">
-            수동 타임라인 편집기, 자동 BPM 추정, Gemini AI 채보 생성을 한 곳에서 작업하세요.
+            YouTube 링크만으로 AI 채보를 자동 생성하거나, 타임라인 편집기로 세밀하게 다듬어 바로 게시하세요.
           </p>
         </div>
 
-        <div className="flex gap-1 rounded-2xl border border-[var(--bv-border)] bg-[var(--bv-panel)] p-1">
-          {[
-            { id: 'editor', label: '채보 편집기' },
-            { id: 'ai', label: 'AI 자동 생성' },
-            { id: 'drafts', label: `임시 저장 (${drafts.length})` },
-          ].map((t) => (
-            <button
-              key={t.id}
-              type="button"
-              onClick={() => setTab(t.id as typeof tab)}
-              className={`flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold transition ${
-                tab === t.id
-                  ? 'bg-[var(--bv-primary)] text-white shadow-sm'
-                  : 'text-[var(--bv-text-muted)] hover:text-[var(--bv-text)]'
-              }`}
-            >
-              {t.id === 'ai' && <Sparkles className="h-3.5 w-3.5" />}
-              {t.label}
-            </button>
-          ))}
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex gap-1 rounded-2xl border border-[var(--bv-border)] bg-[var(--bv-panel)] p-1">
+            {[
+              { id: 'ai', label: 'AI 자동 생성' },
+              { id: 'editor', label: '채보 편집기' },
+              { id: 'drafts', label: `임시 저장 (${drafts.length})` },
+            ].map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => {
+                  stopPreview();
+                  setTab(t.id as typeof tab);
+                }}
+                className={`flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold transition ${
+                  tab === t.id
+                    ? 'bg-[var(--bv-primary)] text-white shadow-sm'
+                    : 'text-[var(--bv-text-muted)] hover:text-[var(--bv-text)]'
+                }`}
+              >
+                {t.id === 'ai' && <Sparkles className="h-3.5 w-3.5" />}
+                {t.label}
+              </button>
+            ))}
+          </div>
+
+          {tab === 'editor' && (
+            <div className="flex items-center gap-1.5">
+              <Button size="sm" variant="secondary" icon={<Save className="h-3.5 w-3.5" />} onClick={handleSaveDraft}>
+                저장
+              </Button>
+              <Button size="sm" icon={<Play className="h-3.5 w-3.5" />} onClick={launchEditorTestPlay}>
+                게임 테스트
+              </Button>
+              <Button size="sm" variant="outline" icon={<Upload className="h-3.5 w-3.5" />} onClick={() => setPublishOpen(true)}>
+                게시
+              </Button>
+            </div>
+          )}
         </div>
       </div>
 
@@ -511,6 +564,7 @@ export function StudioPage({
               },
             };
             setHasTestPlayed(true);
+            stopPreview();
             onTestPlay(tempChart, payload.audioBuffer);
           }}
         />
@@ -533,6 +587,7 @@ export function StudioPage({
               size="sm"
               onClick={() => {
                 setChart(createBlankChart());
+                setCustomBuffer(null);
                 setTab('editor');
               }}
             >
@@ -569,6 +624,7 @@ export function StudioPage({
                       icon={<FolderOpen className="h-3.5 w-3.5" />}
                       onClick={() => {
                         setChart(structuredClone(d));
+                        setCustomBuffer(null);
                         setTagsInput((d.tags ?? []).join(', '));
                         setTab('editor');
                       }}
@@ -649,21 +705,44 @@ export function StudioPage({
               />
             </label>
 
-            <div className="space-y-1 text-xs">
-              <span className="flex items-center gap-1 text-[var(--bv-text-muted)]">
-                <Youtube className="h-3.5 w-3.5 text-[#FF4F7D]" /> YouTube 링크
-              </span>
+            <div className="space-y-2 text-xs">
+              <div className="flex items-center justify-between">
+                <span className="flex items-center gap-1 font-semibold text-[var(--bv-text-muted)]">
+                  <Youtube className="h-3.5 w-3.5 text-[#FF4F7D]" /> YouTube 배경 영상
+                </span>
+                {chart.youtubeId && (
+                  <span className="text-[10px] font-bold text-[#2DE0A0]">✓ 연결됨</span>
+                )}
+              </div>
               <div className="flex gap-1.5">
                 <input
                   value={chart.youtubeUrl || ''}
-                  onChange={(e) => setChart((c) => ({ ...c, youtubeUrl: e.target.value }))}
+                  onChange={(e) => {
+                    const raw = e.target.value;
+                    const extracted = extractYouTubeId(raw);
+                    setChart((c) => ({
+                      ...c,
+                      youtubeUrl: raw,
+                      youtubeId: extracted ?? undefined,
+                      thumbnailUrl: extracted ? getYouTubeThumbnailUrl(extracted, 'hq') : c.thumbnailUrl,
+                    }));
+                  }}
                   placeholder="https://youtu.be/..."
-                  className="min-w-0 flex-1 rounded-xl border border-[var(--bv-border)] bg-[var(--bv-bg-elevated)] px-2.5 py-2 text-xs text-[var(--bv-text)] outline-none"
+                  className="min-w-0 flex-1 rounded-xl border border-[var(--bv-border)] bg-[var(--bv-bg-elevated)] px-2.5 py-2 text-xs text-[var(--bv-text)] outline-none focus:border-[var(--bv-primary)]"
                 />
                 <Button size="sm" variant="secondary" onClick={handleLoadYoutube}>
                   연결
                 </Button>
               </div>
+              {chart.youtubeId && (
+                <div className="overflow-hidden rounded-xl border border-white/10 bg-black/40">
+                  <img
+                    src={getYouTubeThumbnailUrl(chart.youtubeId, 'hq')}
+                    alt="YouTube 배경 미리보기"
+                    className="h-24 w-full object-cover"
+                  />
+                </div>
+              )}
             </div>
 
             <label className="block space-y-1 text-xs">
@@ -676,38 +755,75 @@ export function StudioPage({
               />
             </label>
 
-            <div className="grid grid-cols-2 gap-2.5 text-xs">
-              <label className="space-y-1">
-                <span className="text-[var(--bv-text-muted)]">BPM</span>
+            <div className="space-y-1.5 text-xs">
+              <span className="text-[var(--bv-text-muted)]">BPM</span>
+              <div className="flex gap-1.5">
                 <input
                   type="number"
                   min={40}
                   max={300}
                   value={chart.bpm}
                   onChange={(e) => setChart((c) => ({ ...c, bpm: Number(e.target.value) || 120 }))}
-                  className="w-full rounded-xl border border-[var(--bv-border)] bg-[var(--bv-bg-elevated)] px-3 py-1.5 font-display text-sm text-[var(--bv-text)]"
+                  className="min-w-0 flex-1 rounded-xl border border-[var(--bv-border)] bg-[var(--bv-bg-elevated)] px-3 py-1.5 font-display text-sm text-[var(--bv-text)]"
                 />
-              </label>
-              <label className="space-y-1">
-                <span className="text-[var(--bv-text-muted)]">난이도</span>
-                <select
-                  value={chart.difficulty}
-                  onChange={(e) =>
-                    setChart((c) => ({ ...c, difficulty: e.target.value as DifficultyKey }))
-                  }
-                  className="w-full rounded-xl border border-[var(--bv-border)] bg-[var(--bv-bg-elevated)] px-2.5 py-2 text-xs text-[var(--bv-text)]"
-                >
-                  <option value="easy">쉬움</option>
-                  <option value="normal">보통</option>
-                  <option value="hard">어려움</option>
-                  <option value="expert">전문가</option>
-                </select>
-              </label>
+                <Button size="sm" variant="secondary" icon={<Hand className="h-3.5 w-3.5" />} onClick={handleTapBpm}>
+                  박자 탭
+                </Button>
+              </div>
             </div>
 
-            <div className="grid grid-cols-3 gap-2 text-xs">
+            <div className="space-y-1.5 text-xs">
+              <span className="text-[var(--bv-text-muted)]">난이도</span>
+              <div className="grid grid-cols-4 gap-1">
+                {(['easy', 'normal', 'hard', 'expert'] as DifficultyKey[]).map((d) => {
+                  const meta = DIFFICULTY_META[d];
+                  const active = chart.difficulty === d;
+                  return (
+                    <button
+                      key={d}
+                      type="button"
+                      onClick={() => setChart((c) => ({ ...c, difficulty: d }))}
+                      style={{
+                        borderColor: active ? meta.color : undefined,
+                        backgroundColor: active ? meta.bg : undefined,
+                        color: active ? meta.color : undefined,
+                      }}
+                      className={`rounded-lg border py-1.5 text-[11px] font-bold transition ${
+                        active
+                          ? ''
+                          : 'border-[var(--bv-border)] bg-[var(--bv-bg-elevated)] text-[var(--bv-text-muted)]'
+                      }`}
+                    >
+                      {meta.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="space-y-1.5 text-xs">
+              <span className="text-[var(--bv-text-muted)]">키 모드</span>
+              <div className="grid grid-cols-4 gap-1">
+                {KEY_COUNT_OPTIONS.map((k) => (
+                  <button
+                    key={k}
+                    type="button"
+                    onClick={() => setChart((c) => ({ ...c, keyCount: k }))}
+                    className={`rounded-lg border py-1.5 font-display text-[11px] font-bold transition ${
+                      chart.keyCount === k
+                        ? 'border-[var(--bv-secondary)] bg-[var(--bv-secondary-soft)] text-[var(--bv-secondary)]'
+                        : 'border-[var(--bv-border)] bg-[var(--bv-bg-elevated)] text-[var(--bv-text-muted)]'
+                    }`}
+                  >
+                    {k}K
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2 text-xs">
               <label className="space-y-1">
-                <span className="text-[var(--bv-text-muted)]">시작(초)</span>
+                <span className="text-[var(--bv-text-muted)]">시작 시간 (초)</span>
                 <input
                   type="number"
                   min={0}
@@ -715,11 +831,11 @@ export function StudioPage({
                   onChange={(e) =>
                     setChart((c) => ({ ...c, startTimeSec: Math.max(0, Number(e.target.value) || 0) }))
                   }
-                  className="w-full rounded-xl border border-[var(--bv-border)] bg-[var(--bv-bg-elevated)] px-2 py-1.5 text-xs text-[var(--bv-text)]"
+                  className="w-full rounded-xl border border-[var(--bv-border)] bg-[var(--bv-bg-elevated)] px-2.5 py-1.5 font-display text-xs text-[var(--bv-text)]"
                 />
               </label>
               <label className="space-y-1">
-                <span className="text-[var(--bv-text-muted)]">종료(초)</span>
+                <span className="text-[var(--bv-text-muted)]">종료 시간 (초)</span>
                 <input
                   type="number"
                   min={5}
@@ -730,24 +846,8 @@ export function StudioPage({
                       endTimeSec: Math.max(c.startTimeSec + 5, Number(e.target.value) || 60),
                     }))
                   }
-                  className="w-full rounded-xl border border-[var(--bv-border)] bg-[var(--bv-bg-elevated)] px-2 py-1.5 text-xs text-[var(--bv-text)]"
+                  className="w-full rounded-xl border border-[var(--bv-border)] bg-[var(--bv-bg-elevated)] px-2.5 py-1.5 font-display text-xs text-[var(--bv-text)]"
                 />
-              </label>
-              <label className="space-y-1">
-                <span className="text-[var(--bv-text-muted)]">키 수</span>
-                <select
-                  value={chart.keyCount}
-                  onChange={(e) =>
-                    setChart((c) => ({ ...c, keyCount: Number(e.target.value) as KeyCount }))
-                  }
-                  className="w-full rounded-xl border border-[var(--bv-border)] bg-[var(--bv-bg-elevated)] px-2 py-1.5 font-display text-xs text-[var(--bv-text)]"
-                >
-                  {KEY_COUNT_OPTIONS.map((k) => (
-                    <option key={k} value={k}>
-                      {k}K
-                    </option>
-                  ))}
-                </select>
               </label>
             </div>
 
@@ -801,10 +901,7 @@ export function StudioPage({
               size="md"
               className="w-full"
               icon={<Play className="h-4 w-4" />}
-              onClick={() => {
-                setHasTestPlayed(true);
-                onTestPlay({ ...chart, noteCount: chart.notes.length }, customBuffer);
-              }}
+              onClick={launchEditorTestPlay}
             >
               실제 게임 테스트
             </Button>
@@ -862,6 +959,20 @@ export function StudioPage({
                 </Button>
                 <Button size="icon" variant="ghost" aria-label="선택 삭제" onClick={deleteSelected} disabled={selectedIds.length === 0}>
                   <Trash2 className="h-4 w-4" />
+                </Button>
+                <Button
+                  size="icon"
+                  variant="ghost"
+                  aria-label="전체 노트 초기화"
+                  title="전체 노트 초기화 (Ctrl+Z로 복구 가능)"
+                  disabled={chart.notes.length === 0}
+                  onClick={() => {
+                    commitNotes([]);
+                    setSelectedIds([]);
+                    pushToast('info', '모든 노트를 비웠습니다', 'Ctrl+Z로 되돌릴 수 있습니다.');
+                  }}
+                >
+                  <RotateCcw className="h-4 w-4" />
                 </Button>
 
                 <select

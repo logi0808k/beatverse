@@ -23,6 +23,7 @@ import {
 } from '../../engine/scoring';
 import type { HudSnapshot } from '../../engine/types';
 import { formatNumber, formatTime } from '../../lib/utils';
+import { extractYouTubeId } from '../../lib/youtube';
 import type { Chart } from '../../types/game';
 import type { PvpPlayerProgress } from '../../types/pvp';
 import { Button } from '../ui/Button';
@@ -84,11 +85,20 @@ export function GamePlayView({
   const pausedRef = useRef(false);
   const bufferingRef = useRef(false);
 
-  const hasYouTube = Boolean(chart.youtubeId);
+  const resolvedYoutubeId =
+    chart.youtubeId ||
+    chart.song?.youtubeId ||
+    (chart.youtubeUrl ? extractYouTubeId(chart.youtubeUrl) : null) ||
+    (chart.song?.youtubeUrl ? extractYouTubeId(chart.song.youtubeUrl) : null) ||
+    undefined;
+  const hasYouTube = Boolean(resolvedYoutubeId);
   const hasBuffer = Boolean(customAudioBuffer);
   const hasSynth = Boolean(chart.song?.synthSpec && !hasBuffer && !hasYouTube);
+  const muteYouTubeForVisualOnly = hasBuffer && hasYouTube;
   const activeSourceLabel = hasBuffer
-    ? 'Web Audio (AudioBuffer)'
+    ? hasYouTube
+      ? 'Web Audio + YouTube MV(음소거 배경)'
+      : 'Web Audio (AudioBuffer)'
     : hasSynth
       ? 'Web Audio (Synth)'
       : hasYouTube
@@ -274,10 +284,15 @@ export function GamePlayView({
     setPaused(false);
     setCountdown(3);
 
-    // Pre-seek YouTube player cleanly during countdown
+    // Pre-seek YouTube player cleanly during countdown (strictly muted if custom AudioBuffer provides audio!)
     if (hasYouTube && ytRef.current?.isReady()) {
       ytRef.current.seekTo(chart.startTimeSec);
-      ytRef.current.setVolume(settings.musicVolume * 100);
+      if (muteYouTubeForVisualOnly) {
+        ytRef.current.setMuted(true);
+      } else {
+        ytRef.current.setMuted(false);
+        ytRef.current.setVolume(settings.musicVolume * 100);
+      }
     }
 
     let step = 3;
@@ -297,9 +312,16 @@ export function GamePlayView({
         };
         if (hasBuffer && customAudioBuffer) {
           audio.startAudioBuffer(customAudioBuffer, chart.startTimeSec);
+          // Also play YouTube MV strictly MUTED in sync so background video shows without double audio!
+          if (hasYouTube && ytRef.current?.isReady()) {
+            ytRef.current.setMuted(true);
+            ytRef.current.seekTo(chart.startTimeSec);
+            ytRef.current.play();
+          }
         } else if (hasSynth && chart.song?.synthSpec) {
           audio.startSynth(chart.song.synthSpec, chart.startTimeSec);
         } else if (hasYouTube && ytRef.current?.isReady()) {
+          ytRef.current.setMuted(false);
           ytRef.current.seekTo(chart.startTimeSec);
           ytRef.current.setVolume(settings.musicVolume * 100);
           ytRef.current.play();
@@ -346,6 +368,12 @@ export function GamePlayView({
     (state: number) => {
       setYtState(state);
       if (!sessionActiveRef.current || !engineRef.current) return;
+      // When local AudioBuffer is driving audio & YouTube is muted visual-only background,
+      // never let YouTube buffering/pause/end hijack the AudioBuffer timing!
+      if (muteYouTubeForVisualOnly) {
+        if (state === 1) ytRef.current?.setMuted(true);
+        return;
+      }
 
       if (state === 3) {
         // BUFFERING: freeze clock so notes don't fall while video stalls
@@ -404,13 +432,21 @@ export function GamePlayView({
         monoClockRef.current.running = !bufferingRef.current;
         audioRef.current?.resume();
         if (hasYouTube && ytRef.current?.isReady()) {
+          if (muteYouTubeForVisualOnly) {
+            ytRef.current.setMuted(true);
+            const curSec = chart.startTimeSec + getActiveTimeMs() / 1000;
+            ytRef.current.seekTo(curSec);
+          } else {
+            ytRef.current.setMuted(false);
+            ytRef.current.setVolume(settings.musicVolume * 100);
+          }
           ytRef.current.play();
         }
         engineRef.current?.setPaused(bufferingRef.current);
       }
       return next;
     });
-  }, [countdown, getActiveTimeMs, hasYouTube, started]);
+  }, [chart.startTimeSec, countdown, getActiveTimeMs, hasYouTube, muteYouTubeForVisualOnly, settings.musicVolume, started]);
 
   // Keep engine visual & calibration settings live-synced
   useEffect(() => {
@@ -485,13 +521,14 @@ export function GamePlayView({
   return (
     <div className="fixed inset-0 z-50 overflow-hidden bg-[#0B0B12] select-none">
       {/* Background layer */}
-      {hasYouTube && chart.youtubeId ? (
+      {hasYouTube && resolvedYoutubeId ? (
         <YouTubeBackground
           ref={ytRef}
-          videoId={chart.youtubeId}
+          videoId={resolvedYoutubeId}
           startSec={chart.startTimeSec}
           endSec={chart.endTimeSec}
-          volume={settings.musicVolume * 100}
+          volume={muteYouTubeForVisualOnly ? 0 : settings.musicVolume * 100}
+          muted={muteYouTubeForVisualOnly}
           visible={settings.showVideo}
           dim={settings.videoDim}
           scale={settings.videoScale}

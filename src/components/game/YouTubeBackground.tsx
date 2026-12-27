@@ -7,8 +7,10 @@ export interface YouTubePlayerHandle {
   pause: () => void;
   seekTo: (sec: number) => void;
   getCurrentTime: () => number;
+  getDuration: () => number;
   getPlayerState: () => number; // -1 unstarted, 0 ended, 1 playing, 2 paused, 3 buffering, 5 cued
   setVolume: (vol0to100: number) => void;
+  setMuted: (muted: boolean) => void;
   isReady: () => boolean;
 }
 
@@ -17,8 +19,11 @@ interface YTPlayerInstance {
   pauseVideo: () => void;
   seekTo: (seconds: number, allowSeekAhead?: boolean) => void;
   getCurrentTime: () => number;
+  getDuration?: () => number;
   getPlayerState: () => number;
   setVolume: (volume: number) => void;
+  mute?: () => void;
+  unMute?: () => void;
   unloadModule?: (moduleName: string) => void;
   setOption?: (moduleName: string, option: string, value: unknown) => void;
   destroy: () => void;
@@ -50,6 +55,7 @@ export const YouTubeBackground = forwardRef<
     startSec?: number;
     endSec?: number;
     volume?: number;
+    muted?: boolean;
     visible?: boolean;
     dim?: number;
     scale?: number;
@@ -65,6 +71,7 @@ export const YouTubeBackground = forwardRef<
     startSec = 0,
     endSec,
     volume = 72,
+    muted = false,
     visible = true,
     dim = 0.58,
     scale = 1,
@@ -106,6 +113,16 @@ export const YouTubeBackground = forwardRef<
       }
       return 0;
     },
+    getDuration: () => {
+      if (readyRef.current && playerRef.current) {
+        try {
+          return Number(playerRef.current.getDuration?.()) || 0;
+        } catch {
+          return 0;
+        }
+      }
+      return 0;
+    },
     getPlayerState: () => {
       if (readyRef.current && playerRef.current) {
         try {
@@ -119,6 +136,16 @@ export const YouTubeBackground = forwardRef<
     setVolume: (vol: number) => {
       if (readyRef.current && playerRef.current) {
         playerRef.current.setVolume(Math.max(0, Math.min(100, Math.round(vol))));
+      }
+    },
+    setMuted: (shouldMute: boolean) => {
+      if (readyRef.current && playerRef.current) {
+        if (shouldMute) {
+          playerRef.current.mute?.();
+          playerRef.current.setVolume(0);
+        } else {
+          playerRef.current.unMute?.();
+        }
       }
     },
     isReady: () => readyRef.current,
@@ -168,7 +195,13 @@ export const YouTubeBackground = forwardRef<
             onReady: () => {
               if (!active) return;
               readyRef.current = true;
-              playerRef.current?.setVolume(Math.max(0, Math.min(100, Math.round(volume))));
+              if (muted) {
+                playerRef.current?.mute?.();
+                playerRef.current?.setVolume(0);
+              } else {
+                playerRef.current?.unMute?.();
+                playerRef.current?.setVolume(Math.max(0, Math.min(100, Math.round(volume))));
+              }
               disableYouTubeCaptions(playerRef.current);
               cbRef.current.onReady?.();
             },
@@ -223,9 +256,15 @@ export const YouTubeBackground = forwardRef<
 
   useEffect(() => {
     if (readyRef.current && playerRef.current) {
-      playerRef.current.setVolume(Math.max(0, Math.min(100, Math.round(volume))));
+      if (muted) {
+        playerRef.current.mute?.();
+        playerRef.current.setVolume(0);
+      } else {
+        playerRef.current.unMute?.();
+        playerRef.current.setVolume(Math.max(0, Math.min(100, Math.round(volume))));
+      }
     }
-  }, [volume]);
+  }, [muted, volume]);
 
   if (!visible) return null;
 

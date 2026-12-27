@@ -11,6 +11,7 @@ import { WebSocketServer } from 'ws';
 import { z } from 'zod';
 import {
   DEFAULT_GEMINI_MODEL,
+  generateChartFromYouTubeWithGemini,
   generateChartWithGemini,
   getActiveGeminiModel,
   verifyGeminiKeyAndModel,
@@ -304,8 +305,36 @@ app.get('/api/youtube/oembed', async (req, res, next) => {
   }
 });
 
+const YouTubeAiRequestSchema = z.object({
+  mode: z.literal('youtube_url'),
+  title: z.string().min(1).max(160),
+  artist: z.string().min(1).max(160),
+  youtubeUrl: z.string().min(8).max(400),
+  youtubeId: z.string().min(6).max(32).optional(),
+  durationSec: z.number().min(15).max(600),
+  bpm: z.number().min(55).max(240).optional(),
+  keyCount: z.union([z.literal(4), z.literal(6), z.literal(7), z.literal(8)]),
+  difficulty: z.enum(['easy', 'normal', 'hard', 'expert']),
+});
+
 app.post('/api/ai/analyze-and-chart', aiLimiter, async (req, res, next) => {
   try {
+    if (req.body?.mode === 'youtube_url') {
+      const ytParsed = YouTubeAiRequestSchema.safeParse(req.body);
+      if (!ytParsed.success) {
+        return res.status(400).json({
+          error: 'YouTube 링크와 곡 길이/정보를 다시 확인해 주세요.',
+          code: 'INVALID_REQUEST',
+          details: ytParsed.error.issues.slice(0, 6).map((i) => `${i.path.join('.')}: ${i.message}`),
+        });
+      }
+      const result = await generateChartFromYouTubeWithGemini(ytParsed.data, {
+        geminiApiKey: GEMINI_API_KEY,
+        geminiModel: GEMINI_MODEL,
+      });
+      return res.json(result);
+    }
+
     const parsed = AiRequestSchema.safeParse(req.body);
     if (!parsed.success) {
       return res.status(400).json({

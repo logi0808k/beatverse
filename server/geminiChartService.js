@@ -981,3 +981,227 @@ export async function generateChartWithGemini(reqBody, config, fetchImpl = fetch
     warnings: [...new Set(warnings)],
   };
 }
+
+const YOUTUBE_BLUEPRINT_SCHEMA = {
+  type: 'OBJECT',
+  required: ['bpm', 'timeSignature', 'mood', 'drumCharacter', 'melodyShiftSummary', 'styleSummary', 'sections'],
+  properties: {
+    bpm: { type: 'NUMBER' },
+    timeSignature: { type: 'STRING' },
+    mood: { type: 'STRING' },
+    drumCharacter: { type: 'STRING' },
+    melodyShiftSummary: { type: 'STRING' },
+    styleSummary: { type: 'STRING' },
+    sections: {
+      type: 'ARRAY',
+      items: {
+        type: 'OBJECT',
+        required: ['name', 'startSec', 'endSec', 'energy', 'mood'],
+        properties: {
+          name: { type: 'STRING', enum: ['intro', 'verse', 'build', 'break', 'climax', 'outro'] },
+          startSec: { type: 'NUMBER' },
+          endSec: { type: 'NUMBER' },
+          energy: { type: 'NUMBER' },
+          mood: { type: 'STRING' },
+        },
+      },
+    },
+  },
+};
+
+function buildSyntheticAnalysisFromBlueprint({ title, durationSec, bpm, timeSignature, sections }) {
+  const safeDurSec = Math.max(15, Math.min(600, Math.round(Number(durationSec) || 180)));
+  const durationMs = safeDurSec * 1000;
+  const safeBpm = Math.max(55, Math.min(240, Math.round(Number(bpm) || 124)));
+  const beatMs = 60000 / safeBpm;
+  const musicStartMs = Math.min(1800, Math.round(beatMs * 2));
+  const musicEndMs = Math.max(musicStartMs + 5000, durationMs - 600);
+
+  // Normalize sections across [0, durationMs]
+  let normSections = Array.isArray(sections)
+    ? sections
+        .map((s) => ({
+          name: ['intro', 'verse', 'build', 'break', 'climax', 'outro'].includes(s?.name)
+            ? s.name
+            : 'verse',
+          startMs: Math.max(0, Math.min(durationMs, Math.round(Number(s?.startSec || 0) * 1000))),
+          endMs: Math.max(0, Math.min(durationMs, Math.round(Number(s?.endSec || 0) * 1000))),
+          energy: Math.max(0.15, Math.min(1, Number(s?.energy) || 0.6)),
+          mood: String(s?.mood || '리드미컬').slice(0, 60),
+        }))
+        .filter((s) => s.endMs > s.startMs + 1000)
+        .sort((a, b) => a.startMs - b.startMs)
+    : [];
+
+  if (normSections.length < 2) {
+    normSections = [
+      { name: 'intro', startMs: 0, endMs: Math.round(durationMs * 0.12), energy: 0.42, mood: '도입부' },
+      { name: 'verse', startMs: Math.round(durationMs * 0.12), endMs: Math.round(durationMs * 0.34), energy: 0.62, mood: '벌스' },
+      { name: 'climax', startMs: Math.round(durationMs * 0.34), endMs: Math.round(durationMs * 0.56), energy: 0.9, mood: '코러스/클라이맥스' },
+      { name: 'break', startMs: Math.round(durationMs * 0.56), endMs: Math.round(durationMs * 0.68), energy: 0.45, mood: '브릿지/브레이크' },
+      { name: 'climax', startMs: Math.round(durationMs * 0.68), endMs: Math.round(durationMs * 0.9), energy: 0.94, mood: '파이널 클라이맥스' },
+      { name: 'outro', startMs: Math.round(durationMs * 0.9), endMs: durationMs, energy: 0.45, mood: '아웃트로' },
+    ];
+  }
+
+  const beatTimesMs = [];
+  const strongBeatsMs = [];
+  const weakBeatsMs = [];
+  const onsets = [];
+
+  let idx = 0;
+  for (let t = musicStartMs; t < musicEndMs - 150; t += beatMs) {
+    const rt = Math.round(t);
+    beatTimesMs.push(rt);
+    if (idx % 4 === 0 || idx % 4 === 2) strongBeatsMs.push(rt);
+    else weakBeatsMs.push(rt);
+
+    const sec = normSections.find((s) => rt >= s.startMs && rt <= s.endMs) || {
+      name: 'verse',
+      energy: 0.6,
+    };
+    const isDown = idx % 4 === 0;
+    const isSnare = idx % 4 === 2;
+    onsets.push({
+      timeMs: rt,
+      strength: Math.min(1, Number((sec.energy * (isDown ? 1 : 0.86)).toFixed(2))),
+      band: isSnare ? 'snare' : isDown ? 'kick' : 'melody',
+    });
+    if (sec.energy >= 0.72 && rt + beatMs * 0.5 < musicEndMs - 150) {
+      onsets.push({
+        timeMs: Math.round(rt + beatMs * 0.5),
+        strength: Number((sec.energy * 0.72).toFixed(2)),
+        band: 'hihat',
+      });
+    }
+    idx += 1;
+  }
+
+  const energyEnvelope = Array.from({ length: 60 }, (_, b) => {
+    const t = (b / 60) * durationMs;
+    const sec = normSections.find((s) => t >= s.startMs && t <= s.endMs);
+    return sec ? sec.energy : 0.55;
+  });
+
+  return {
+    fileName: `${title || 'youtube_track'}.youtube`,
+    durationSec: safeDurSec,
+    durationMs,
+    sampleRate: 44100,
+    estimatedBpm: safeBpm,
+    bpmConfidence: 0.78,
+    timeSignature: String(timeSignature || '4/4'),
+    musicStartMs,
+    musicEndMs,
+    averageEnergy: 0.65,
+    peakEnergy: 1,
+    beatTimesMs,
+    strongBeatsMs,
+    weakBeatsMs,
+    onsets: onsets.slice(0, 1800),
+    sections: normSections,
+    energyEnvelope,
+    repeatRegions: [],
+  };
+}
+
+/**
+ * Generates a full-length Gemini AI chart directly from a YouTube link + metadata + exact video duration
+ * without requiring an MP3 upload. Uses Gemini to estimate musical structure & BPM first, then runs
+ * the full chunked chart generator across the entire song duration.
+ */
+export async function generateChartFromYouTubeWithGemini(reqBody, config, fetchImpl = fetch) {
+  const apiKey = config.geminiApiKey;
+  const configuredModel = config.geminiModel || DEFAULT_GEMINI_MODEL;
+
+  if (!apiKey) {
+    const err = new Error(
+      '서버에 GEMINI_API_KEY가 설정되지 않았습니다. 환경변수에 GEMINI_API_KEY를 설정해 주세요.'
+    );
+    err.status = 503;
+    err.code = 'GEMINI_NOT_CONFIGURED';
+    throw err;
+  }
+
+  const { title, artist, youtubeUrl, durationSec, bpm: userBpm, keyCount, difficulty } = reqBody;
+  const safeDurSec = Math.max(15, Math.min(600, Math.round(Number(durationSec) || 180)));
+  const warnings = [];
+  let activeModel = configuredModel;
+
+  const blueprintPrompt = [
+    '당신은 전문 음악 분석가이자 리듬게임 채보 프로듀서입니다.',
+    '아래 YouTube 곡 정보와 정확한 길이를 바탕으로 곡의 실제 BPM, 박자표, 구간별 에너지(intro/verse/build/climax/break/outro)를 JSON 스키마로 설계하세요.',
+    `- 곡 제목: ${title}`,
+    `- 아티스트/채널: ${artist}`,
+    `- YouTube URL: ${youtubeUrl}`,
+    `- 정확한 영상 길이: ${safeDurSec}초`,
+    userBpm
+      ? `- 사용자가 지정한 BPM: ${userBpm} (반드시 이 BPM을 그대로 사용하세요)`
+      : '- BPM: 이 곡의 실제 원곡 템포(또는 장르에 가장 자연스러운 BPM, 70~190 사이)를 정확히 추정하세요.',
+    `- sections는 0초부터 ${safeDurSec}초까지 빈 구간 없이 5~8개 구간으로 나누고, 코러스/클라이맥스에는 energy 0.85~0.98, 조용한 인트로/브레이크에는 0.3~0.55를 부여하세요.`,
+  ].join('\n');
+
+  let blueprint = null;
+  try {
+    const { parsed, modelUsed } = await callGeminiWithFallback({
+      apiKey,
+      configuredModel: activeModel,
+      prompt: blueprintPrompt,
+      schema: YOUTUBE_BLUEPRINT_SCHEMA,
+      warnings,
+      fetchImpl,
+    });
+    activeModel = modelUsed;
+    blueprint = parsed;
+  } catch (err) {
+    const httpStatus = Number(err?.httpStatus || err?.status || 0);
+    if (httpStatus === 401 || httpStatus === 403 || httpStatus === 429) {
+      throw err;
+    }
+    warnings.push('곡 구조 사전 분석이 지연되어 기본 리듬 템플릿으로 채보 생성을 진행했습니다.');
+  }
+
+  const resolvedBpm = userBpm
+    ? Math.max(55, Math.min(240, Math.round(Number(userBpm))))
+    : Math.max(55, Math.min(240, Math.round(Number(blueprint?.bpm) || 126)));
+
+  const syntheticAnalysis = buildSyntheticAnalysisFromBlueprint({
+    title,
+    durationSec: safeDurSec,
+    bpm: resolvedBpm,
+    timeSignature: blueprint?.timeSignature || '4/4',
+    sections: blueprint?.sections,
+  });
+
+  const result = await generateChartWithGemini(
+    {
+      title,
+      artist,
+      youtubeUrl,
+      keyCount,
+      difficulty,
+      analysis: syntheticAnalysis,
+    },
+    { geminiApiKey: apiKey, geminiModel: activeModel },
+    fetchImpl
+  );
+
+  result.metadata.bpm = resolvedBpm;
+  result.metadata.durationSec = safeDurSec;
+  if (blueprint?.styleSummary) result.metadata.styleSummary = String(blueprint.styleSummary);
+  if (blueprint?.mood) result.musicalAnalysis.mood = String(blueprint.mood);
+  if (blueprint?.drumCharacter) result.musicalAnalysis.drumCharacter = String(blueprint.drumCharacter);
+  if (blueprint?.melodyShiftSummary) {
+    result.musicalAnalysis.melodyShiftSummary = String(blueprint.melodyShiftSummary);
+  }
+
+  result.warnings = [
+    ...new Set([
+      ...warnings,
+      'YouTube 링크 간편 모드로 생성되었습니다(AI 곡 구조·BPM 기반). 원곡과 박자가 미세하게 어긋나면 일시정지 메뉴의 오디오 오프셋 또는 BPM을 조정해 주세요.',
+      ...result.warnings,
+    ]),
+  ];
+
+  return result;
+}

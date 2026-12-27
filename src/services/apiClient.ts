@@ -1,4 +1,9 @@
-import type { AiChartGenerationRequest, AiChartGenerationResponse, BackendHealth } from '../types/ai';
+import type {
+  AiChartGenerationRequest,
+  AiChartGenerationResponse,
+  BackendHealth,
+  YouTubeAiChartGenerationRequest,
+} from '../types/ai';
 import type {
   BugReportCategory,
   BugReportItem,
@@ -95,7 +100,7 @@ export async function fetchBackendHealth(): Promise<BackendHealth> {
 }
 
 export async function requestGeminiChartGeneration(
-  payload: AiChartGenerationRequest
+  payload: AiChartGenerationRequest | YouTubeAiChartGenerationRequest
 ): Promise<AiChartGenerationResponse> {
   const res = await fetchWithTimeout(
     `${API_BASE}/api/ai/analyze-and-chart`,

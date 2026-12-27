@@ -4,17 +4,23 @@ import {
   CheckCircle2,
   Cpu,
   FileAudio,
+  Hand,
   Play,
   RefreshCw,
-  ShieldAlert,
   Sparkles,
   Wand2,
   Wrench,
+  Youtube,
 } from 'lucide-react';
 import { DIFFICULTY_META, KEY_COUNT_OPTIONS } from '../../data/keyLayouts';
 import { analyzeAudioFile } from '../../lib/audioAnalyzer';
 import { generateChartFromAnalysis } from '../../lib/chartGenerator';
-import { extractYouTubeId, fetchYouTubeMetadata } from '../../lib/youtube';
+import {
+  extractYouTubeId,
+  fetchYouTubeMetadata,
+  getYouTubeThumbnailUrl,
+  loadYouTubeIframeApi,
+} from '../../lib/youtube';
 import { fetchBackendHealth, requestGeminiChartGeneration } from '../../services/apiClient';
 import { formatTime } from '../../lib/utils';
 import type { AiChartGenerationResponse, AudioAnalysisSummary, BackendHealth } from '../../types/ai';
@@ -33,6 +39,104 @@ async function fileToBase64(file: File): Promise<string> {
     binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
   }
   return btoa(binary);
+}
+
+/**
+ * Compact interactive YouTube preview that also reads the exact official video duration
+ * via the YouTube IFrame API so full-length charts match the exact track length.
+ */
+function YouTubeDurationPreview({
+  videoId,
+  onDurationDetected,
+}: {
+  videoId: string;
+  onDurationDetected: (sec: number) => void;
+}) {
+  const hostRef = useRef<HTMLDivElement | null>(null);
+  const cbRef = useRef(onDurationDetected);
+  cbRef.current = onDurationDetected;
+
+  useEffect(() => {
+    let active = true;
+    let player: { getDuration?: () => number; destroy?: () => void } | null = null;
+    let pollTimer: number | null = null;
+
+    loadYouTubeIframeApi()
+      .then(() => {
+        if (!active || !hostRef.current) return;
+        hostRef.current.innerHTML = '';
+        const div = document.createElement('div');
+        div.style.width = '100%';
+        div.style.height = '100%';
+        hostRef.current.appendChild(div);
+
+        const YT = (window as unknown as {
+          YT: {
+            Player: new (
+              el: HTMLElement,
+              opts: Record<string, unknown>
+            ) => { getDuration?: () => number; destroy?: () => void };
+          };
+        }).YT;
+
+        const readDur = () => {
+          const d = Math.round(Number(player?.getDuration?.()) || 0);
+          if (d >= 15 && d <= 600) {
+            cbRef.current(d);
+            return true;
+          }
+          return false;
+        };
+
+        player = new YT.Player(div, {
+          width: '100%',
+          height: '100%',
+          videoId,
+          playerVars: {
+            autoplay: 0,
+            controls: 1,
+            rel: 0,
+            playsinline: 1,
+            cc_load_policy: 0,
+            origin: window.location.origin,
+          },
+          events: {
+            onReady: () => {
+              if (!active) return;
+              if (!readDur()) {
+                let tries = 0;
+                pollTimer = window.setInterval(() => {
+                  tries += 1;
+                  if (!active || readDur() || tries >= 12) {
+                    if (pollTimer !== null) window.clearInterval(pollTimer);
+                  }
+                }, 400);
+              }
+            },
+            onStateChange: () => {
+              if (active) readDur();
+            },
+          },
+        });
+      })
+      .catch(() => {});
+
+    return () => {
+      active = false;
+      if (pollTimer !== null) window.clearInterval(pollTimer);
+      try {
+        player?.destroy?.();
+      } catch {
+        // ignore
+      }
+    };
+  }, [videoId]);
+
+  return (
+    <div className="overflow-hidden rounded-2xl border border-white/10 bg-black/50">
+      <div ref={hostRef} className="aspect-video w-full" />
+    </div>
+  );
 }
 
 /**
@@ -67,7 +171,6 @@ function MiniChartPreview({
     ctx.fillStyle = '#0D0D16';
     ctx.fillRect(0, 0, w, h);
 
-    // Subtle energy backdrop
     if (energyEnvelope && energyEnvelope.length > 0) {
       ctx.fillStyle = 'rgba(155, 108, 255, 0.14)';
       ctx.beginPath();
@@ -103,21 +206,20 @@ function MiniChartPreview({
     <div className="space-y-1">
       <div className="flex justify-between text-[10px] text-[var(--bv-text-subtle)]">
         <span>채보 분포 미리보기 (0:00 → {formatTime(durationMs / 1000)})</span>
-        <span>{keyCount}K · {notes.length} 노트</span>
+        <span>
+          {keyCount}K · {notes.length} 노트
+        </span>
       </div>
-      <canvas
-        ref={ref}
-        className="h-28 w-full rounded-xl border border-white/10"
-      />
+      <canvas ref={ref} className="h-28 w-full rounded-xl border border-white/10" />
     </div>
   );
 }
 
 const GEN_STEPS = [
-  '오디오 분석 데이터 검증 중...',
-  '백엔드 서버 프록시로 안전하게 전송 중...',
-  'Gemini AI가 난이도별 독립 채보를 생성 중...',
-  '노트 겹침·BPM 정합성·밀도 검증 및 자동 보정 중...',
+  '곡 정보 및 전체 구간 구조 분석 중...',
+  'Gemini AI 서버로 안전하게 요청 중...',
+  '원곡 인트로부터 엔딩까지 구간별 채보 생성 중...',
+  '노트 겹침·BPM 정합성·전체 커버리지 검증 및 자동 보정 중...',
 ];
 
 export function AiGeneratorPanel({
@@ -155,19 +257,30 @@ export function AiGeneratorPanel({
 }) {
   const { pushToast } = useToast();
 
+  // Default to fast YouTube-link-only mode (no MP3 needed!), with optional Audio Precision mode
+  const [inputMode, setInputMode] = useState<'youtube' | 'audio'>('youtube');
+
   const [health, setHealth] = useState<BackendHealth | null>(null);
   const [checkingHealth, setCheckingHealth] = useState(false);
+
   const [title, setTitle] = useState('');
   const [artist, setArtist] = useState('');
   const [youtubeUrl, setYoutubeUrl] = useState('');
+  const [youtubeId, setYoutubeId] = useState<string | null>(null);
   const [ytThumb, setYtThumb] = useState<string | undefined>(undefined);
+  const [ytDurationSec, setYtDurationSec] = useState<number>(180);
+  const [ytDurationDetected, setYtDurationDetected] = useState(false);
+  const [manualBpm, setManualBpm] = useState<string>('');
+  const [loadingYt, setLoadingYt] = useState(false);
+  const tapTimesRef = useRef<number[]>([]);
+
   const [keyCount, setKeyCount] = useState<KeyCount>(4);
   const [difficulty, setDifficulty] = useState<DifficultyKey>('normal');
 
+  // Optional Audio File Precision mode state
   const [audioFile, setAudioFile] = useState<File | null>(null);
   const [audioBuffer, setAudioBuffer] = useState<AudioBuffer | null>(null);
   const [rightsConfirmed, setRightsConfirmed] = useState(false);
-
   const [analyzing, setAnalyzing] = useState(false);
   const [progress, setProgress] = useState(0);
   const [progressLabel, setProgressLabel] = useState('');
@@ -190,15 +303,56 @@ export function AiGeneratorPanel({
     refreshHealth();
   }, []);
 
-  const handleLoadYoutube = async () => {
+  const loadYoutubeInfo = async (rawUrl: string) => {
+    const id = extractYouTubeId(rawUrl);
+    setYoutubeId(id);
+    if (!id) {
+      setYtDurationDetected(false);
+      return;
+    }
+    setYtThumb(getYouTubeThumbnailUrl(id, 'hq'));
+    setLoadingYt(true);
+    setGenError(null);
     try {
-      const meta = await fetchYouTubeMetadata(youtubeUrl);
-      setTitle((prev) => prev || meta.title);
-      setArtist((prev) => prev || meta.authorName);
+      const meta = await fetchYouTubeMetadata(rawUrl);
+      setTitle(meta.title);
+      setArtist(meta.authorName);
       setYtThumb(meta.thumbnailUrl);
-      pushToast('success', 'YouTube 영상 정보를 불러왔습니다', meta.title);
-    } catch (err) {
-      pushToast('error', 'YouTube URL 오류', err instanceof Error ? err.message : '확인 실패');
+      setYoutubeId(meta.videoId);
+      pushToast('success', 'YouTube 영상 연결 완료', meta.title);
+    } catch {
+      // Even if oEmbed fails, iframe preview & videoId still work
+      setTitle((prev) => prev || `YouTube Track (${id})`);
+    } finally {
+      setLoadingYt(false);
+    }
+  };
+
+  const handleYoutubeInputChange = (val: string) => {
+    setYoutubeUrl(val);
+    const id = extractYouTubeId(val);
+    if (id && id !== youtubeId) {
+      setYtDurationDetected(false);
+      loadYoutubeInfo(val);
+    } else if (!id) {
+      setYoutubeId(null);
+      setYtDurationDetected(false);
+    }
+  };
+
+  const handleTapBpm = () => {
+    const now = performance.now();
+    const recent = tapTimesRef.current.filter((t) => now - t < 4000);
+    recent.push(now);
+    tapTimesRef.current = recent.slice(-8);
+    if (recent.length >= 2) {
+      const diffs = [];
+      for (let i = 1; i < recent.length; i++) diffs.push(recent[i] - recent[i - 1]);
+      const avgMs = diffs.reduce((a, b) => a + b, 0) / diffs.length;
+      const bpm = Math.round(60000 / avgMs);
+      if (bpm >= 55 && bpm <= 240) {
+        setManualBpm(String(bpm));
+      }
     }
   };
 
@@ -244,50 +398,78 @@ export function AiGeneratorPanel({
     setGenError(null);
     if (!health?.geminiConfigured) {
       setGenError(
-        '현재 서버에 GEMINI_API_KEY가 설정되지 않아 Gemini AI 기능을 사용할 수 없습니다. 프로젝트 루트의 .env에 GEMINI_API_KEY를 설정하고 서버를 재시작한 뒤 다시 확인해 주세요.'
+        '현재 서버에 GEMINI_API_KEY가 설정되지 않아 Gemini AI 기능을 사용할 수 없습니다.'
       );
       return;
     }
-    if (!analysis || !audioFile) {
-      setGenError('먼저 합법적으로 사용 가능한 오디오 파일을 업로드해 분석해 주세요.');
-      return;
-    }
-    if (!rightsConfirmed) {
-      setGenError('오디오 분석 권한 확인 체크박스에 동의해 주세요.');
-      return;
+
+    if (inputMode === 'youtube') {
+      const id = extractYouTubeId(youtubeUrl);
+      if (!id) {
+        setGenError('먼저 올바른 YouTube 영상 링크를 붙여넣어 주세요.');
+        return;
+      }
+    } else {
+      if (!analysis || !audioFile) {
+        setGenError('먼저 오디오 파일(MP3/WAV)을 업로드해 분석해 주세요.');
+        return;
+      }
+      if (!rightsConfirmed) {
+        setGenError('오디오 분석 권한 확인 체크박스에 동의해 주세요.');
+        return;
+      }
     }
 
     setGenerating(true);
-    setGenProgress(15);
+    setGenProgress(12);
     setGenStepIdx(0);
 
     const progTimer = window.setInterval(() => {
       setGenProgress((p) => {
-        const next = Math.min(92, p + 8);
-        setGenStepIdx(next < 35 ? 1 : next < 72 ? 2 : 3);
+        const next = Math.min(93, p + 6);
+        setGenStepIdx(next < 30 ? 1 : next < 72 ? 2 : 3);
         return next;
       });
-    }, 900);
+    }, 950);
 
     try {
-      let audioBase64: string | undefined;
-      let audioMimeType: string | undefined;
-      if (audioFile.size <= 6 * 1024 * 1024) {
-        audioBase64 = await fileToBase64(audioFile);
-        audioMimeType = audioFile.type || 'audio/mpeg';
+      let res: AiChartGenerationResponse;
+
+      if (inputMode === 'youtube') {
+        const id = extractYouTubeId(youtubeUrl)!;
+        const parsedBpm = Number(manualBpm);
+        res = await requestGeminiChartGeneration({
+          mode: 'youtube_url',
+          title: title.trim() || `YouTube Track (${id})`,
+          artist: artist.trim() || 'Unknown Artist',
+          youtubeUrl: youtubeUrl.trim(),
+          youtubeId: id,
+          durationSec: Math.max(15, Math.min(600, Math.round(ytDurationSec || 180))),
+          bpm: Number.isFinite(parsedBpm) && parsedBpm >= 55 && parsedBpm <= 240 ? parsedBpm : undefined,
+          keyCount,
+          difficulty,
+        });
+      } else {
+        let audioBase64: string | undefined;
+        let audioMimeType: string | undefined;
+        if (audioFile && audioFile.size <= 6 * 1024 * 1024) {
+          audioBase64 = await fileToBase64(audioFile);
+          audioMimeType = audioFile.type || 'audio/mpeg';
+        }
+        res = await requestGeminiChartGeneration({
+          mode: 'audio_analysis',
+          title: title.trim() || analysis!.fileName,
+          artist: artist.trim() || 'Unknown Artist',
+          youtubeUrl: youtubeUrl.trim() || undefined,
+          keyCount,
+          difficulty,
+          analysis: analysis!,
+          audioBase64,
+          audioMimeType,
+          rightsConfirmed: true,
+        });
       }
 
-      const res = await requestGeminiChartGeneration({
-        title: title.trim() || analysis.fileName,
-        artist: artist.trim() || 'Unknown Artist',
-        youtubeUrl: youtubeUrl.trim() || undefined,
-        keyCount,
-        difficulty,
-        analysis,
-        audioBase64,
-        audioMimeType,
-        rightsConfirmed: true,
-      });
       setGenProgress(100);
       setResult(res);
       if (res.model) {
@@ -295,8 +477,8 @@ export function AiGeneratorPanel({
       }
       pushToast(
         'success',
-        'Gemini AI 채보 생성 완료',
-        `${res.notes.length}개 노트 · 검증 점수 ${res.validation.score}점`
+        'Gemini AI 채보 생성 완료!',
+        `${res.notes.length}개 노트 (${formatTime(res.metadata.durationSec)}) · 검증 ${res.validation.score}점`
       );
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Gemini AI 생성 오류';
@@ -311,7 +493,7 @@ export function AiGeneratorPanel({
   const handleGenerateLocalDsp = () => {
     setGenError(null);
     if (!analysis) {
-      setGenError('먼저 오디오 파일을 업로드해 분석해 주세요.');
+      setGenError('로컬 DSP 생성은 오디오 파일(MP3/WAV) 업로드 후 이용할 수 있습니다.');
       return;
     }
     const { notes, validation } = generateChartFromAnalysis(analysis, keyCount, difficulty, 7);
@@ -354,7 +536,7 @@ export function AiGeneratorPanel({
 
   const buildPayload = () => {
     if (!result) return null;
-    const ytId = youtubeUrl ? extractYouTubeId(youtubeUrl) ?? undefined : undefined;
+    const ytId = youtubeId || (youtubeUrl ? extractYouTubeId(youtubeUrl) ?? undefined : undefined);
     return {
       title: result.metadata.title,
       artist: result.metadata.artist,
@@ -364,251 +546,310 @@ export function AiGeneratorPanel({
       difficulty,
       youtubeUrl: youtubeUrl.trim() || undefined,
       youtubeId: ytId,
-      thumbnailUrl: ytThumb,
+      thumbnailUrl: ytThumb || (ytId ? getYouTubeThumbnailUrl(ytId, 'hq') : undefined),
       notes: result.notes,
       source: (result.provider === 'gemini' ? 'ai' : 'dsp') as 'ai' | 'dsp',
-      audioBuffer,
+      // Only pass audioBuffer in audio mode (in YouTube mode, YouTube player provides audio!)
+      audioBuffer: inputMode === 'audio' ? audioBuffer : null,
     };
   };
 
   const geminiReady = Boolean(health?.geminiConfigured);
+  const canGenerateYoutube = geminiReady && Boolean(youtubeId);
+  const canGenerateAudio = geminiReady && Boolean(analysis) && rightsConfirmed;
 
   return (
-    <div className="space-y-6">
-      {/* Honest Legal & Server Status Banner */}
-      <div className="grid gap-3 md:grid-cols-2">
-        <div className="flex items-start gap-3 rounded-2xl border border-[#00D9FF]/30 bg-[#00D9FF]/8 p-4 text-xs leading-relaxed text-[var(--bv-text-muted)]">
-          <ShieldAlert className="mt-0.5 h-5 w-5 shrink-0 text-[#00D9FF]" />
-          <div>
-            <p className="font-semibold text-[var(--bv-text)]">오디오 입력 분리 정책 (중요)</p>
-            <p className="mt-1">
-              YouTube URL만으로 AI가 오디오를 직접 분석하지 않습니다. YouTube 링크는 영상 정보와
-              실제 플레이 배경에만 사용하며, 음악 분석은 직접 소유하거나 분석 권한이 있는 오디오
-              파일(MP3/WAV/OGG/M4A)을 업로드해 수행합니다.
-            </p>
-          </div>
+    <div className="space-y-5">
+      {/* Mode Switcher + Gemini Server Status */}
+      <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+        <div className="inline-flex rounded-2xl border border-[var(--bv-border)] bg-[var(--bv-panel)] p-1">
+          <button
+            type="button"
+            onClick={() => {
+              setInputMode('youtube');
+              setGenError(null);
+            }}
+            className={`flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-bold transition ${
+              inputMode === 'youtube'
+                ? 'bv-gradient-bg text-white shadow-md'
+                : 'text-[var(--bv-text-muted)] hover:text-[var(--bv-text)]'
+            }`}
+          >
+            <Youtube className="h-4 w-4" />
+            YouTube 링크로 바로 생성 (간편 · MP3 불필요)
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setInputMode('audio');
+              setGenError(null);
+            }}
+            className={`flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-bold transition ${
+              inputMode === 'audio'
+                ? 'bg-[var(--bv-primary)] text-white shadow-md'
+                : 'text-[var(--bv-text-muted)] hover:text-[var(--bv-text)]'
+            }`}
+          >
+            <FileAudio className="h-4 w-4" />
+            오디오 파일 정밀 분석 (MP3/WAV)
+          </button>
         </div>
 
-        <div className="flex flex-col justify-between gap-2 rounded-2xl border border-[var(--bv-border)] bg-[var(--bv-bg-elevated)] p-4 text-xs leading-relaxed">
-          <div className="flex items-start gap-3">
-            <Cpu
-              className={`mt-0.5 h-5 w-5 shrink-0 ${
-                geminiReady ? 'text-[#2DE0A0]' : 'text-[#FFBE3B]'
-              }`}
-            />
-            <div className="flex-1 space-y-1">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <span className="font-semibold text-[var(--bv-text)]">Gemini API 서버 상태</span>
-                  {geminiReady ? (
-                    <Badge className="bg-[#2DE0A0]/15 text-[#2DE0A0]">연결됨 ({health?.geminiModel})</Badge>
-                  ) : health?.apiReachable ? (
-                    <Badge className="bg-[#FFBE3B]/15 text-[#FFBE3B]">GEMINI_API_KEY 미설정</Badge>
-                  ) : (
-                    <Badge className="bg-[#FF4F7D]/15 text-[#FF7A9C]">API 서버 오프라인</Badge>
-                  )}
-                </div>
-                <button
-                  type="button"
-                  onClick={refreshHealth}
-                  disabled={checkingHealth}
-                  className="inline-flex items-center gap-1 rounded-lg bg-white/6 px-2 py-1 text-[10px] font-semibold text-[var(--bv-text-muted)] transition hover:bg-white/12"
-                >
-                  <RefreshCw className={`h-3 w-3 ${checkingHealth ? 'animate-spin' : ''}`} />
-                  재확인
-                </button>
-              </div>
-              <p className="text-[var(--bv-text-muted)]">
-                {geminiReady
-                  ? '서버 환경변수가 정상 연결되어 실제 Gemini AI 오디오 채보 생성을 사용할 수 있습니다.'
-                  : '현재 Gemini AI 기능은 비활성화되어 있습니다. 프로젝트 루트 .env 파일에 GEMINI_API_KEY=... 를 추가한 뒤 서버를 재시작하세요. (VITE_ 접두사 금지)'}
-              </p>
-            </div>
-          </div>
+        <div className="flex items-center gap-2 rounded-xl border border-[var(--bv-border)] bg-[var(--bv-bg-elevated)] px-3.5 py-2 text-xs">
+          <Cpu
+            className={`h-4 w-4 shrink-0 ${geminiReady ? 'text-[#2DE0A0]' : 'text-[#FFBE3B]'}`}
+          />
+          <span className="font-semibold text-[var(--bv-text)]">Gemini AI</span>
+          {geminiReady ? (
+            <Badge className="bg-[#2DE0A0]/15 text-[#2DE0A0]">연결됨 ({health?.geminiModel})</Badge>
+          ) : health?.apiReachable ? (
+            <Badge className="bg-[#FFBE3B]/15 text-[#FFBE3B]">API 키 미설정</Badge>
+          ) : (
+            <Badge className="bg-[#FF4F7D]/15 text-[#FF7A9C]">서버 오프라인</Badge>
+          )}
+          <button
+            type="button"
+            onClick={refreshHealth}
+            disabled={checkingHealth}
+            className="ml-1 rounded-lg bg-white/6 p-1 text-[var(--bv-text-muted)] hover:bg-white/12"
+            title="서버 상태 재확인"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${checkingHealth ? 'animate-spin' : ''}`} />
+          </button>
         </div>
       </div>
 
-      {/* Step 1: Metadata + YouTube + Authorized Audio */}
-      <div className="bv-panel grid gap-6 p-6 lg:grid-cols-2">
-        <div className="space-y-4">
-          <h3 className="text-sm font-bold text-[var(--bv-text)]">1. 곡 정보 및 YouTube 배경 (선택)</h3>
-          <div className="flex gap-2">
-            <input
-              type="url"
-              value={youtubeUrl}
-              onChange={(e) => setYoutubeUrl(e.target.value)}
-              placeholder="YouTube 영상 URL 붙여넣기 (플레이 배경용)"
-              className="flex-1 rounded-xl border border-[var(--bv-border)] bg-[var(--bv-bg-elevated)] px-3.5 py-2.5 text-sm text-[var(--bv-text)] outline-none focus:border-[var(--bv-primary)]"
-            />
-            <Button variant="secondary" onClick={handleLoadYoutube}>
-              불러오기
-            </Button>
-          </div>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <label className="space-y-1 text-xs">
-              <span className="text-[var(--bv-text-muted)]">곡 제목</span>
-              <input
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
-                placeholder="예: Midnight Pulse"
-                className="w-full rounded-xl border border-[var(--bv-border)] bg-[var(--bv-bg-elevated)] px-3 py-2 text-sm text-[var(--bv-text)] outline-none focus:border-[var(--bv-primary)]"
-              />
-            </label>
-            <label className="space-y-1 text-xs">
-              <span className="text-[var(--bv-text-muted)]">아티스트</span>
-              <input
-                value={artist}
-                onChange={(e) => setArtist(e.target.value)}
-                placeholder="예: Studio Synth"
-                className="w-full rounded-xl border border-[var(--bv-border)] bg-[var(--bv-bg-elevated)] px-3 py-2 text-sm text-[var(--bv-text)] outline-none focus:border-[var(--bv-primary)]"
-              />
-            </label>
-          </div>
+      {/* Main Generator Card */}
+      <div className="bv-panel grid gap-6 p-6 lg:grid-cols-12">
+        {/* Left: Song Input & Options (7 cols) */}
+        <div className="space-y-5 lg:col-span-7">
+          {inputMode === 'youtube' ? (
+            <>
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <h3 className="flex items-center gap-2 text-sm font-bold text-[var(--bv-text)]">
+                    <Youtube className="h-4 w-4 text-[#FF4F7D]" />
+                    1. YouTube 영상 링크만 붙여넣으세요
+                  </h3>
+                  {youtubeId && (
+                    <span className="text-[11px] font-semibold text-[#2DE0A0]">
+                      ✓ 영상 연결됨 {ytDurationDetected ? `(${formatTime(ytDurationSec)})` : ''}
+                    </span>
+                  )}
+                </div>
+                <div className="flex gap-2">
+                  <input
+                    type="url"
+                    value={youtubeUrl}
+                    onChange={(e) => handleYoutubeInputChange(e.target.value)}
+                    placeholder="https://youtu.be/... 또는 https://www.youtube.com/watch?v=..."
+                    className="flex-1 rounded-xl border border-[var(--bv-border-strong)] bg-[var(--bv-bg-elevated)] px-4 py-3 text-sm text-[var(--bv-text)] outline-none focus:border-[var(--bv-secondary)]"
+                  />
+                  <Button
+                    variant="secondary"
+                    loading={loadingYt}
+                    onClick={() => loadYoutubeInfo(youtubeUrl)}
+                  >
+                    불러오기
+                  </Button>
+                </div>
+                <p className="text-[11px] text-[var(--bv-text-muted)]">
+                  MP3 파일 없이도 링크를 붙여넣으면 제목·아티스트·영상 길이를 자동으로 불러와 Gemini AI가 원곡 끝까지 채보를 생성합니다.
+                </p>
+              </div>
 
-          {/* Difficulty & Key count */}
-          <div className="space-y-2 pt-2">
-            <span className="text-xs font-semibold text-[var(--bv-text-muted)]">키 개수</span>
-            <div className="flex gap-2">
-              {KEY_COUNT_OPTIONS.map((k) => (
-                <button
-                  key={k}
-                  type="button"
-                  onClick={() => setKeyCount(k)}
-                  className={`flex-1 rounded-xl border py-2 font-display text-xs font-bold transition ${
-                    keyCount === k
-                      ? 'border-[var(--bv-secondary)] bg-[var(--bv-secondary-soft)] text-[var(--bv-secondary)]'
-                      : 'border-[var(--bv-border)] bg-[var(--bv-bg-elevated)] text-[var(--bv-text-muted)] hover:border-white/20'
-                  }`}
-                >
-                  {k}K
-                </button>
-              ))}
-            </div>
-          </div>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <label className="space-y-1 text-xs">
+                  <span className="text-[var(--bv-text-muted)]">곡 제목</span>
+                  <input
+                    value={title}
+                    onChange={(e) => setTitle(e.target.value)}
+                    placeholder="링크를 붙여넣으면 자동 입력"
+                    className="w-full rounded-xl border border-[var(--bv-border)] bg-[var(--bv-bg-elevated)] px-3 py-2 text-sm text-[var(--bv-text)] outline-none focus:border-[var(--bv-primary)]"
+                  />
+                </label>
+                <label className="space-y-1 text-xs">
+                  <span className="text-[var(--bv-text-muted)]">아티스트 / 채널</span>
+                  <input
+                    value={artist}
+                    onChange={(e) => setArtist(e.target.value)}
+                    placeholder="링크를 붙여넣으면 자동 입력"
+                    className="w-full rounded-xl border border-[var(--bv-border)] bg-[var(--bv-bg-elevated)] px-3 py-2 text-sm text-[var(--bv-text)] outline-none focus:border-[var(--bv-primary)]"
+                  />
+                </label>
+              </div>
 
-          <div className="space-y-2">
-            <span className="text-xs font-semibold text-[var(--bv-text-muted)]">
-              난이도 선택 (난이도별 독립 채보 생성)
-            </span>
-            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-              {(['easy', 'normal', 'hard', 'expert'] as DifficultyKey[]).map((d) => {
-                const meta = DIFFICULTY_META[d];
-                const active = difficulty === d;
-                return (
-                  <button
-                    key={d}
-                    type="button"
-                    onClick={() => setDifficulty(d)}
-                    style={{
-                      borderColor: active ? meta.color : undefined,
-                      backgroundColor: active ? meta.bg : undefined,
-                      color: active ? meta.color : undefined,
+              <div className="grid gap-3 sm:grid-cols-2">
+                <label className="space-y-1 text-xs">
+                  <div className="flex justify-between">
+                    <span className="text-[var(--bv-text-muted)]">곡 길이 (초)</span>
+                    <span className="font-display text-[var(--bv-secondary)]">
+                      {formatTime(ytDurationSec)}
+                    </span>
+                  </div>
+                  <input
+                    type="number"
+                    min={15}
+                    max={600}
+                    value={ytDurationSec}
+                    onChange={(e) => {
+                      setYtDurationSec(Math.max(15, Math.min(600, Number(e.target.value) || 180)));
+                      setYtDurationDetected(false);
                     }}
-                    className={`rounded-xl border py-2.5 text-xs font-bold transition ${
-                      active
-                        ? ''
-                        : 'border-[var(--bv-border)] bg-[var(--bv-bg-elevated)] text-[var(--bv-text-muted)]'
+                    className="w-full rounded-xl border border-[var(--bv-border)] bg-[var(--bv-bg-elevated)] px-3 py-2 font-display text-sm text-[var(--bv-text)] outline-none focus:border-[var(--bv-primary)]"
+                  />
+                </label>
+
+                <div className="space-y-1 text-xs">
+                  <span className="text-[var(--bv-text-muted)]">BPM (비워두면 AI 자동 추정)</span>
+                  <div className="flex gap-1.5">
+                    <input
+                      type="number"
+                      min={55}
+                      max={240}
+                      value={manualBpm}
+                      onChange={(e) => setManualBpm(e.target.value)}
+                      placeholder="자동 (예: 136)"
+                      className="min-w-0 flex-1 rounded-xl border border-[var(--bv-border)] bg-[var(--bv-bg-elevated)] px-3 py-2 font-display text-sm text-[var(--bv-text)] outline-none focus:border-[var(--bv-primary)]"
+                    />
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      icon={<Hand className="h-3.5 w-3.5" />}
+                      onClick={handleTapBpm}
+                      title="오른쪽 미리보기 영상을 들으며 박자에 맞춰 클릭해 BPM을 측정하세요"
+                    >
+                      박자 탭
+                    </Button>
+                  </div>
+                </div>
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="space-y-3">
+                <h3 className="text-sm font-bold text-[var(--bv-text)]">
+                  1. 오디오 파일 업로드 (실제 파형 · 정밀 비트 분석)
+                </h3>
+                <label className="flex cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed border-[var(--bv-border-strong)] bg-[var(--bv-primary-soft)]/30 px-4 py-6 text-center transition hover:bg-[var(--bv-primary-soft)]/50">
+                  <FileAudio className="mb-2 h-7 w-7 text-[var(--bv-primary)]" />
+                  <span className="text-sm font-semibold text-[var(--bv-text)]">
+                    {audioFile ? audioFile.name : 'MP3, WAV, OGG, M4A, FLAC 파일 선택'}
+                  </span>
+                  <span className="mt-1 text-xs text-[var(--bv-text-muted)]">
+                    {audioFile
+                      ? `${(audioFile.size / 1024 / 1024).toFixed(2)} MB`
+                      : '브라우저에서 실제 파형·BPM·드럼 온셋을 정밀 추출합니다.'}
+                  </span>
+                  <input
+                    type="file"
+                    accept="audio/*"
+                    className="hidden"
+                    onChange={(e) => handleFilePick(e.target.files?.[0] ?? null)}
+                  />
+                </label>
+
+                {analyzing && (
+                  <div className="space-y-1.5 rounded-xl bg-black/30 p-3">
+                    <div className="flex justify-between text-xs">
+                      <span className="text-[var(--bv-text-muted)]">{progressLabel}</span>
+                      <span className="font-display text-[var(--bv-secondary)]">{progress}%</span>
+                    </div>
+                    <ProgressBar value={progress} max={100} heightClass="h-1.5" />
+                  </div>
+                )}
+
+                <div className="flex gap-2">
+                  <input
+                    type="url"
+                    value={youtubeUrl}
+                    onChange={(e) => handleYoutubeInputChange(e.target.value)}
+                    placeholder="(선택) 플레이 배경용 YouTube 영상 URL"
+                    className="flex-1 rounded-xl border border-[var(--bv-border)] bg-[var(--bv-bg-elevated)] px-3.5 py-2 text-xs text-[var(--bv-text)] outline-none focus:border-[var(--bv-primary)]"
+                  />
+                </div>
+
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <input
+                    value={title}
+                    onChange={(e) => setTitle(e.target.value)}
+                    placeholder="곡 제목"
+                    className="rounded-xl border border-[var(--bv-border)] bg-[var(--bv-bg-elevated)] px-3 py-2 text-sm text-[var(--bv-text)]"
+                  />
+                  <input
+                    value={artist}
+                    onChange={(e) => setArtist(e.target.value)}
+                    placeholder="아티스트"
+                    className="rounded-xl border border-[var(--bv-border)] bg-[var(--bv-bg-elevated)] px-3 py-2 text-sm text-[var(--bv-text)]"
+                  />
+                </div>
+
+                <label className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-[var(--bv-border)] bg-[var(--bv-bg-elevated)] p-3 text-xs text-[var(--bv-text-muted)]">
+                  <input
+                    type="checkbox"
+                    checked={rightsConfirmed}
+                    onChange={(e) => setRightsConfirmed(e.target.checked)}
+                    className="mt-0.5 accent-[#9B6CFF]"
+                  />
+                  <span>
+                    업로드한 오디오를 리듬게임 분석 및 개인 채보 제작 용도로 사용할 권한이 있음을 확인합니다.
+                  </span>
+                </label>
+              </div>
+            </>
+          )}
+
+          {/* Shared Difficulty & Key Count Selection */}
+          <div className="grid gap-4 border-t border-[var(--bv-border)] pt-4 sm:grid-cols-2">
+            <div className="space-y-2">
+              <span className="text-xs font-semibold text-[var(--bv-text-muted)]">2. 키 개수</span>
+              <div className="flex gap-1.5">
+                {KEY_COUNT_OPTIONS.map((k) => (
+                  <button
+                    key={k}
+                    type="button"
+                    onClick={() => setKeyCount(k)}
+                    className={`flex-1 rounded-xl border py-2 font-display text-xs font-bold transition ${
+                      keyCount === k
+                        ? 'border-[var(--bv-secondary)] bg-[var(--bv-secondary-soft)] text-[var(--bv-secondary)]'
+                        : 'border-[var(--bv-border)] bg-[var(--bv-bg-elevated)] text-[var(--bv-text-muted)] hover:border-white/20'
                     }`}
                   >
-                    {meta.label}
+                    {k}K
                   </button>
-                );
-              })}
+                ))}
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <span className="text-xs font-semibold text-[var(--bv-text-muted)]">3. 난이도</span>
+              <div className="grid grid-cols-4 gap-1.5">
+                {(['easy', 'normal', 'hard', 'expert'] as DifficultyKey[]).map((d) => {
+                  const meta = DIFFICULTY_META[d];
+                  const active = difficulty === d;
+                  return (
+                    <button
+                      key={d}
+                      type="button"
+                      onClick={() => setDifficulty(d)}
+                      style={{
+                        borderColor: active ? meta.color : undefined,
+                        backgroundColor: active ? meta.bg : undefined,
+                        color: active ? meta.color : undefined,
+                      }}
+                      className={`rounded-xl border py-2 text-xs font-bold transition ${
+                        active
+                          ? ''
+                          : 'border-[var(--bv-border)] bg-[var(--bv-bg-elevated)] text-[var(--bv-text-muted)]'
+                      }`}
+                    >
+                      {meta.label}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           </div>
-        </div>
-
-        {/* Step 2: Audio File Upload & Signal Analysis */}
-        <div className="space-y-4">
-          <h3 className="text-sm font-bold text-[var(--bv-text)]">
-            2. 분석용 오디오 파일 업로드 (필수)
-          </h3>
-
-          <label className="flex cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed border-[var(--bv-border-strong)] bg-[var(--bv-primary-soft)]/35 px-4 py-7 text-center transition hover:bg-[var(--bv-primary-soft)]/55">
-            <FileAudio className="mb-2 h-8 w-8 text-[var(--bv-primary)]" />
-            <span className="text-sm font-semibold text-[var(--bv-text)]">
-              {audioFile ? audioFile.name : '오디오 파일 선택 (MP3, WAV, OGG, M4A, FLAC)'}
-            </span>
-            <span className="mt-1 text-xs text-[var(--bv-text-muted)]">
-              {audioFile
-                ? `${(audioFile.size / 1024 / 1024).toFixed(2)} MB`
-                : '브라우저에서 직접 BPM · 비트 · 구간 에너지를 추출합니다.'}
-            </span>
-            <input
-              type="file"
-              accept="audio/*"
-              className="hidden"
-              onChange={(e) => handleFilePick(e.target.files?.[0] ?? null)}
-            />
-          </label>
-
-          {analyzing && (
-            <div className="space-y-1.5 rounded-xl bg-black/30 p-3">
-              <div className="flex justify-between text-xs">
-                <span className="text-[var(--bv-text-muted)]">{progressLabel}</span>
-                <span className="font-display text-[var(--bv-secondary)]">{progress}%</span>
-              </div>
-              <ProgressBar value={progress} max={100} heightClass="h-1.5" />
-            </div>
-          )}
-
-          {analysis && (
-            <div className="space-y-3 rounded-2xl border border-[var(--bv-border)] bg-[var(--bv-bg-elevated)] p-4">
-              <div className="grid grid-cols-3 gap-2 text-center text-xs">
-                <div className="rounded-xl bg-black/25 p-2">
-                  <div className="text-[var(--bv-text-subtle)]">추정 BPM</div>
-                  <div className="font-display text-base font-bold text-[#00D9FF]">
-                    {analysis.estimatedBpm}
-                  </div>
-                </div>
-                <div className="rounded-xl bg-black/25 p-2">
-                  <div className="text-[var(--bv-text-subtle)]">곡 길이</div>
-                  <div className="font-display text-base font-bold text-[var(--bv-text)]">
-                    {formatTime(analysis.durationSec)}
-                  </div>
-                </div>
-                <div className="rounded-xl bg-black/25 p-2">
-                  <div className="text-[var(--bv-text-subtle)]">신뢰도</div>
-                  <div className="font-display text-base font-bold text-[#2DE0A0]">
-                    {Math.round(analysis.bpmConfidence * 100)}%
-                  </div>
-                </div>
-              </div>
-
-              <div>
-                <div className="mb-1 flex justify-between text-[10px] text-[var(--bv-text-subtle)]">
-                  <span>음악 에너지 파형 ({analysis.sections.length}개 구간 감지)</span>
-                  <span>온셋 {analysis.onsets.length}개</span>
-                </div>
-                <div className="flex h-12 items-end gap-[2px] rounded-xl bg-black/30 p-2">
-                  {analysis.energyEnvelope.map((val, idx) => (
-                    <div
-                      key={idx}
-                      className="flex-1 rounded-t-sm"
-                      style={{
-                        height: `${Math.max(10, Math.round(val * 100))}%`,
-                        background:
-                          val > 0.78 ? '#FF4F7D' : val > 0.55 ? '#9B6CFF' : '#00D9FF',
-                        opacity: 0.75 + val * 0.25,
-                      }}
-                    />
-                  ))}
-                </div>
-              </div>
-            </div>
-          )}
-
-          <label className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-[var(--bv-border)] bg-[var(--bv-bg-elevated)] p-3 text-xs text-[var(--bv-text-muted)]">
-            <input
-              type="checkbox"
-              checked={rightsConfirmed}
-              onChange={(e) => setRightsConfirmed(e.target.checked)}
-              className="mt-0.5 accent-[#9B6CFF]"
-            />
-            <span>
-              업로드한 오디오를 리듬게임 분석 및 개인 채보 제작 용도로 사용할 권한이 있음을 확인합니다.
-            </span>
-          </label>
 
           {generating && (
             <div className="space-y-2 rounded-xl border border-[#9B6CFF]/40 bg-[#9B6CFF]/10 p-3.5 text-xs">
@@ -631,32 +872,119 @@ export function AiGeneratorPanel({
 
           <div className="flex flex-col gap-2 sm:flex-row">
             <Button
+              size="lg"
               className="flex-1"
               loading={generating}
-              disabled={!geminiReady || !analysis || !rightsConfirmed}
-              title={
-                !geminiReady
-                  ? '서버에 GEMINI_API_KEY가 설정되지 않았습니다'
-                  : undefined
-              }
+              disabled={inputMode === 'youtube' ? !canGenerateYoutube : !canGenerateAudio}
               icon={<Sparkles className="h-4 w-4" />}
               onClick={handleGenerateGemini}
             >
               {geminiReady ? 'Gemini AI 채보 생성' : 'Gemini AI (키 미설정)'}
             </Button>
-            <Button
-              variant="secondary"
-              disabled={!analysis}
-              icon={<Wand2 className="h-4 w-4" />}
-              onClick={handleGenerateLocalDsp}
-            >
-              로컬 DSP 생성 (베타)
-            </Button>
+            {inputMode === 'audio' && (
+              <Button
+                size="lg"
+                variant="secondary"
+                disabled={!analysis}
+                icon={<Wand2 className="h-4 w-4" />}
+                onClick={handleGenerateLocalDsp}
+              >
+                로컬 DSP (베타)
+              </Button>
+            )}
           </div>
+        </div>
+
+        {/* Right: Live YouTube Preview OR Audio Waveform Analysis (5 cols) */}
+        <div className="flex flex-col justify-between gap-4 rounded-2xl border border-[var(--bv-border)] bg-[var(--bv-bg-elevated)] p-4 lg:col-span-5">
+          {inputMode === 'youtube' ? (
+            <div className="space-y-3">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-bold text-[var(--bv-text)]">영상 미리보기</span>
+                <span className="text-[11px] text-[var(--bv-text-subtle)]">
+                  {youtubeId ? '영상 재생하며 박자 탭 가능' : '링크를 넣으면 여기에 표시됩니다'}
+                </span>
+              </div>
+              {youtubeId ? (
+                <YouTubeDurationPreview
+                  videoId={youtubeId}
+                  onDurationDetected={(sec) => {
+                    setYtDurationSec(sec);
+                    setYtDurationDetected(true);
+                  }}
+                />
+              ) : (
+                <div className="flex aspect-video flex-col items-center justify-center rounded-2xl border border-dashed border-white/15 bg-black/30 p-6 text-center text-xs text-[var(--bv-text-muted)]">
+                  <Youtube className="mb-2 h-10 w-10 text-[#FF4F7D]/60" />
+                  <p className="font-semibold text-[var(--bv-text)]">YouTube 링크를 붙여넣어 주세요</p>
+                  <p className="mt-1 text-[11px] text-[var(--bv-text-subtle)]">
+                    영상 제목, 썸네일, 전체 길이가 자동으로 불러와집니다.
+                  </p>
+                </div>
+              )}
+              <div className="rounded-xl bg-black/25 p-3 text-[11px] leading-relaxed text-[var(--bv-text-muted)]">
+                <strong className="text-[var(--bv-secondary)]">간편 모드 안내:</strong> MP3 파일 없이도
+                YouTube 영상 길이와 곡 정보를 바탕으로 Gemini AI가 원곡 전체 구간 채보를 생성합니다.
+                더 정밀한 파형 싱크가 필요할 때만 상단의 <strong>오디오 파일 정밀 분석</strong> 탭을 이용하세요.
+              </div>
+            </div>
+          ) : analysis ? (
+            <div className="space-y-3">
+              <div className="text-xs font-bold text-[var(--bv-text)]">오디오 정밀 분석 결과</div>
+              <div className="grid grid-cols-3 gap-2 text-center text-xs">
+                <div className="rounded-xl bg-black/25 p-2.5">
+                  <div className="text-[var(--bv-text-subtle)]">추정 BPM</div>
+                  <div className="font-display text-base font-bold text-[#00D9FF]">
+                    {analysis.estimatedBpm}
+                  </div>
+                </div>
+                <div className="rounded-xl bg-black/25 p-2.5">
+                  <div className="text-[var(--bv-text-subtle)]">곡 길이</div>
+                  <div className="font-display text-base font-bold text-[var(--bv-text)]">
+                    {formatTime(analysis.durationSec)}
+                  </div>
+                </div>
+                <div className="rounded-xl bg-black/25 p-2.5">
+                  <div className="text-[var(--bv-text-subtle)]">신뢰도</div>
+                  <div className="font-display text-base font-bold text-[#2DE0A0]">
+                    {Math.round(analysis.bpmConfidence * 100)}%
+                  </div>
+                </div>
+              </div>
+              <div>
+                <div className="mb-1 flex justify-between text-[10px] text-[var(--bv-text-subtle)]">
+                  <span>에너지 파형 ({analysis.sections.length}개 구간)</span>
+                  <span>온셋 {analysis.onsets.length}개</span>
+                </div>
+                <div className="flex h-20 items-end gap-[2px] rounded-xl bg-black/30 p-2">
+                  {analysis.energyEnvelope.map((val, idx) => (
+                    <div
+                      key={idx}
+                      className="flex-1 rounded-t-sm"
+                      style={{
+                        height: `${Math.max(10, Math.round(val * 100))}%`,
+                        background:
+                          val > 0.78 ? '#FF4F7D' : val > 0.55 ? '#9B6CFF' : '#00D9FF',
+                        opacity: 0.75 + val * 0.25,
+                      }}
+                    />
+                  ))}
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div className="flex h-full min-h-[200px] flex-col items-center justify-center rounded-2xl border border-dashed border-white/15 bg-black/25 p-6 text-center text-xs text-[var(--bv-text-muted)]">
+              <FileAudio className="mb-2 h-9 w-9 text-[var(--bv-primary)]/60" />
+              <p className="font-semibold text-[var(--bv-text)]">오디오 파일을 올리면 파형이 표시됩니다</p>
+              <p className="mt-1 text-[11px] text-[var(--bv-text-subtle)]">
+                실제 킥·스네어·하이햇 타이밍을 분석해 채보에 반영합니다.
+              </p>
+            </div>
+          )}
         </div>
       </div>
 
-      {/* Step 3: Result, Mini Preview & Quality Validation Report */}
+      {/* Result Preview & Actions */}
       {result && (
         <div className="bv-panel space-y-5 p-6">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--bv-border)] pb-4">
@@ -672,7 +1000,9 @@ export function AiGeneratorPanel({
                   </Badge>
                 )}
                 <DifficultyBadge difficulty={result.metadata.difficulty} />
-                <span className="font-display text-xs text-[var(--bv-text-muted)]">{keyCount}K</span>
+                <span className="font-display text-xs text-[var(--bv-text-muted)]">
+                  {keyCount}K · {result.metadata.bpm} BPM
+                </span>
               </div>
               <h3 className="text-lg font-extrabold text-[var(--bv-text)]">
                 {result.metadata.title} — {result.metadata.artist}
@@ -729,23 +1059,6 @@ export function AiGeneratorPanel({
             </div>
           </div>
 
-          <div className="grid gap-3 text-xs md:grid-cols-3">
-            <div className="rounded-xl bg-[var(--bv-bg-elevated)] p-3.5">
-              <span className="font-semibold text-[var(--bv-secondary)]">분위기 분석</span>
-              <p className="mt-1 text-[var(--bv-text-muted)]">{result.musicalAnalysis.mood}</p>
-            </div>
-            <div className="rounded-xl bg-[var(--bv-bg-elevated)] p-3.5">
-              <span className="font-semibold text-[var(--bv-primary)]">드럼/리듬 특성</span>
-              <p className="mt-1 text-[var(--bv-text-muted)]">{result.musicalAnalysis.drumCharacter}</p>
-            </div>
-            <div className="rounded-xl bg-[var(--bv-bg-elevated)] p-3.5">
-              <span className="font-semibold text-[#FF70C5]">멜로디 변화</span>
-              <p className="mt-1 text-[var(--bv-text-muted)]">
-                {result.musicalAnalysis.melodyShiftSummary}
-              </p>
-            </div>
-          </div>
-
           {result.warnings.length > 0 && (
             <div className="space-y-1 rounded-xl border border-[#FFBE3B]/35 bg-[#FFBE3B]/8 p-3 text-xs text-[#FFD166]">
               {result.warnings.map((w, i) => (
@@ -753,14 +1066,6 @@ export function AiGeneratorPanel({
                   <Wrench className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                   <span>{w}</span>
                 </div>
-              ))}
-            </div>
-          )}
-
-          {result.validation.warnings.length > 0 && (
-            <div className="max-h-28 space-y-1 overflow-y-auto rounded-xl bg-black/25 p-3 text-[11px] text-[var(--bv-text-muted)]">
-              {result.validation.warnings.slice(0, 8).map((w, i) => (
-                <div key={i}>• {w.message}</div>
               ))}
             </div>
           )}

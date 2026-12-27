@@ -4,6 +4,7 @@ import { extractYouTubeId } from '../server/youtubeService.js';
 import {
   ensureFullSongCoverage,
   extractSuggestedModelFromError,
+  generateChartFromYouTubeWithGemini,
   generateChartWithGemini,
   normalizeAudioMimeType,
   planSongChunks,
@@ -427,5 +428,96 @@ describe('server shared modules', () => {
       if (prevKey === undefined) delete process.env.SUPABASE_SERVICE_ROLE_KEY;
       else process.env.SUPABASE_SERVICE_ROLE_KEY = prevKey;
     }
+  });
+
+  it('generates a full-length Gemini chart directly from YouTube URL without MP3 upload', async () => {
+    let calls = 0;
+    const mockFetch = async () => {
+      calls += 1;
+      if (calls === 1) {
+        // Stage 1: blueprint (BPM + section map)
+        return new Response(
+          JSON.stringify({
+            candidates: [
+              {
+                content: {
+                  parts: [
+                    {
+                      text: JSON.stringify({
+                        bpm: 136,
+                        timeSignature: '4/4',
+                        mood: '폭발적인 일렉트로 힙합',
+                        drumCharacter: '강렬한 4박 킥과 스네어',
+                        melodyShiftSummary: '후렴구에서 에너지 급상승',
+                        styleSummary: 'YouTube 링크 기반 풀트랙 4K 채보',
+                        sections: [
+                          { name: 'intro', startSec: 0, endSec: 20, energy: 0.45, mood: '도입' },
+                          { name: 'verse', startSec: 20, endSec: 70, energy: 0.65, mood: '벌스' },
+                          { name: 'climax', startSec: 70, endSec: 135, energy: 0.92, mood: '클라이맥스' },
+                          { name: 'outro', startSec: 135, endSec: 180, energy: 0.55, mood: '마무리' },
+                        ],
+                      }),
+                    },
+                  ],
+                },
+              },
+            ],
+          }),
+          { status: 200 }
+        );
+      }
+
+      // Stage 2+: chunk note generation
+      const bodyPayload =
+        calls === 2
+          ? {
+              metadata: {
+                title: 'Bang Bang Bang',
+                artist: 'BigBang',
+                bpm: 136,
+                durationSec: 180,
+                difficulty: 'normal',
+                timeSignature: '4/4',
+                styleSummary: 'YouTube AI Chart',
+              },
+              musicalAnalysis: {
+                mood: 'energetic',
+                drumCharacter: 'kick',
+                melodyShiftSummary: 'chorus',
+                climaxRangeMs: [70000, 135000],
+              },
+              notes: [
+                { lane: 0, timeMs: 1200, durationMs: 0, type: 'tap' },
+                { lane: 2, timeMs: 1640, durationMs: 0, type: 'tap' },
+              ],
+            }
+          : { notes: [] };
+
+      return new Response(
+        JSON.stringify({
+          candidates: [{ content: { parts: [{ text: JSON.stringify(bodyPayload) }] } }],
+        }),
+        { status: 200 }
+      );
+    };
+
+    const res = await generateChartFromYouTubeWithGemini(
+      {
+        mode: 'youtube_url',
+        title: 'Bang Bang Bang',
+        artist: 'BigBang',
+        youtubeUrl: 'https://youtu.be/2ips2mM7Zqw',
+        durationSec: 180,
+        keyCount: 4,
+        difficulty: 'normal',
+      },
+      { geminiApiKey: 'test-key', geminiModel: 'gemini-3.5-flash-lite' },
+      mockFetch as unknown as typeof fetch
+    );
+
+    expect(res.metadata.bpm).toBe(136);
+    expect(res.metadata.durationSec).toBe(180);
+    expect(res.notes.length).toBeGreaterThan(200);
+    expect(res.notes[res.notes.length - 1].timeMs).toBeGreaterThan(170_000);
   });
 });
