@@ -19,7 +19,8 @@ import {
 } from '../lib/localStore';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import { calculateAccuracy, calculateGrade, calculateScore, isChartCleared } from '../engine/scoring';
-import { uid } from '../lib/utils';
+import { generateCoverDataUrl, uid } from '../lib/utils';
+import { resolveThumbnailUrl } from '../lib/youtube';
 import type { Chart, ChartNote, DifficultyKey, JudgementCounts, KeyCount, PlayResult } from '../types/game';
 import type { ChartVersionItem, CommentItem, RankingEntry, UserProfile } from '../types/database';
 
@@ -30,16 +31,25 @@ function mapDbChartRow(row: Record<string, unknown>, notes: ChartNote[] = []): C
   const rawCreator = Array.isArray(row.profiles) ? row.profiles[0] : row.profiles;
   const songRow = ((rawSong ?? {}) as Record<string, unknown>);
   const creatorRow = ((rawCreator ?? {}) as Record<string, unknown>);
+  const title = String(row.title ?? songRow.title ?? 'Untitled');
+  const youtubeUrl = (row.youtube_url ?? songRow.youtube_url) as string | undefined;
+  const youtubeId = (row.youtube_id ?? songRow.youtube_id) as string | undefined;
+  const resolvedThumb =
+    resolveThumbnailUrl(
+      (row.thumbnail_url ?? songRow.cover_url) as string | undefined,
+      youtubeId || youtubeUrl
+    ) || generateCoverDataUrl(title, '#9B6CFF', '#00D9FF');
+
   return {
     id: String(row.id),
     songId: String(row.song_id),
     song: {
       id: String(songRow.id ?? row.song_id),
-      title: String(songRow.title ?? row.title ?? 'Untitled'),
+      title: String(songRow.title ?? title),
       artist: String(songRow.artist ?? 'Unknown'),
-      coverUrl: String(songRow.cover_url ?? row.thumbnail_url ?? ''),
-      youtubeUrl: (songRow.youtube_url ?? row.youtube_url) as string | undefined,
-      youtubeId: (songRow.youtube_id ?? row.youtube_id) as string | undefined,
+      coverUrl: resolvedThumb,
+      youtubeUrl,
+      youtubeId,
       durationSec: Number(songRow.duration_sec ?? Number(row.end_time_sec ?? 60) - Number(row.start_time_sec ?? 0)),
       bpm: Number(songRow.bpm ?? row.bpm ?? 120),
       tags: Array.isArray(songRow.tags) ? (songRow.tags as string[]) : [],
@@ -48,7 +58,7 @@ function mapDbChartRow(row: Record<string, unknown>, notes: ChartNote[] = []): C
     creatorId: String(row.creator_id),
     creatorName: String(creatorRow.username ?? 'Creator'),
     creatorAvatarUrl: (creatorRow.avatar_url as string | undefined) ?? undefined,
-    title: String(row.title),
+    title,
     description: String(row.description ?? ''),
     difficulty: (row.difficulty as DifficultyKey) ?? 'normal',
     levelRating: Number(row.level_rating ?? 5),
@@ -59,9 +69,9 @@ function mapDbChartRow(row: Record<string, unknown>, notes: ChartNote[] = []): C
     source: (row.source as Chart['source']) ?? 'manual',
     visibility: (row.visibility as Chart['visibility']) ?? 'public',
     version: Number(row.version ?? 1),
-    thumbnailUrl: String(row.thumbnail_url ?? songRow.cover_url ?? ''),
-    youtubeUrl: (row.youtube_url ?? songRow.youtube_url) as string | undefined,
-    youtubeId: (row.youtube_id ?? songRow.youtube_id) as string | undefined,
+    thumbnailUrl: resolvedThumb,
+    youtubeUrl,
+    youtubeId,
     tags: Array.isArray(row.tags) ? (row.tags as string[]) : [],
     notes,
     noteCount: Number(row.note_count ?? notes.length),
@@ -155,6 +165,9 @@ export async function publishChartToSupabase(
     throw new Error('커뮤니티 게시는 Supabase 연결 및 로그인 후 이용할 수 있습니다.');
   }
 
+  const normalizedThumbnail =
+    resolveThumbnailUrl(chart.thumbnailUrl, chart.youtubeId || chart.youtubeUrl) || null;
+
   // Update existing published UUID chart with version snapshot
   if (UUID_RE.test(chart.id)) {
     const nextVersion = (chart.version || 1) + 1;
@@ -170,7 +183,7 @@ export async function publishChartToSupabase(
         start_time_sec: chart.startTimeSec,
         end_time_sec: chart.endTimeSec,
         visibility: chart.visibility,
-        thumbnail_url: chart.thumbnailUrl,
+        thumbnail_url: normalizedThumbnail,
         youtube_url: chart.youtubeUrl ?? null,
         youtube_id: chart.youtubeId ?? null,
         tags: chart.tags,
@@ -216,7 +229,7 @@ export async function publishChartToSupabase(
     .insert({
       title: chart.song?.title || chart.title,
       artist: chart.song?.artist || 'Unknown Artist',
-      cover_url: chart.thumbnailUrl || null,
+      cover_url: normalizedThumbnail,
       youtube_url: chart.youtubeUrl || null,
       youtube_id: chart.youtubeId || null,
       duration_sec: Math.max(5, chart.endTimeSec - chart.startTimeSec),
@@ -244,7 +257,7 @@ export async function publishChartToSupabase(
       source: chart.source === 'builtin' ? 'manual' : chart.source,
       visibility: chart.visibility,
       version: 1,
-      thumbnail_url: chart.thumbnailUrl || null,
+      thumbnail_url: normalizedThumbnail,
       youtube_url: chart.youtubeUrl || null,
       youtube_id: chart.youtubeId || null,
       tags: chart.tags,
@@ -349,44 +362,44 @@ export async function recordPlayResult(params: {
       const server = data as Record<string, unknown>;
       const prevBest = server.previousBestScore === null ? null : Number(server.previousBestScore);
       const serverScore = Number(server.score ?? score);
-      return {
-        result: {
-          id: String(server.id ?? uid('play')),
-          chartId: chart.id,
-          songId: chart.songId,
-          chartTitle: chart.title,
-          artist: chart.song?.artist || 'BEATVERSE',
-          difficulty: chart.difficulty,
-          keyCount: chart.keyCount,
-          score: serverScore,
-          maxScore: 1_000_000,
-          accuracy: Number(server.accuracy ?? accuracy),
-          grade: (server.grade as PlayResult['grade']) ?? grade,
-          maxCombo,
-          totalJudgements,
-          counts,
-          cleared: Boolean(server.cleared ?? cleared),
-          fullCombo: Boolean(server.fullCombo ?? fullCombo),
-          allPerfect,
-          durationPlayedSec,
-          source: chart.source,
-          xpEarned: Number(server.xpEarned ?? 0),
-          xpBreakdown: [{ label: '서버 검증 경험치 합계', amount: Number(server.xpEarned ?? 0) }],
-          previousBestScore: prevBest,
-          isNewBest: prevBest === null || serverScore > prevBest,
-          levelBefore: Number(server.levelBefore ?? 1),
-          levelAfter: Number(server.levelAfter ?? 1),
-          unlockedSkins: Array.isArray(server.unlockedSkins) ? (server.unlockedSkins as string[]) : [],
-          unlockedAchievements: Array.isArray(server.unlockedAchievements)
-            ? (server.unlockedAchievements as string[])
-            : [],
-          verifiedByServer: true,
-          avgAbsErrorMs: timingStats?.avgAbsErrorMs,
-          fastCount: timingStats?.fastCount,
-          lateCount: timingStats?.lateCount,
-          playedAt: new Date().toISOString(),
-        },
+      const result: PlayResult = {
+        id: String(server.id ?? uid('play')),
+        chartId: chart.id,
+        songId: chart.songId,
+        chartTitle: chart.title,
+        artist: chart.song?.artist || 'BEATVERSE',
+        difficulty: chart.difficulty,
+        keyCount: chart.keyCount,
+        score: serverScore,
+        maxScore: 1_000_000,
+        accuracy: Number(server.accuracy ?? accuracy),
+        grade: (server.grade as PlayResult['grade']) ?? grade,
+        maxCombo,
+        totalJudgements,
+        counts,
+        cleared: Boolean(server.cleared ?? cleared),
+        fullCombo: Boolean(server.fullCombo ?? fullCombo),
+        allPerfect,
+        durationPlayedSec,
+        source: chart.source,
+        xpEarned: Number(server.xpEarned ?? 0),
+        xpBreakdown: [{ label: '서버 검증 경험치 합계', amount: Number(server.xpEarned ?? 0) }],
+        previousBestScore: prevBest,
+        isNewBest: prevBest === null || serverScore > prevBest,
+        levelBefore: Number(server.levelBefore ?? 1),
+        levelAfter: Number(server.levelAfter ?? 1),
+        unlockedSkins: Array.isArray(server.unlockedSkins) ? (server.unlockedSkins as string[]) : [],
+        unlockedAchievements: Array.isArray(server.unlockedAchievements)
+          ? (server.unlockedAchievements as string[])
+          : [],
+        verifiedByServer: true,
+        avgAbsErrorMs: timingStats?.avgAbsErrorMs,
+        fastCount: timingStats?.fastCount,
+        lateCount: timingStats?.lateCount,
+        playedAt: new Date().toISOString(),
       };
+      appendLocalRecord(result);
+      return { result };
     }
   }
 
@@ -494,6 +507,80 @@ export async function recordPlayResult(params: {
   appendLocalRecord(provisional);
 
   return { result: provisional, newLocalXp: afterXp, newLocalAchievements: mergedAch };
+}
+
+export async function fetchRecentPlayRecords(
+  userId: string | null,
+  charts: Chart[] = []
+): Promise<PlayResult[]> {
+  const local = loadLocalRecords();
+  if (!isSupabaseConfigured || !supabase || !userId) {
+    return local;
+  }
+
+  try {
+    const { data, error } = await supabase
+      .from('play_records')
+      .select('*')
+      .eq('user_id', userId)
+      .order('played_at', { ascending: false })
+      .limit(40);
+
+    if (error || !data) return local;
+
+    const chartMap = new Map<string, Chart>();
+    for (const c of BUILTIN_CHARTS) chartMap.set(c.id, c);
+    for (const c of charts) chartMap.set(c.id, c);
+
+    const remote: PlayResult[] = data.map((r: Record<string, unknown>) => {
+      const cid = String(r.chart_id);
+      const matched = chartMap.get(cid);
+      const perfect = Number(r.perfect_count ?? 0);
+      const good = Number(r.good_count ?? 0);
+      const offbeat = Number(r.offbeat_count ?? 0);
+      const miss = Number(r.miss_count ?? 0);
+      const total = perfect + good + offbeat + miss;
+      const fc = Boolean(r.full_combo);
+      return {
+        id: String(r.id),
+        chartId: cid,
+        songId: String(r.song_id ?? matched?.songId ?? cid),
+        chartTitle: matched?.title ?? '플레이한 맵',
+        artist: matched?.song?.artist ?? matched?.creatorName ?? 'BEATVERSE',
+        difficulty: (r.difficulty as DifficultyKey) ?? 'normal',
+        keyCount: (Number(r.key_count ?? 4) as KeyCount) || 4,
+        score: Number(r.score ?? 0),
+        maxScore: 1_000_000,
+        accuracy: Number(r.accuracy ?? 0),
+        grade: (r.grade as PlayResult['grade']) ?? 'C',
+        maxCombo: Number(r.max_combo ?? 0),
+        totalJudgements: total,
+        counts: { PERFECT: perfect, GOOD: good, OFFBEAT: offbeat, MISS: miss },
+        cleared: Boolean(r.cleared),
+        fullCombo: fc,
+        allPerfect: fc && good === 0 && offbeat === 0 && total > 0,
+        durationPlayedSec: Number(r.duration_played_sec ?? 0),
+        source: (r.source as Chart['source']) ?? 'manual',
+        xpEarned: Number(r.xp_earned ?? 0),
+        xpBreakdown: [],
+        previousBestScore: null,
+        isNewBest: false,
+        levelBefore: 1,
+        levelAfter: 1,
+        unlockedSkins: [],
+        unlockedAchievements: [],
+        verifiedByServer: true,
+        playedAt: String(r.played_at ?? new Date().toISOString()),
+      };
+    });
+
+    const seen = new Set(remote.map((r) => r.id));
+    const merged = [...remote, ...local.filter((l) => !seen.has(l.id))];
+    merged.sort((a, b) => new Date(b.playedAt).getTime() - new Date(a.playedAt).getTime());
+    return merged.slice(0, 60);
+  } catch {
+    return local;
+  }
 }
 
 export async function toggleChartLike(chartId: string, userId: string | null): Promise<boolean> {

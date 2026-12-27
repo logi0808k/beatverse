@@ -1,7 +1,8 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { CheckCircle2, Globe, Lock, ShieldAlert, Upload } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { validateAndRepairChart } from '../../lib/chartValidator';
+import { resolveThumbnailUrl } from '../../lib/youtube';
 import type { Chart, Visibility } from '../../types/game';
 import { Button } from '../ui/Button';
 import { DifficultyBadge } from '../ui/Badge';
@@ -39,6 +40,25 @@ export function PublishModal({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  useEffect(() => {
+    if (!open) return;
+    setTitle(chart.title);
+    setDescription(chart.description);
+    setVisibility(chart.visibility);
+    setLevelRating(chart.levelRating);
+    setThumbnailUrl(
+      resolveThumbnailUrl(chart.thumbnailUrl, chart.youtubeId || chart.youtubeUrl) ||
+        chart.thumbnailUrl
+    );
+    setVersionSummary(chart.version > 1 ? '패턴 및 싱크 개선' : '최초 게시');
+    setError(null);
+  }, [open, chart]);
+
+  const resolvedPreviewUrl = resolveThumbnailUrl(
+    thumbnailUrl,
+    chart.youtubeId || chart.youtubeUrl
+  );
+
   const check = validateAndRepairChart(
     chart.notes,
     {
@@ -51,6 +71,7 @@ export function PublishModal({
   );
 
   const handleConfirm = async () => {
+    if (submitting) return;
     setError(null);
     if (!title.trim()) {
       setError('맵 제목을 입력해 주세요.');
@@ -67,7 +88,7 @@ export function PublishModal({
         description: description.trim(),
         visibility,
         levelRating,
-        thumbnailUrl: thumbnailUrl.trim(),
+        thumbnailUrl: resolvedPreviewUrl || thumbnailUrl.trim(),
         versionSummary: versionSummary.trim() || '업데이트',
       });
       onClose();
@@ -184,12 +205,24 @@ export function PublishModal({
           </div>
 
           <label className="block space-y-1">
-            <span className="text-[var(--bv-text-muted)]">썸네일 URL</span>
+            <span className="text-[var(--bv-text-muted)]">
+              썸네일 URL (이미지 주소 또는 YouTube 링크 입력 시 자동 변환)
+            </span>
             <input
               value={thumbnailUrl}
               onChange={(e) => setThumbnailUrl(e.target.value)}
+              placeholder="https://i.ytimg.com/... 또는 https://youtu.be/..."
               className="w-full rounded-xl border border-[var(--bv-border)] bg-[var(--bv-bg-elevated)] px-3 py-2 text-sm text-[var(--bv-text)] outline-none focus:border-[var(--bv-primary)]"
             />
+            {resolvedPreviewUrl && (
+              <div className="mt-2 overflow-hidden rounded-xl border border-[var(--bv-border)] bg-black/40">
+                <img
+                  src={resolvedPreviewUrl}
+                  alt="썸네일 미리보기"
+                  className="h-28 w-full object-cover"
+                />
+              </div>
+            )}
           </label>
 
           <div className="space-y-1.5">

@@ -22,7 +22,7 @@ import { SKIN_CATEGORIES, SKINS } from '../lib/skins';
 import { fetchCreatorProfile } from '../services/repository';
 import { formatNumber } from '../lib/utils';
 import type { UserProfile } from '../types/database';
-import type { Chart, DifficultyKey, SkinCategory } from '../types/game';
+import type { Chart, DifficultyKey, PlayResult, SkinCategory } from '../types/game';
 import { SkinPreview } from '../components/profile/SkinPreview';
 import { Button } from '../components/ui/Button';
 import { Card } from '../components/ui/Card';
@@ -32,12 +32,14 @@ import { ProgressBar } from '../components/ui/ProgressBar';
 export function ProfilePage({
   charts,
   favoriteIds,
+  recentRecords,
   viewingCreatorId,
   onClearCreatorView,
   onSelectChart,
 }: {
   charts: Chart[];
   favoriteIds: string[];
+  recentRecords?: PlayResult[];
   viewingCreatorId?: string | null;
   onClearCreatorView?: () => void;
   onSelectChart: (c: Chart) => void;
@@ -103,9 +105,9 @@ export function ProfilePage({
 
   const favoriteCharts = charts.filter((c) => favoriteIds.includes(c.id));
 
-  // Difficulty-by-difficulty record breakdown from local/recent history
+  // Difficulty-by-difficulty record breakdown from cloud + local history
   const difficultyStats = useMemo(() => {
-    const records = loadLocalRecords();
+    const records = recentRecords && recentRecords.length > 0 ? recentRecords : loadLocalRecords();
     return (['easy', 'normal', 'hard', 'expert'] as DifficultyKey[]).map((d) => {
       const list = records.filter((r) => r.difficulty === d);
       const clears = list.filter((r) => r.cleared).length;
@@ -114,7 +116,7 @@ export function ProfilePage({
         list.length > 0 ? list.reduce((s, r) => s + r.accuracy, 0) / list.length : 0;
       return { difficulty: d, plays: list.length, clears, best, avg };
     });
-  }, []);
+  }, [recentRecords]);
 
   const equipSkin = async (skinId: string) => {
     const skin = SKINS.find((s) => s.id === skinId);

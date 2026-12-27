@@ -188,9 +188,17 @@ export function HomePage({
         {/* My Info Card */}
         <Card className="flex flex-col justify-between p-6">
           <div className="flex items-center gap-4">
-            <div className="bv-gradient-bg flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl text-xl font-black text-white shadow-[var(--bv-glow-primary)]">
-              {profile.username.slice(0, 1).toUpperCase()}
-            </div>
+            {profile.avatarUrl ? (
+              <img
+                src={profile.avatarUrl}
+                alt={profile.username}
+                className="h-14 w-14 shrink-0 rounded-2xl border border-[var(--bv-border-strong)] object-cover shadow-[var(--bv-glow-primary)]"
+              />
+            ) : (
+              <div className="bv-gradient-bg flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl text-xl font-black text-white shadow-[var(--bv-glow-primary)]">
+                {profile.username.slice(0, 1).toUpperCase()}
+              </div>
+            )}
             <div className="min-w-0 flex-1">
               <div className="truncate text-lg font-extrabold text-[var(--bv-text)]">
                 {profile.username}
@@ -283,29 +291,37 @@ export function HomePage({
           </Card>
         ) : (
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            {recentUnique.map((rec) => (
-              <Card key={rec.id} className="space-y-2 p-4">
-                <div className="flex items-center justify-between">
-                  <DifficultyBadge difficulty={rec.difficulty} />
-                  <span className="font-display text-sm font-black text-[var(--bv-secondary)]">
-                    {rec.grade}
-                  </span>
-                </div>
-                <div className="truncate text-sm font-bold text-[var(--bv-text)]">
-                  {rec.chartTitle}
-                </div>
-                <div className="flex justify-between text-xs text-[var(--bv-text-muted)]">
-                  <span className="font-display text-[var(--bv-text)]">
-                    {formatNumber(rec.score)}
-                  </span>
-                  <span>콤보 {rec.maxCombo}</span>
-                </div>
-                <div className="flex justify-between text-[10px] text-[var(--bv-text-subtle)]">
-                  <span>정확도 {rec.accuracy.toFixed(1)}%</span>
-                  <span>{formatRelativeDate(rec.playedAt)}</span>
-                </div>
-              </Card>
-            ))}
+            {recentUnique.map((rec) => {
+              const matchedChart = charts.find((c) => c.id === rec.chartId);
+              return (
+                <Card
+                  key={rec.id}
+                  hoverable={Boolean(matchedChart)}
+                  onClick={() => matchedChart && onSelectChart(matchedChart)}
+                  className="space-y-2 p-4"
+                >
+                  <div className="flex items-center justify-between">
+                    <DifficultyBadge difficulty={rec.difficulty} />
+                    <span className="font-display text-sm font-black text-[var(--bv-secondary)]">
+                      {rec.grade}
+                    </span>
+                  </div>
+                  <div className="truncate text-sm font-bold text-[var(--bv-text)]">
+                    {matchedChart?.title ?? rec.chartTitle}
+                  </div>
+                  <div className="flex justify-between text-xs text-[var(--bv-text-muted)]">
+                    <span className="font-display text-[var(--bv-text)]">
+                      {formatNumber(rec.score)}
+                    </span>
+                    <span>콤보 {rec.maxCombo}</span>
+                  </div>
+                  <div className="flex justify-between text-[10px] text-[var(--bv-text-subtle)]">
+                    <span>정확도 {rec.accuracy.toFixed(1)}%</span>
+                    <span>{formatRelativeDate(rec.playedAt)}</span>
+                  </div>
+                </Card>
+              );
+            })}
           </div>
         )}
       </section>

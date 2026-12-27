@@ -47,6 +47,36 @@ export function getYouTubeThumbnailUrl(videoId: string, quality: 'hq' | 'mq' | '
   return `https://i.ytimg.com/vi/${videoId}/${map[quality]}`;
 }
 
+/**
+ * Normalizes a thumbnail URL. If the user pasted a YouTube watch/short/embed link
+ * instead of an image URL, automatically converts it into the real YouTube thumbnail image URL.
+ */
+export function resolveThumbnailUrl(
+  rawUrl?: string | null,
+  youtubeUrlOrId?: string | null
+): string {
+  const trimmed = String(rawUrl || '').trim();
+  if (trimmed) {
+    const ytFromThumb = extractYouTubeId(trimmed);
+    if (ytFromThumb) {
+      return getYouTubeThumbnailUrl(ytFromThumb, 'hq');
+    }
+    if (
+      /^https?:\/\/.+/i.test(trimmed) ||
+      trimmed.startsWith('data:image/') ||
+      trimmed.startsWith('/')
+    ) {
+      return trimmed;
+    }
+  }
+
+  const ytFallback = youtubeUrlOrId ? extractYouTubeId(String(youtubeUrlOrId)) : null;
+  if (ytFallback) {
+    return getYouTubeThumbnailUrl(ytFallback, 'hq');
+  }
+  return '';
+}
+
 export function buildYouTubeWatchUrl(videoId: string): string {
   return `https://www.youtube.com/watch?v=${videoId}`;
 }

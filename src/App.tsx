@@ -13,6 +13,7 @@ import { PvpSocketClient } from './lib/pvpClient';
 import {
   fetchAllPlayableCharts,
   fetchChartWithNotes,
+  fetchRecentPlayRecords,
   getUserLikesAndFavorites,
   recordPlayResult,
   toggleChartFavorite,
@@ -131,9 +132,13 @@ export default function App() {
     setCharts(res.charts);
     setFromSupabase(res.fromSupabase);
     if (res.error) pushToast('warning', '일부 데이터를 불러오지 못했습니다', res.error);
-    const lf = await getUserLikesAndFavorites(user?.id ?? null);
+    const [lf, recs] = await Promise.all([
+      getUserLikesAndFavorites(user?.id ?? null),
+      fetchRecentPlayRecords(user?.id ?? null, res.charts),
+    ]);
     setLikedIds(lf.likes);
     setFavoriteIds(lf.favorites);
+    setRecentRecords(recs);
     setLoading(false);
     return res.charts;
   }, [pushToast, user?.id]);
@@ -336,7 +341,13 @@ export default function App() {
           },
         });
         setPlayResult(saved.result);
-        setRecentRecords(loadLocalRecords());
+        setRecentRecords((prev) => [
+          saved.result,
+          ...prev.filter((r) => r.id !== saved.result.id),
+        ].slice(0, 60));
+        if (user?.id) {
+          fetchRecentPlayRecords(user.id, chartsRef.current).then(setRecentRecords).catch(() => {});
+        }
         if (saved.newLocalXp !== undefined && saved.newLocalAchievements) {
           updateLocalProfileState(saved.newLocalXp, saved.newLocalAchievements);
         } else {
@@ -371,7 +382,13 @@ export default function App() {
               lateCount: snap.lateCount,
             },
           });
-          setRecentRecords(loadLocalRecords());
+          setRecentRecords((prev) => [
+            saved.result,
+            ...prev.filter((r) => r.id !== saved.result.id),
+          ].slice(0, 60));
+          if (user?.id) {
+            fetchRecentPlayRecords(user.id, chartsRef.current).then(setRecentRecords).catch(() => {});
+          }
           if (saved.newLocalXp !== undefined && saved.newLocalAchievements) {
             updateLocalProfileState(saved.newLocalXp, saved.newLocalAchievements);
           } else {
@@ -531,6 +548,7 @@ export default function App() {
                 <ProfilePage
                   charts={charts}
                   favoriteIds={favoriteIds}
+                  recentRecords={recentRecords}
                   viewingCreatorId={viewingCreatorId}
                   onClearCreatorView={() => {
                     setViewingCreatorId(null);
