@@ -19,7 +19,28 @@ interface YTPlayerInstance {
   getCurrentTime: () => number;
   getPlayerState: () => number;
   setVolume: (volume: number) => void;
+  unloadModule?: (moduleName: string) => void;
+  setOption?: (moduleName: string, option: string, value: unknown) => void;
   destroy: () => void;
+}
+
+function disableYouTubeCaptions(player: YTPlayerInstance | null) {
+  if (!player) return;
+  try {
+    player.unloadModule?.('captions');
+  } catch {
+    // ignore
+  }
+  try {
+    player.unloadModule?.('cc');
+  } catch {
+    // ignore
+  }
+  try {
+    player.setOption?.('captions', 'track', {});
+  } catch {
+    // ignore
+  }
 }
 
 export const YouTubeBackground = forwardRef<
@@ -132,8 +153,11 @@ export const YouTubeBackground = forwardRef<
           videoId,
           playerVars: {
             autoplay: 0,
-            controls: 1, // Required YouTube branding & controls kept visible (ToS compliant)
-            modestbranding: 1,
+            controls: 0, // Official YouTube param: hides pause/resume title chrome while keeping YouTube branding visible
+            cc_load_policy: 0, // Disable closed captions during gameplay
+            iv_load_policy: 3, // Disable annotations
+            disablekb: 1, // Keep keyboard focus strictly on rhythm game
+            fs: 0,
             rel: 0,
             playsinline: 1,
             start: Math.max(0, Math.floor(startSec)),
@@ -145,10 +169,18 @@ export const YouTubeBackground = forwardRef<
               if (!active) return;
               readyRef.current = true;
               playerRef.current?.setVolume(Math.max(0, Math.min(100, Math.round(volume))));
+              disableYouTubeCaptions(playerRef.current);
               cbRef.current.onReady?.();
+            },
+            onApiChange: () => {
+              if (!active) return;
+              disableYouTubeCaptions(playerRef.current);
             },
             onStateChange: (ev: { data: number }) => {
               if (!active) return;
+              if (ev.data === 1) {
+                disableYouTubeCaptions(playerRef.current);
+              }
               cbRef.current.onStateChange?.(ev.data);
             },
             onError: (ev: { data: number }) => {

@@ -466,7 +466,7 @@ export function GamePlayView({
   const remainingSec = Math.max(0, (hud.durationMs - hud.timeMs) / 1000);
 
   return (
-    <div className="fixed inset-0 z-50 flex flex-col overflow-hidden bg-[#0B0B12] select-none">
+    <div className="fixed inset-0 z-50 overflow-hidden bg-[#0B0B12] select-none">
       {/* Background layer */}
       {hasYouTube && chart.youtubeId ? (
         <YouTubeBackground
@@ -506,165 +506,193 @@ export function GamePlayView({
         </div>
       )}
 
-      {/* Top progress bar */}
-      <div className="relative z-20 h-1 w-full bg-white/10">
-        <div
-          className="bv-gradient-bg h-full transition-all duration-100"
-          style={{ width: `${Math.min(100, Math.round(hud.progressRatio * 1000) / 10)}%` }}
-        />
-      </div>
-
-      {/* Minimal Gameplay HUD Header */}
-      <div className="relative z-20 flex items-center justify-between gap-4 px-4 py-3 sm:px-6">
-        <div className="min-w-0">
-          <div className="flex items-center gap-2">
-            <h1 className="truncate text-sm font-bold text-white sm:text-base">{chart.title}</h1>
-            <DifficultyBadge difficulty={chart.difficulty} rating={chart.levelRating} />
-            <span className="hidden rounded-lg border border-white/15 bg-black/40 px-2 py-0.5 font-display text-[11px] font-bold text-[#00D9FF] sm:inline">
-              {chart.keyCount}K
-            </span>
-            <span className="hidden md:inline">
-              <SourceBadge source={chart.source} />
-            </span>
-          </div>
-          <p className="mt-0.5 truncate text-xs text-white/65">
-            {chart.song?.artist || chart.creatorName} · {chart.bpm} BPM · 남은 시간{' '}
-            <span className="font-display text-white/90">{formatTime(remainingSec)}</span>
-          </p>
-        </div>
-
-        <div className="flex items-center gap-3 sm:gap-5">
-          <div className="hidden text-right sm:block">
-            <div className="text-[10px] font-semibold tracking-wider text-white/50">SCORE</div>
-            <div className="font-display text-lg font-extrabold text-white">
-              {formatNumber(hud.score).padStart(7, '0')}
-            </div>
-          </div>
-          <div className="text-right">
-            <div className="text-[10px] font-semibold tracking-wider text-white/50">ACCURACY</div>
-            <div className="font-display text-lg font-extrabold text-[#00D9FF]">
-              {hud.accuracy.toFixed(2)}%
-            </div>
-          </div>
-          <div className="hidden text-right md:block">
-            <div className="text-[10px] font-semibold tracking-wider text-white/50">MAX COMBO</div>
-            <div className="font-display text-lg font-extrabold text-[#C1A3FF]">
-              {hud.maxCombo}
-            </div>
-          </div>
-          <div className="flex items-center gap-1.5">
-            <Button
-              size="icon"
-              variant={showSyncDebug ? 'primary' : 'ghost'}
-              aria-label="싱크 디버그 HUD (F3)"
-              title="싱크 디버그 HUD 토글 (F3)"
-              onClick={() => setShowSyncDebug((v) => !v)}
-            >
-              <Bug className="h-4 w-4" />
-            </Button>
-            {started && !pvpConfig && (
-              <Button
-                size="icon"
-                variant="secondary"
-                aria-label="일시정지"
-                onClick={togglePause}
-              >
-                {paused ? <Play className="h-4 w-4" /> : <Pause className="h-4 w-4" />}
-              </Button>
-            )}
-            <Button
-              size="icon"
-              variant="ghost"
-              aria-label="게임 나가기"
-              onClick={() => {
-                if (pvpConfig) {
-                  setForfeitPromptOpen(true);
-                } else {
-                  stopAllMedia();
-                  onExit();
-                }
-              }}
-            >
-              <X className="h-5 w-5" />
-            </Button>
-          </div>
-        </div>
-      </div>
-
-      {/* Real-Time 1:1 PvP Live Score Tug-of-War HUD */}
-      {pvpConfig && (() => {
-        const myScore = hud.score;
-        const oppScore = pvpConfig.opponentProgress.score;
-        const diff = myScore - oppScore;
-        const total = Math.max(1, myScore + oppScore);
-        const myPct = myScore === oppScore ? 50 : Math.max(12, Math.min(88, Math.round((myScore / total) * 100)));
-        return (
-          <div className="relative z-20 mx-auto w-full max-w-3xl px-4 pb-2">
-            <div className="bv-glass rounded-2xl border border-[#00D9FF]/30 px-4 py-2 text-xs shadow-lg">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <span className="font-bold text-[#C1A3FF]">{pvpConfig.myName}</span>
-                  <span className="font-display text-sm font-black text-white">
-                    {formatNumber(myScore)}
-                  </span>
-                  <span className="hidden text-[10px] text-white/60 sm:inline">
-                    {hud.accuracy.toFixed(1)}% · {hud.combo}C
-                  </span>
-                </div>
-
-                <span
-                  className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-display text-[10px] font-extrabold ${
-                    diff > 0
-                      ? 'bg-[#2DE0A0]/20 text-[#2DE0A0]'
-                      : diff < 0
-                        ? 'bg-[#FF4F7D]/20 text-[#FF7A9C]'
-                        : 'bg-white/10 text-white/80'
-                  }`}
-                >
-                  <Swords className="h-3 w-3" />
-                  {diff > 0 ? `+${formatNumber(diff)}` : diff < 0 ? formatNumber(diff) : 'EVEN'}
-                </span>
-
-                <div className="flex items-center gap-2 text-right">
-                  <span className="hidden text-[10px] text-white/60 sm:inline">
-                    {pvpConfig.opponentProgress.accuracy.toFixed(1)}% ·{' '}
-                    {pvpConfig.opponentProgress.combo}C
-                  </span>
-                  <span className="font-display text-sm font-black text-[#00D9FF]">
-                    {formatNumber(oppScore)}
-                  </span>
-                  <span className="font-bold text-white/90">{pvpConfig.opponentName}</span>
-                  {!pvpConfig.opponentConnected && (
-                    <span className="rounded bg-[#FF4F7D]/25 px-1.5 py-0.5 text-[9px] text-[#FF88A8]">
-                      이탈
-                    </span>
-                  )}
-                  {pvpConfig.opponentFinished && (
-                    <span className="rounded bg-[#2DE0A0]/25 px-1.5 py-0.5 text-[9px] text-[#2DE0A0]">
-                      완주
-                    </span>
-                  )}
-                </div>
-              </div>
-              <div className="mt-1.5 flex h-1.5 w-full overflow-hidden rounded-full bg-white/10">
-                <div
-                  className="h-full bg-gradient-to-r from-[#9B6CFF] to-[#C1A3FF] transition-all duration-150"
-                  style={{ width: `${myPct}%` }}
-                />
-                <div className="h-full flex-1 bg-gradient-to-r from-[#00D9FF] to-[#2DE0A0]" />
-              </div>
-            </div>
-          </div>
-        );
-      })()}
-
-      {/* Main Canvas Stage */}
-      <div className="relative z-10 flex-1 overflow-hidden">
+      {/* Full-viewport Canvas Stage (stretches edge-to-edge with zero top gap) */}
+      <div className="absolute inset-0 z-10 overflow-hidden">
         <canvas ref={canvasRef} className="block h-full w-full" />
 
-        {/* Real-time Sync & Performance Debug Panel (F3) */}
-        {showSyncDebug && (
-          <div className="bv-glass absolute left-4 top-3 z-20 w-64 space-y-2 rounded-2xl border border-[#00D9FF]/35 p-3 font-mono text-[11px] text-white/90 shadow-xl">
+        {/* Mobile touch pads */}
+        <div
+          className="absolute inset-x-0 bottom-0 flex justify-center sm:hidden"
+          style={{ height: '18%' }}
+        >
+          <div className="flex w-[94%] max-w-[680px]">
+            {Array.from({ length: chart.keyCount }).map((_, idx) => (
+              <button
+                key={idx}
+                type="button"
+                aria-label={`Lane ${idx + 1}`}
+                className="flex-1 bg-transparent active:bg-white/10"
+                onPointerDown={() => engineRef.current?.triggerPointerLane(idx, true)}
+                onPointerUp={() => engineRef.current?.triggerPointerLane(idx, false)}
+                onPointerLeave={() => engineRef.current?.triggerPointerLane(idx, false)}
+              />
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {/* Floating Top HUD Overlay (does not push canvas down) */}
+      <div className="pointer-events-none absolute inset-x-0 top-0 z-20 bg-gradient-to-b from-[#0B0B12]/80 via-[#0B0B12]/38 to-transparent">
+        {/* Top progress bar */}
+        <div className="h-1 w-full bg-white/10">
+          <div
+            className="bv-gradient-bg h-full transition-all duration-100"
+            style={{ width: `${Math.min(100, Math.round(hud.progressRatio * 1000) / 10)}%` }}
+          />
+        </div>
+
+        {/* Minimal Gameplay HUD Header */}
+        <div className="flex items-center justify-between gap-4 px-4 py-3 sm:px-6">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <h1 className="truncate text-sm font-bold text-white sm:text-base">{chart.title}</h1>
+              <DifficultyBadge difficulty={chart.difficulty} rating={chart.levelRating} />
+              <span className="hidden rounded-lg border border-white/15 bg-black/40 px-2 py-0.5 font-display text-[11px] font-bold text-[#00D9FF] sm:inline">
+                {chart.keyCount}K
+              </span>
+              <span className="hidden md:inline">
+                <SourceBadge source={chart.source} />
+              </span>
+            </div>
+            <p className="mt-0.5 truncate text-xs text-white/65">
+              {chart.song?.artist || chart.creatorName} · {chart.bpm} BPM · 남은 시간{' '}
+              <span className="font-display text-white/90">{formatTime(remainingSec)}</span>
+            </p>
+          </div>
+
+          <div className="pointer-events-auto flex items-center gap-3 sm:gap-5">
+            <div className="hidden text-right sm:block">
+              <div className="text-[10px] font-semibold tracking-wider text-white/50">SCORE</div>
+              <div className="font-display text-lg font-extrabold text-white">
+                {formatNumber(hud.score).padStart(7, '0')}
+              </div>
+            </div>
+            <div className="text-right">
+              <div className="text-[10px] font-semibold tracking-wider text-white/50">ACCURACY</div>
+              <div className="font-display text-lg font-extrabold text-[#00D9FF]">
+                {hud.accuracy.toFixed(2)}%
+              </div>
+            </div>
+            <div className="hidden text-right md:block">
+              <div className="text-[10px] font-semibold tracking-wider text-white/50">MAX COMBO</div>
+              <div className="font-display text-lg font-extrabold text-[#C1A3FF]">
+                {hud.maxCombo}
+              </div>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <Button
+                size="icon"
+                variant={showSyncDebug ? 'primary' : 'ghost'}
+                aria-label="싱크 디버그 HUD (F3)"
+                title="싱크 디버그 HUD 토글 (F3)"
+                onClick={() => setShowSyncDebug((v) => !v)}
+              >
+                <Bug className="h-4 w-4" />
+              </Button>
+              {started && !pvpConfig && (
+                <Button
+                  size="icon"
+                  variant="secondary"
+                  aria-label="일시정지"
+                  onClick={togglePause}
+                >
+                  {paused ? <Play className="h-4 w-4" /> : <Pause className="h-4 w-4" />}
+                </Button>
+              )}
+              <Button
+                size="icon"
+                variant="ghost"
+                aria-label="게임 나가기"
+                onClick={() => {
+                  if (pvpConfig) {
+                    setForfeitPromptOpen(true);
+                  } else {
+                    stopAllMedia();
+                    onExit();
+                  }
+                }}
+              >
+                <X className="h-5 w-5" />
+              </Button>
+            </div>
+          </div>
+        </div>
+
+        {/* Real-Time 1:1 PvP Live Score Tug-of-War HUD */}
+        {pvpConfig && (() => {
+          const myScore = hud.score;
+          const oppScore = pvpConfig.opponentProgress.score;
+          const diff = myScore - oppScore;
+          const total = Math.max(1, myScore + oppScore);
+          const myPct = myScore === oppScore ? 50 : Math.max(12, Math.min(88, Math.round((myScore / total) * 100)));
+          return (
+            <div className="mx-auto w-full max-w-3xl px-4 pb-2">
+              <div className="bv-glass rounded-2xl border border-[#00D9FF]/30 px-4 py-2 text-xs shadow-lg">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <span className="font-bold text-[#C1A3FF]">{pvpConfig.myName}</span>
+                    <span className="font-display text-sm font-black text-white">
+                      {formatNumber(myScore)}
+                    </span>
+                    <span className="hidden text-[10px] text-white/60 sm:inline">
+                      {hud.accuracy.toFixed(1)}% · {hud.combo}C
+                    </span>
+                  </div>
+
+                  <span
+                    className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-display text-[10px] font-extrabold ${
+                      diff > 0
+                        ? 'bg-[#2DE0A0]/20 text-[#2DE0A0]'
+                        : diff < 0
+                          ? 'bg-[#FF4F7D]/20 text-[#FF7A9C]'
+                          : 'bg-white/10 text-white/80'
+                    }`}
+                  >
+                    <Swords className="h-3 w-3" />
+                    {diff > 0 ? `+${formatNumber(diff)}` : diff < 0 ? formatNumber(diff) : 'EVEN'}
+                  </span>
+
+                  <div className="flex items-center gap-2 text-right">
+                    <span className="hidden text-[10px] text-white/60 sm:inline">
+                      {pvpConfig.opponentProgress.accuracy.toFixed(1)}% ·{' '}
+                      {pvpConfig.opponentProgress.combo}C
+                    </span>
+                    <span className="font-display text-sm font-black text-[#00D9FF]">
+                      {formatNumber(oppScore)}
+                    </span>
+                    <span className="font-bold text-white/90">{pvpConfig.opponentName}</span>
+                    {!pvpConfig.opponentConnected && (
+                      <span className="rounded bg-[#FF4F7D]/25 px-1.5 py-0.5 text-[9px] text-[#FF88A8]">
+                        이탈
+                      </span>
+                    )}
+                    {pvpConfig.opponentFinished && (
+                      <span className="rounded bg-[#2DE0A0]/25 px-1.5 py-0.5 text-[9px] text-[#2DE0A0]">
+                        완주
+                      </span>
+                    )}
+                  </div>
+                </div>
+                <div className="mt-1.5 flex h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+                  <div
+                    className="h-full bg-gradient-to-r from-[#9B6CFF] to-[#C1A3FF] transition-all duration-150"
+                    style={{ width: `${myPct}%` }}
+                  />
+                  <div className="h-full flex-1 bg-gradient-to-r from-[#00D9FF] to-[#2DE0A0]" />
+                </div>
+              </div>
+            </div>
+          );
+        })()}
+      </div>
+
+      {/* Real-time Sync & Performance Debug Panel (F3) */}
+      {showSyncDebug && (
+        <div
+          className={`bv-glass absolute left-4 z-30 w-64 space-y-2 rounded-2xl border border-[#00D9FF]/35 p-3 font-mono text-[11px] text-white/90 shadow-xl ${
+            pvpConfig ? 'top-32' : 'top-20'
+          }`}
+        >
             <div className="flex items-center justify-between border-b border-white/10 pb-1.5">
               <span className="font-display text-[10px] font-bold tracking-wider text-[#00D9FF]">
                 SYNC DEBUG (F3)
@@ -756,37 +784,21 @@ export function GamePlayView({
           </div>
         )}
 
-        {/* Buffering badge */}
-        {ytBuffering && started && !paused && (
-          <div className="pointer-events-none absolute right-4 top-3 z-20 flex items-center gap-2 rounded-full border border-[#FFBE3B]/40 bg-black/75 px-3.5 py-1.5 text-xs font-semibold text-[#FFE066] backdrop-blur-md">
-            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            영상 버퍼링 중 — 싱크 자동 대기
-          </div>
-        )}
-
-        {/* Mobile touch pads */}
+      {/* Buffering badge */}
+      {ytBuffering && started && !paused && (
         <div
-          className="absolute inset-x-0 bottom-0 flex justify-center sm:hidden"
-          style={{ height: '18%' }}
+          className={`pointer-events-none absolute right-4 z-30 flex items-center gap-2 rounded-full border border-[#FFBE3B]/40 bg-black/75 px-3.5 py-1.5 text-xs font-semibold text-[#FFE066] backdrop-blur-md ${
+            pvpConfig ? 'top-32' : 'top-20'
+          }`}
         >
-          <div className="flex w-[94%] max-w-[680px]">
-            {Array.from({ length: chart.keyCount }).map((_, idx) => (
-              <button
-                key={idx}
-                type="button"
-                aria-label={`Lane ${idx + 1}`}
-                className="flex-1 bg-transparent active:bg-white/10"
-                onPointerDown={() => engineRef.current?.triggerPointerLane(idx, true)}
-                onPointerUp={() => engineRef.current?.triggerPointerLane(idx, false)}
-                onPointerLeave={() => engineRef.current?.triggerPointerLane(idx, false)}
-              />
-            ))}
-          </div>
+          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+          영상 버퍼링 중 — 싱크 자동 대기
         </div>
+      )}
 
-        {/* Pre-start overlay */}
-        {!started && (
-          <div className="absolute inset-0 z-20 flex items-center justify-center bg-[#0B0B12]/72 px-4 backdrop-blur-sm">
+      {/* Pre-start overlay (full-screen including top bar) */}
+      {!started && (
+        <div className="absolute inset-0 z-40 flex items-center justify-center bg-[#0B0B12]/78 px-4 backdrop-blur-md">
             <div className="bv-glass w-full max-w-md rounded-3xl border border-[var(--bv-border-strong)] p-7 text-center shadow-2xl">
               <div className="mx-auto mb-3 flex items-center justify-center gap-2">
                 <DifficultyBadge difficulty={chart.difficulty} rating={chart.levelRating} />
@@ -848,63 +860,63 @@ export function GamePlayView({
           </div>
         )}
 
-        {/* Countdown overlay */}
-        {countdown !== null && (
-          <div className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center">
-            <div className="font-display text-8xl font-black text-white drop-shadow-[0_0_32px_rgba(155,108,255,0.9)]">
-              {countdown}
+      {/* Countdown overlay */}
+      {countdown !== null && (
+        <div className="pointer-events-none absolute inset-0 z-40 flex items-center justify-center">
+          <div className="font-display text-8xl font-black text-white drop-shadow-[0_0_32px_rgba(155,108,255,0.9)]">
+            {countdown}
+          </div>
+        </div>
+      )}
+
+      {/* PvP waiting for opponent finish */}
+      {pvpConfig?.waitingForOpponentResult && (
+        <div className="absolute inset-0 z-40 flex items-center justify-center bg-[#0B0B12]/82 px-4 backdrop-blur-lg">
+          <div className="bv-glass flex w-full max-w-sm flex-col items-center gap-3 rounded-3xl border border-[#00D9FF]/40 p-7 text-center">
+            <Loader2 className="h-8 w-8 animate-spin text-[#00D9FF]" />
+            <h2 className="text-lg font-extrabold text-white">완주 완료!</h2>
+            <p className="text-xs text-white/70">
+              {pvpConfig.opponentName}님의 최종 결과를 기다리는 중입니다...
+            </p>
+          </div>
+        </div>
+      )}
+
+      {/* PvP Forfeit Confirmation */}
+      {pvpConfig && forfeitPromptOpen && (
+        <div className="absolute inset-0 z-50 flex items-center justify-center bg-[#0B0B12]/82 px-4 backdrop-blur-lg">
+          <div className="bv-glass w-full max-w-sm space-y-4 rounded-3xl border border-[#FF4F7D]/45 p-6 text-center">
+            <h2 className="text-lg font-extrabold text-white">실시간 대전을 기권하시겠습니까?</h2>
+            <p className="text-xs text-white/70">
+              실시간 PvP 중 나가면 즉시 기권 패배 처리됩니다. (게임은 백그라운드에서 계속 진행 중입니다.)
+            </p>
+            <div className="flex gap-2">
+              <Button
+                variant="secondary"
+                className="flex-1"
+                onClick={() => setForfeitPromptOpen(false)}
+              >
+                계속 대전
+              </Button>
+              <Button
+                variant="danger"
+                className="flex-1"
+                onClick={() => {
+                  setForfeitPromptOpen(false);
+                  stopAllMedia();
+                  pvpConfig.onForfeit();
+                }}
+              >
+                기권하고 나가기
+              </Button>
             </div>
           </div>
-        )}
+        </div>
+      )}
 
-        {/* PvP waiting for opponent finish */}
-        {pvpConfig?.waitingForOpponentResult && (
-          <div className="absolute inset-0 z-30 flex items-center justify-center bg-[#0B0B12]/78 px-4 backdrop-blur-md">
-            <div className="bv-glass flex w-full max-w-sm flex-col items-center gap-3 rounded-3xl border border-[#00D9FF]/40 p-7 text-center">
-              <Loader2 className="h-8 w-8 animate-spin text-[#00D9FF]" />
-              <h2 className="text-lg font-extrabold text-white">완주 완료!</h2>
-              <p className="text-xs text-white/70">
-                {pvpConfig.opponentName}님의 최종 결과를 기다리는 중입니다...
-              </p>
-            </div>
-          </div>
-        )}
-
-        {/* PvP Forfeit Confirmation */}
-        {pvpConfig && forfeitPromptOpen && (
-          <div className="absolute inset-0 z-40 flex items-center justify-center bg-[#0B0B12]/78 px-4 backdrop-blur-md">
-            <div className="bv-glass w-full max-w-sm space-y-4 rounded-3xl border border-[#FF4F7D]/45 p-6 text-center">
-              <h2 className="text-lg font-extrabold text-white">실시간 대전을 기권하시겠습니까?</h2>
-              <p className="text-xs text-white/70">
-                실시간 PvP 중 나가면 즉시 기권 패배 처리됩니다. (게임은 백그라운드에서 계속 진행 중입니다.)
-              </p>
-              <div className="flex gap-2">
-                <Button
-                  variant="secondary"
-                  className="flex-1"
-                  onClick={() => setForfeitPromptOpen(false)}
-                >
-                  계속 대전
-                </Button>
-                <Button
-                  variant="danger"
-                  className="flex-1"
-                  onClick={() => {
-                    setForfeitPromptOpen(false);
-                    stopAllMedia();
-                    pvpConfig.onForfeit();
-                  }}
-                >
-                  기권하고 나가기
-                </Button>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* Pause & quick settings overlay */}
-        {paused && (
-          <div className="absolute inset-0 z-30 flex items-center justify-center bg-[#0B0B12]/78 px-4 backdrop-blur-md">
+      {/* Pause & quick settings overlay (full-screen blur covering top bar & paused video cleanly) */}
+      {paused && (
+        <div className="absolute inset-0 z-40 flex items-center justify-center bg-[#0B0B12]/84 px-4 backdrop-blur-lg">
             <div className="bv-glass w-full max-w-sm space-y-5 rounded-3xl border border-[var(--bv-border-strong)] p-6">
               <div className="text-center">
                 <h2 className="font-display text-2xl font-extrabold text-white">PAUSED</h2>
@@ -1003,7 +1015,6 @@ export function GamePlayView({
             </div>
           </div>
         )}
-      </div>
     </div>
   );
 }
