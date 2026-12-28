@@ -13,6 +13,7 @@ import {
   LogIn,
   Menu,
   Radar,
+  Search,
   Settings,
   Shield,
   Sliders,
@@ -52,6 +53,7 @@ export function AppShell({
   onCancelQueue,
   onInstantAiMatch,
   onNavigate,
+  onQuickSearch,
   onOpenBugReport,
   onOpenBetaNotice,
   children,
@@ -63,6 +65,7 @@ export function AppShell({
   onCancelQueue?: () => void;
   onInstantAiMatch?: () => void;
   onNavigate: (r: AppRoute) => void;
+  onQuickSearch?: () => void;
   onOpenBugReport: () => void;
   onOpenBetaNotice: () => void;
   children: ReactNode;
@@ -205,6 +208,21 @@ export function AppShell({
 
           {/* Right User / Auth controls */}
           <div className="flex items-center gap-2">
+            {onQuickSearch && route !== 'play' && (
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => {
+                  sharedAudioEngine.playUiNavSfx();
+                  onQuickSearch();
+                }}
+                icon={<Search className="h-3.5 w-3.5 text-[#00D9FF]" />}
+                title="곡 검색 & 맞춤 추천 열기 (Ctrl+K)"
+                className="border border-white/10"
+              >
+                <span className="hidden lg:inline">검색</span>
+              </Button>
+            )}
             <Button
               size="sm"
               variant="ghost"

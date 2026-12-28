@@ -23,7 +23,19 @@ const KEYS = {
   pvpLadderLp: 'beatverse.pvpLadderLp.v1',
   clearedMissions: 'beatverse.clearedMissions.v1',
   claimedQuests: 'beatverse.claimedQuests.v1',
+  playlists: 'beatverse.playlists.v1',
+  followedCreators: 'beatverse.followedCreators.v1',
+  recentSearches: 'beatverse.recentSearches.v1',
 } as const;
+
+export interface UserPlaylist {
+  id: string;
+  name: string;
+  description: string;
+  chartIds: string[];
+  createdAt: string;
+  updatedAt: string;
+}
 
 export const DEFAULT_SETTINGS: GameSettings = {
   keyCount: 4,
@@ -250,4 +262,115 @@ export function toggleLocalLike(chartId: string): string[] {
   const arr = Array.from(set);
   writeJson(KEYS.localLikes, arr);
   return arr;
+}
+
+const DEFAULT_PLAYLISTS: UserPlaylist[] = [
+  {
+    id: 'pl_warmup',
+    name: '워밍업 & 즐겨 찾는 곡',
+    description: '가볍게 손 풀기 좋은 나만의 플레이리스트',
+    chartIds: [],
+    createdAt: '2026-01-01T00:00:00.000Z',
+    updatedAt: '2026-01-01T00:00:00.000Z',
+  },
+  {
+    id: 'pl_practice',
+    name: '집중 연습 & 고난이도 도전',
+    description: '풀콤보 및 S+ 랭크 목표 연습 목록',
+    chartIds: [],
+    createdAt: '2026-01-01T00:00:00.000Z',
+    updatedAt: '2026-01-01T00:00:00.000Z',
+  },
+];
+
+export function loadPlaylists(): UserPlaylist[] {
+  const saved = readJson<UserPlaylist[] | null>(KEYS.playlists, null);
+  if (!saved || !Array.isArray(saved) || saved.length === 0) {
+    return DEFAULT_PLAYLISTS.map((p) => ({ ...p, chartIds: [...p.chartIds] }));
+  }
+  return saved;
+}
+
+export function createPlaylist(name: string, description = ''): UserPlaylist[] {
+  const cleanName = name.trim().slice(0, 40) || '새 플레이리스트';
+  const now = new Date().toISOString();
+  const nextItem: UserPlaylist = {
+    id: `pl_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    name: cleanName,
+    description: description.trim().slice(0, 100),
+    chartIds: [],
+    createdAt: now,
+    updatedAt: now,
+  };
+  const next = [nextItem, ...loadPlaylists()].slice(0, 25);
+  writeJson(KEYS.playlists, next);
+  return next;
+}
+
+export function deletePlaylist(playlistId: string): UserPlaylist[] {
+  const filtered = loadPlaylists().filter((p) => p.id !== playlistId);
+  const next = filtered.length > 0 ? filtered : DEFAULT_PLAYLISTS;
+  writeJson(KEYS.playlists, next);
+  return next;
+}
+
+export function toggleChartInPlaylist(
+  playlistId: string,
+  chartId: string
+): { playlists: UserPlaylist[]; added: boolean } {
+  const list = loadPlaylists();
+  let added = false;
+  const now = new Date().toISOString();
+  const next = list.map((pl) => {
+    if (pl.id !== playlistId) return pl;
+    const exists = pl.chartIds.includes(chartId);
+    added = !exists;
+    const chartIds = exists
+      ? pl.chartIds.filter((id) => id !== chartId)
+      : [chartId, ...pl.chartIds];
+    return { ...pl, chartIds, updatedAt: now };
+  });
+  writeJson(KEYS.playlists, next);
+  return { playlists: next, added };
+}
+
+export function loadFollowedCreators(): string[] {
+  return readJson<string[]>(KEYS.followedCreators, []);
+}
+
+export function toggleFollowedCreator(creatorId: string): {
+  followedIds: string[];
+  following: boolean;
+} {
+  const set = new Set(loadFollowedCreators());
+  let following = false;
+  if (set.has(creatorId)) {
+    set.delete(creatorId);
+  } else {
+    set.add(creatorId);
+    following = true;
+  }
+  const followedIds = Array.from(set);
+  writeJson(KEYS.followedCreators, followedIds);
+  return { followedIds, following };
+}
+
+export function loadRecentSearchQueries(): string[] {
+  return readJson<string[]>(KEYS.recentSearches, []);
+}
+
+export function pushRecentSearchQuery(query: string): string[] {
+  const clean = query.trim();
+  if (!clean) return loadRecentSearchQueries();
+  const prev = loadRecentSearchQueries().filter(
+    (q) => q.toLowerCase() !== clean.toLowerCase()
+  );
+  const next = [clean, ...prev].slice(0, 8);
+  writeJson(KEYS.recentSearches, next);
+  return next;
+}
+
+export function clearRecentSearchQueries(): string[] {
+  writeJson(KEYS.recentSearches, []);
+  return [];
 }

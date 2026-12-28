@@ -27,6 +27,7 @@ import {
 } from './lib/missions';
 import { PvpSocketClient } from './lib/pvpClient';
 import { DJ_TITLES, calculateLpChange } from './lib/pvpLadder';
+import type { PlaySearchIntent } from './lib/recommendations';
 import {
   fetchAllPlayableCharts,
   fetchChartWithNotes,
@@ -170,6 +171,7 @@ export default function App() {
 
   const [selectedChart, setSelectedChart] = useState<Chart | null>(null);
   const [studioInitialChart, setStudioInitialChart] = useState<Chart | null>(null);
+  const [playSearchIntent, setPlaySearchIntent] = useState<PlaySearchIntent | null>(null);
 
   // Solo & Mission gameplay state
   const [playingChart, setPlayingChart] = useState<Chart | null>(null);
@@ -247,6 +249,28 @@ export default function App() {
       window.location.hash = targetHash;
     }
   }, []);
+
+  const handleSearchNavigate = useCallback(
+    (intent: Omit<PlaySearchIntent, 'id'>) => {
+      setPlaySearchIntent({ ...intent, id: Date.now() });
+      navigate('play');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    },
+    [navigate]
+  );
+
+  // Global Ctrl+K / Cmd+K shortcut to jump straight to Song Search & Recommendations
+  useEffect(() => {
+    const onGlobalKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        if (playingChart || pvpPlayingChart) return;
+        e.preventDefault();
+        handleSearchNavigate({ tab: 'recommend' });
+      }
+    };
+    window.addEventListener('keydown', onGlobalKey);
+    return () => window.removeEventListener('keydown', onGlobalKey);
+  }, [handleSearchNavigate, playingChart, pvpPlayingChart]);
 
   const loadCatalog = useCallback(async () => {
     const res = await fetchAllPlayableCharts();
@@ -714,6 +738,7 @@ export default function App() {
         onCancelQueue={() => pvpClientRef.current?.leaveQueue()}
         onInstantAiMatch={handleGlobalInstantAiMatch}
         onNavigate={(r) => navigate(r)}
+        onQuickSearch={() => handleSearchNavigate({ tab: 'recommend' })}
         onOpenBugReport={() => setBugReportOpen(true)}
         onOpenBetaNotice={() => setBetaNoticeOpen(true)}
       >
@@ -732,10 +757,13 @@ export default function App() {
                 <HomePage
                   charts={charts}
                   recentRecords={recentRecords}
+                  likedIds={likedIds}
+                  favoriteIds={favoriteIds}
                   ladderLp={ladderLp}
                   onSelectChart={handleOpenSongDetail}
                   onQuickPlay={(c) => handleStartPlay(c)}
                   onNavigate={(r) => navigate(r)}
+                  onSearchNavigate={handleSearchNavigate}
                 />
               )}
 
@@ -743,8 +771,18 @@ export default function App() {
                 <PlayPage
                   charts={charts}
                   likedIds={likedIds}
+                  favoriteIds={favoriteIds}
+                  recentRecords={recentRecords}
+                  searchIntent={playSearchIntent}
+                  onToggleLike={handleToggleLike}
+                  onToggleFavorite={handleToggleFavorite}
                   onSelectChart={handleOpenSongDetail}
                   onQuickPlay={(c) => handleStartPlay(c)}
+                  onEditInStudio={(c) => {
+                    setStudioInitialChart(c);
+                    navigate('studio');
+                  }}
+                  onOpenCreator={handleOpenCreator}
                 />
               )}
 
