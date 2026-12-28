@@ -566,9 +566,11 @@ export function AdminBetaPage() {
               className="rounded-xl border border-[var(--bv-border)] bg-[var(--bv-panel)] px-3 py-2 text-xs text-[var(--bv-text)]"
             >
               <option value="all">전체 상태</option>
-              <option value="received">접수</option>
-              <option value="investigating">확인 중</option>
-              <option value="resolved">수정 완료</option>
+              {(Object.keys(BUG_STATUS_META) as BugReportStatus[]).map((st) => (
+                <option key={st} value={st}>
+                  {BUG_STATUS_META[st].label}
+                </option>
+              ))}
             </select>
             <select
               value={categoryFilter}
@@ -591,7 +593,7 @@ export function AdminBetaPage() {
           ) : (
             <div className="space-y-3">
               {filteredReports.map((r) => {
-                const stMeta = BUG_STATUS_META[r.status];
+                const stMeta = BUG_STATUS_META[r.status] ?? BUG_STATUS_META.received;
                 const edit = draftEdits[r.id] ?? { status: r.status, adminNote: r.adminNote || '' };
                 return (
                   <Card key={r.id} className="space-y-3 p-5">
@@ -633,9 +635,11 @@ export function AdminBetaPage() {
                         }
                         className="rounded-xl border border-[var(--bv-border)] bg-[var(--bv-bg-elevated)] px-3 py-2 text-xs font-semibold text-[var(--bv-text)]"
                       >
-                        <option value="received">접수</option>
-                        <option value="investigating">확인 중</option>
-                        <option value="resolved">수정 완료</option>
+                        {(Object.keys(BUG_STATUS_META) as BugReportStatus[]).map((st) => (
+                          <option key={st} value={st}>
+                            {BUG_STATUS_META[st].label}
+                          </option>
+                        ))}
                       </select>
                       <input
                         value={edit.adminNote}

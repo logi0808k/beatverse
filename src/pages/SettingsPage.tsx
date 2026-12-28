@@ -9,6 +9,7 @@ import {
   Moon,
   RotateCcw,
   Save,
+  ShieldCheck,
   Sparkles,
   Sun,
   Volume2,
@@ -17,6 +18,14 @@ import { useAuth } from '../contexts/AuthContext';
 import { useSettings } from '../contexts/SettingsContext';
 import { useToast } from '../contexts/ToastContext';
 import { KEY_COUNT_OPTIONS, formatKeyCode } from '../data/keyLayouts';
+import {
+  clearRecentSearchQueries,
+  isPersonalizationEnabled,
+  isSearchHistoryEnabled,
+  resetDismissedRecommendations,
+  setPersonalizationEnabled,
+  setSearchHistoryEnabled,
+} from '../lib/localStore';
 import { checkGeminiServerKey, fetchBackendHealth } from '../services/apiClient';
 import type { BackendHealth } from '../types/ai';
 import type { KeyCount } from '../types/game';
@@ -33,6 +42,8 @@ export function SettingsPage() {
   const [health, setHealth] = useState<BackendHealth | null>(null);
   const [testingKey, setTestingKey] = useState(false);
   const [calibModalOpen, setCalibModalOpen] = useState(false);
+  const [personalRecOn, setPersonalRecOn] = useState(() => isPersonalizationEnabled());
+  const [searchHistOn, setSearchHistOn] = useState(() => isSearchHistoryEnabled());
 
   useEffect(() => {
     fetchBackendHealth().then(setHealth);
@@ -587,6 +598,90 @@ export function SettingsPage() {
             </p>
             <Button size="sm" variant="secondary" loading={testingKey} onClick={handleTestGeminiKey}>
               키 연결 점검
+            </Button>
+          </div>
+        </Card>
+
+        {/* Privacy, Search History & Recommendation Personalization Controls */}
+        <Card className="space-y-4 p-6 text-xs lg:col-span-2">
+          <h2 className="flex items-center gap-2 text-base font-bold text-[var(--bv-text)]">
+            <ShieldCheck className="h-4 w-4 text-[var(--bv-success)]" />
+            개인정보 · 검색 기록 · 추천 제어
+          </h2>
+
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="flex items-center justify-between rounded-xl bg-[var(--bv-bg-elevated)] p-3.5">
+              <div>
+                <div className="font-semibold text-[var(--bv-text)]">개인화 추천 알고리즘 사용</div>
+                <p className="mt-0.5 text-[11px] text-[var(--bv-text-muted)]">
+                  끄면 최근 플레이 취향 대신 품질 및 신규 다양성 기준으로 추천합니다.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  const next = !personalRecOn;
+                  setPersonalizationEnabled(next);
+                  setPersonalRecOn(next);
+                  pushToast('info', next ? '개인화 추천을 켰습니다' : '개인화 추천을 껐습니다');
+                }}
+                className={`shrink-0 rounded-lg px-3 py-1.5 font-bold transition ${
+                  personalRecOn
+                    ? 'bg-[var(--bv-primary)] text-[#090A0D]'
+                    : 'bg-white/10 text-[var(--bv-text-muted)]'
+                }`}
+              >
+                {personalRecOn ? 'ON' : 'OFF'}
+              </button>
+            </div>
+
+            <div className="flex items-center justify-between rounded-xl bg-[var(--bv-bg-elevated)] p-3.5">
+              <div>
+                <div className="font-semibold text-[var(--bv-text)]">검색어 기록 자동 저장</div>
+                <p className="mt-0.5 text-[11px] text-[var(--bv-text-muted)]">
+                  공용 기기 이용 시 끄면 최근 검색어가 로컬에 남지 않습니다.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  const next = !searchHistOn;
+                  setSearchHistoryEnabled(next);
+                  setSearchHistOn(next);
+                  if (!next) clearRecentSearchQueries();
+                  pushToast('info', next ? '검색 기록 저장 ON' : '검색 기록 저장 OFF 및 삭제 완료');
+                }}
+                className={`shrink-0 rounded-lg px-3 py-1.5 font-bold transition ${
+                  searchHistOn
+                    ? 'bg-[var(--bv-primary)] text-[#090A0D]'
+                    : 'bg-white/10 text-[var(--bv-text-muted)]'
+                }`}
+              >
+                {searchHistOn ? 'ON' : 'OFF'}
+              </button>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap gap-2 pt-1">
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => {
+                clearRecentSearchQueries();
+                pushToast('success', '최근 검색어를 모두 삭제했습니다');
+              }}
+            >
+              최근 검색어 전체 삭제
+            </Button>
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => {
+                resetDismissedRecommendations();
+                pushToast('success', '관심 없음·숨긴 추천 제작자 목록을 초기화했습니다');
+              }}
+            >
+              숨긴 추천 항목 초기화
             </Button>
           </div>
         </Card>

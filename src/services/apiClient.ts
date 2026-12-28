@@ -150,6 +150,7 @@ export async function submitBugReport(payload: {
   category: BugReportCategory;
   title: string;
   description: string;
+  stepsToReproduce?: string;
   pageRoute: string;
   browserInfo: string;
   viewport: string;
@@ -170,6 +171,35 @@ export async function submitBugReport(payload: {
     throw buildFriendlyApiError(res.status, data, '버그 제보 저장에 실패했습니다.');
   }
   return data as { id: string; status: BugReportStatus; createdAt: string; storageMode: 'supabase' | 'local_file' };
+}
+
+export async function fetchBugReportPublicStatus(reportId: string): Promise<{
+  id: string;
+  category: BugReportCategory;
+  title: string;
+  status: BugReportStatus;
+  adminNote: string;
+  createdAt: string;
+  updatedAt: string;
+}> {
+  const res = await fetchWithTimeout(
+    `${API_BASE}/api/beta/bug-reports/${encodeURIComponent(reportId.trim())}/status`,
+    {},
+    10000
+  );
+  const data = await res.json().catch(() => null);
+  if (!res.ok) {
+    throw buildFriendlyApiError(res.status, data, '제보 상태를 조회할 수 없습니다.');
+  }
+  return data as {
+    id: string;
+    category: BugReportCategory;
+    title: string;
+    status: BugReportStatus;
+    adminNote: string;
+    createdAt: string;
+    updatedAt: string;
+  };
 }
 
 export async function submitUserFeedback(payload: {

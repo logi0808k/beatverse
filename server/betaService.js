@@ -19,7 +19,14 @@ export const BUG_CATEGORIES = [
   'other',
 ];
 
-export const BUG_STATUSES = ['received', 'investigating', 'resolved'];
+export const BUG_STATUSES = [
+  'received',
+  'investigating',
+  'fixing',
+  'resolved',
+  'cannot_reproduce',
+  'deferred',
+];
 
 /**
  * Redacts accidentally pasted sensitive values (emails, JWTs, API keys, Bearer tokens)
@@ -225,7 +232,11 @@ export async function verifyAdminRequest(req) {
 
 export async function createBugReport(payload) {
   const title = sanitizeSensitiveText(payload.title).slice(0, 120);
-  const description = sanitizeSensitiveText(payload.description).slice(0, 2000);
+  const rawSteps = sanitizeSensitiveText(payload.stepsToReproduce || '').slice(0, 1000);
+  const baseDesc = sanitizeSensitiveText(payload.description).slice(0, 2000);
+  const description = rawSteps
+    ? `${baseDesc}\n\n[재현 단계]\n${rawSteps}`.slice(0, 2000)
+    : baseDesc;
   const pageRoute = sanitizeRoute(payload.pageRoute);
   const browserInfo = sanitizeSensitiveText(payload.browserInfo || '').slice(0, 180);
   const viewport = String(payload.viewport || '').slice(0, 40);
@@ -468,4 +479,61 @@ export async function listUserFeedback() {
     }));
   }
   return readLocalStore().feedback;
+}
+
+/**
+ * Privacy-safe public lookup of a single bug report's status by exact report receipt ID.
+ * Exposes ONLY status, category, sanitized title, and adminNote (no browser/system metadata).
+ */
+export async function getBugReportPublicStatus(reportId) {
+  const cleanId = String(reportId || '').trim();
+  if (!cleanId || cleanId.length < 6 || cleanId.length > 64) {
+    const err = new Error('올바른 접수 번호를 입력해 주세요.');
+    err.status = 400;
+    err.code = 'INVALID_RECEIPT_ID';
+    throw err;
+  }
+
+  if (getBetaStorageMode() === 'supabase') {
+    const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    if (!uuidRe.test(cleanId)) {
+      const err = new Error('해당 접수 번호의 버그 제보를 찾을 수 없습니다.');
+      err.status = 404;
+      throw err;
+    }
+    const rows = await supabaseServiceFetch(
+      `bug_reports?id=eq.${encodeURIComponent(cleanId)}&select=id,category,title,status,admin_note,created_at,updated_at&limit=1`
+    );
+    const row = Array.isArray(rows) ? rows[0] : null;
+    if (!row) {
+      const err = new Error('해당 접수 번호의 버그 제보를 찾을 수 없습니다.');
+      err.status = 404;
+      throw err;
+    }
+    return {
+      id: row.id,
+      category: row.category,
+      title: row.title,
+      status: row.status,
+      adminNote: row.admin_note || '',
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+    };
+  }
+
+  const found = readLocalStore().bugReports.find((r) => r.id === cleanId);
+  if (!found) {
+    const err = new Error('해당 접수 번호의 버그 제보를 찾을 수 없습니다.');
+    err.status = 404;
+    throw err;
+  }
+  return {
+    id: found.id,
+    category: found.category,
+    title: found.title,
+    status: found.status,
+    adminNote: found.adminNote || '',
+    createdAt: found.createdAt,
+    updatedAt: found.updatedAt,
+  };
 }

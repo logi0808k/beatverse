@@ -7,10 +7,13 @@ import {
   CheckCircle2,
   HeartCrack,
   Home,
+  Play,
   RotateCcw,
+  ShieldAlert,
   ShieldCheck,
   Sparkles,
   Trophy,
+  Wand2,
   XCircle,
 } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
@@ -18,11 +21,14 @@ import { useSettings } from '../../contexts/SettingsContext';
 import { useToast } from '../../contexts/ToastContext';
 import { ACHIEVEMENTS } from '../../lib/achievements';
 import { computePostPlayOffsetSuggestion } from '../../lib/calibration';
+import { loadDismissedChartIds } from '../../lib/localStore';
 import { getLevelStateFromTotalXp } from '../../lib/progression';
+import { getPostPlayRecommendations } from '../../lib/recommendations';
 import { getSkinById } from '../../lib/skins';
 import { formatNumber } from '../../lib/utils';
-import type { PlayResult } from '../../types/game';
+import type { Chart, PlayResult } from '../../types/game';
 import { Button } from '../ui/Button';
+import { ChartArtwork } from '../ui/ChartArtwork';
 import { DifficultyBadge } from '../ui/Badge';
 import { ProgressBar } from '../ui/ProgressBar';
 import { PostPlayFeedbackCard } from '../beta/PostPlayFeedbackCard';
@@ -31,11 +37,15 @@ import { AutoCalibrationModal } from './AutoCalibrationModal';
 export function ResultView({
   result,
   totalXpAfter,
+  allCharts = [],
+  onPlayRecommended,
   onRetry,
   onBackHome,
 }: {
   result: PlayResult;
   totalXpAfter: number;
+  allCharts?: Chart[];
+  onPlayRecommended?: (chart: Chart) => void;
   onRetry: () => void;
   onBackHome: () => void;
 }) {
@@ -122,6 +132,17 @@ export function ResultView({
 
   const diffFromBest =
     result.previousBestScore !== null ? result.score - result.previousBestScore : null;
+
+  const nextRecommendations = useMemo(
+    () =>
+      getPostPlayRecommendations({
+        result,
+        allCharts,
+        dismissedChartIds: loadDismissedChartIds(),
+        limit: 3,
+      }),
+    [allCharts, result]
+  );
 
   return (
     <div
@@ -386,9 +407,22 @@ export function ResultView({
                   <span className="font-display text-[#00D9FF]">+{result.xpEarned} XP</span>
                 </span>
               </div>
-              <span className="inline-flex items-center gap-1 rounded-lg bg-white/6 px-2 py-0.5 text-[10px] font-medium text-[var(--bv-text-muted)]">
-                <ShieldCheck className="h-3 w-3 text-[#2DE0A0]" />
-                {result.verifiedByServer ? '서버 검증 기록 (Supabase)' : '로컬 체험 기록'}
+              <span
+                className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[10px] font-semibold ${
+                  result.verifiedByServer
+                    ? 'border border-[var(--bv-success)]/35 bg-[var(--bv-success)]/12 text-[var(--bv-success)]'
+                    : 'border border-[var(--bv-warning)]/35 bg-[var(--bv-warning)]/12 text-[var(--bv-warning)]'
+                }`}
+              >
+                {result.verifiedByServer ? (
+                  <>
+                    <ShieldCheck className="h-3 w-3" /> 서버 검증 공식 기록 (랭킹 반영)
+                  </>
+                ) : (
+                  <>
+                    <ShieldAlert className="h-3 w-3" /> 로컬 잠정 기록 (로그인 시 공식 검증)
+                  </>
+                )}
               </span>
             </div>
 
@@ -442,6 +476,57 @@ export function ResultView({
             <div className="mt-5 rounded-2xl border border-[#FF3B6B]/30 bg-[#FF1E56]/8 px-4 py-3 text-xs text-white/80">
               <strong className="text-[#FF8CA8]">TIP:</strong> 연속 MISS가 누적되면 체력이 빠르게 줄어듭니다.
               설정에서 <strong>노트 속도</strong>나 <strong>오디오 오프셋</strong>을 조정하거나, 한 단계 낮은 난이도로 연습해 보세요!
+            </div>
+          )}
+
+          {/* Next Challenge & Similar Difficulty Recommendations */}
+          {nextRecommendations.length > 0 && onPlayRecommended && (
+            <div className="mt-5 space-y-2.5 rounded-2xl border border-[var(--bv-border)] bg-[var(--bv-bg-elevated)] p-4">
+              <div className="flex items-center justify-between">
+                <span className="flex items-center gap-1.5 text-xs font-bold text-[var(--bv-text)]">
+                  <Wand2 className="h-3.5 w-3.5 text-[var(--bv-primary)]" />
+                  이번 플레이 결과 기반 다음 추천 곡
+                </span>
+                <span className="text-[11px] text-[var(--bv-text-subtle)]">
+                  {result.cleared && !result.failed && result.accuracy >= 95
+                    ? '고정확도 클리어 · 한 단계 도전'
+                    : isStageOut
+                      ? '콤보 안정화 빌드업 추천'
+                      : '유사 난이도 추천'}
+                </span>
+              </div>
+              <div className="grid gap-2.5 sm:grid-cols-3">
+                {nextRecommendations.map(({ chart: recChart, badge, reason }) => (
+                  <div
+                    key={recChart.id}
+                    className="flex items-center gap-2.5 rounded-xl border border-[var(--bv-border)] bg-[var(--bv-bg-secondary)] p-2.5 transition hover:border-[var(--bv-border-strong)]"
+                  >
+                    <ChartArtwork
+                      chart={recChart}
+                      className="h-11 w-16 shrink-0 rounded-lg"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <span className="inline-block rounded bg-[var(--bv-primary-soft)] px-1.5 py-0.2 text-[9px] font-bold text-[var(--bv-primary)]">
+                        {badge}
+                      </span>
+                      <div className="mt-0.5 truncate text-xs font-bold text-[var(--bv-text)]">
+                        {recChart.title}
+                      </div>
+                      <div className="truncate text-[10px] text-[var(--bv-text-muted)]">
+                        {reason}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => onPlayRecommended(recChart)}
+                      title={`${recChart.title} 바로 플레이`}
+                      className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--bv-primary)] text-[#090A0D] transition hover:brightness-110"
+                    >
+                      <Play className="ml-0.5 h-3.5 w-3.5 fill-current" />
+                    </button>
+                  </div>
+                ))}
+              </div>
             </div>
           )}
 

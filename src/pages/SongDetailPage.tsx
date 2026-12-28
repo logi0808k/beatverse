@@ -10,14 +10,23 @@ import {
   History,
   MessageSquare,
   Music2,
+  Pause,
   Play,
   Send,
   Share2,
+  Sparkles,
   Trash2,
   User,
+  Volume2,
+  Wand2,
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
+import { usePreviewPlayer } from '../contexts/PreviewPlayerContext';
 import { useToast } from '../contexts/ToastContext';
+import {
+  getRecommendedSiblingChartId,
+  getSimilarSongsForDetail,
+} from '../lib/recommendations';
 import {
   addComment,
   deleteOwnComment,
@@ -30,15 +39,18 @@ import { adminDeleteCommentApi, submitCommentReportApi } from '../services/apiCl
 import { COMMENT_REPORT_REASON_LABELS, type CommentReportReason } from '../types/beta';
 import { formatRelativeDate, formatTime } from '../lib/utils';
 import type { ChartVersionItem, CommentItem } from '../types/database';
-import type { Chart } from '../types/game';
+import type { Chart, PlayResult } from '../types/game';
 import { Button } from '../components/ui/Button';
 import { Card } from '../components/ui/Card';
+import { ChartArtwork } from '../components/ui/ChartArtwork';
 import { DifficultyBadge, SourceBadge } from '../components/ui/Badge';
 import { Modal } from '../components/ui/Modal';
 
 export function SongDetailPage({
   chart,
   siblingCharts,
+  allCharts = [],
+  recentRecords = [],
   liked,
   favorited,
   onToggleLike,
@@ -52,6 +64,8 @@ export function SongDetailPage({
 }: {
   chart: Chart;
   siblingCharts: Chart[];
+  allCharts?: Chart[];
+  recentRecords?: PlayResult[];
   liked: boolean;
   favorited: boolean;
   onToggleLike: (chartId: string) => void;
@@ -64,6 +78,8 @@ export function SongDetailPage({
   onDeleted: () => void;
 }) {
   const { user, session, profile, isConfigured, setAuthModalOpen } = useAuth();
+  const { currentChart: previewingChart, isPlaying: previewPlaying, togglePreviewChart, stopPreview } =
+    usePreviewPlayer();
   const { pushToast } = useToast();
 
   const [comments, setComments] = useState<CommentItem[]>([]);
@@ -82,6 +98,13 @@ export function SongDetailPage({
   const isOwner = Boolean(user && chart.creatorId === user.id);
   const isAdmin = Boolean(user && profile.isAdmin);
   const canDelete = !chart.isBuiltin && (isOwner || isAdmin);
+  const isThisPreviewing = previewingChart?.id === chart.id && previewPlaying;
+  const recommendedSiblingId = getRecommendedSiblingChartId(
+    siblingCharts,
+    recentRecords,
+    profile.level
+  );
+  const similarSongs = getSimilarSongsForDetail(chart, allCharts, 4);
 
   useEffect(() => {
     fetchComments(chart.id).then(setComments);
@@ -197,14 +220,8 @@ export function SongDetailPage({
       <Card className="overflow-hidden p-0">
         <div className="grid lg:grid-cols-5">
           <div className="relative min-h-[240px] bg-black/40 lg:col-span-2">
-            {chart.thumbnailUrl && (
-              <img
-                src={chart.thumbnailUrl}
-                alt={chart.title}
-                className="h-full w-full object-cover"
-              />
-            )}
-            <div className="absolute inset-0 bg-gradient-to-t from-[#0B0B12] via-transparent to-transparent" />
+            <ChartArtwork chart={chart} className="h-full w-full" />
+            <div className="absolute inset-0 bg-gradient-to-t from-[#090A0D] via-transparent to-transparent" />
           </div>
 
           <div className="flex flex-col justify-between p-6 sm:p-8 lg:col-span-3">
@@ -278,9 +295,26 @@ export function SongDetailPage({
               <Button
                 size="lg"
                 icon={<Play className="h-5 w-5 fill-current" />}
-                onClick={() => onPlay(chart)}
+                onClick={() => {
+                  stopPreview();
+                  onPlay(chart);
+                }}
               >
                 플레이 시작
+              </Button>
+              <Button
+                size="md"
+                variant="secondary"
+                icon={
+                  isThisPreviewing ? (
+                    <Pause className="h-4 w-4" />
+                  ) : (
+                    <Volume2 className="h-4 w-4 text-[var(--bv-primary)]" />
+                  )
+                }
+                onClick={() => togglePreviewChart(chart)}
+              >
+                {isThisPreviewing ? '미리듣기 정지' : '미리듣기'}
               </Button>
               <Button
                 size="md"
@@ -389,6 +423,11 @@ export function SongDetailPage({
                     {s.keyCount}K
                   </span>
                   <span className="text-[var(--bv-text-subtle)]">{s.noteCount} 노트</span>
+                  {recommendedSiblingId === s.id && (
+                    <span className="inline-flex items-center gap-0.5 rounded-full bg-[var(--bv-success)]/16 px-2 py-0.5 text-[10px] font-bold text-[var(--bv-success)]">
+                      <Sparkles className="h-2.5 w-2.5" /> 추천 난이도
+                    </span>
+                  )}
                 </button>
               );
             })}
@@ -523,6 +562,62 @@ export function SongDetailPage({
           )}
         </Card>
       </div>
+
+      {/* Similar Songs Recommendation Section */}
+      {similarSongs.length > 0 && (
+        <section className="space-y-3">
+          <div className="flex items-center justify-between">
+            <h2 className="flex items-center gap-2 text-base font-bold text-[var(--bv-text)]">
+              <Wand2 className="h-4 w-4 text-[var(--bv-primary)]" />
+              이 곡과 비슷한 추천 곡
+            </h2>
+            <span className="text-xs text-[var(--bv-text-subtle)]">
+              BPM · 장르 태그 · 난이도 유사도 기반
+            </span>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            {similarSongs.map((item) => (
+              <Card
+                key={item.chart.id}
+                hoverable
+                onClick={() => onSelectChart(item.chart)}
+                className="group flex flex-col overflow-hidden p-0"
+              >
+                <div className="relative aspect-video w-full overflow-hidden">
+                  <ChartArtwork
+                    chart={item.chart}
+                    className="h-full w-full"
+                    imgClassName="transition duration-300 group-hover:scale-105"
+                  />
+                  <span className="absolute right-2 top-2 rounded-full bg-black/75 px-2 py-0.5 font-display text-[10px] font-bold text-[var(--bv-success)]">
+                    {item.matchPercent}% 유사
+                  </span>
+                </div>
+                <div className="space-y-1.5 p-3">
+                  <div className="truncate text-sm font-bold text-[var(--bv-text)]">
+                    {item.chart.title}
+                  </div>
+                  <div className="truncate text-xs text-[var(--bv-text-muted)]">
+                    {item.chart.song?.artist || item.chart.creatorName}
+                  </div>
+                  <div className="flex items-center justify-between pt-1 text-[11px] text-[var(--bv-text-subtle)]">
+                    <DifficultyBadge
+                      difficulty={item.chart.difficulty}
+                      rating={item.chart.levelRating}
+                    />
+                    <span className="bv-tabular">
+                      {item.chart.keyCount}K · {item.chart.bpm} BPM
+                    </span>
+                  </div>
+                  <p className="truncate text-[10px] text-[var(--bv-primary)]">
+                    ✦ {item.primaryReason}
+                  </p>
+                </div>
+              </Card>
+            ))}
+          </div>
+        </section>
+      )}
 
       {/* Report Modal */}
       <Modal

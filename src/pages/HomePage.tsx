@@ -232,13 +232,14 @@ export function HomePage({
   }, [charts]);
 
   const recentSeedChips = useMemo(() => {
-    const seen = new Set<string>();
+    const seenSongs = new Set<string>();
     const list: { chartId: string; title: string }[] = [];
     for (const rec of recentRecords) {
-      if (seen.has(rec.chartId)) continue;
       const matched = charts.find((c) => c.id === rec.chartId);
       if (!matched) continue;
-      seen.add(rec.chartId);
+      const dedupKey = `${matched.songId}::${matched.title.trim().toLowerCase()}`;
+      if (seenSongs.has(dedupKey)) continue;
+      seenSongs.add(dedupKey);
       list.push({ chartId: matched.id, title: matched.title });
       if (list.length >= 3) break;
     }

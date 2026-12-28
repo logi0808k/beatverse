@@ -38,12 +38,18 @@ import {
 } from './moderationService.js';
 import { fetchYouTubeOEmbed } from './youtubeService.js';
 import { PvpRoomManager } from './pvpService.js';
+import { executeServerSearch, invalidateSearchCatalogCache } from './searchService.js';
+import {
+  getServerRecommendations,
+  getServerTrendingCharts,
+} from './recommendationService.js';
 import {
   BUG_CATEGORIES,
   BUG_STATUSES,
   createBugReport,
   createUserFeedback,
   getBetaStorageMode,
+  getBugReportPublicStatus,
   listBugReports,
   listUserFeedback,
   updateBugReportStatus,
@@ -151,6 +157,7 @@ const BugReportSchema = z.object({
   category: z.enum(BUG_CATEGORIES),
   title: z.string().trim().min(3, '제목은 3자 이상 입력해 주세요.').max(120),
   description: z.string().trim().min(10, '상세 설명은 10자 이상 입력해 주세요.').max(2000),
+  stepsToReproduce: z.string().max(1000).optional(),
   pageRoute: z.string().max(140).optional(),
   browserInfo: z.string().max(220).optional(),
   viewport: z.string().max(40).optional(),
@@ -343,6 +350,45 @@ app.post('/api/profile/avatar', async (req, res, next) => {
 app.delete('/api/charts/:id', async (req, res, next) => {
   try {
     const result = await deleteChartAuthorized(req, req.params.id);
+    invalidateSearchCatalogCache();
+    return res.json(result);
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Separated Server Search, Trending & Recommendation Endpoints (V4 Sections 4, 5, 6)
+app.get('/api/search', async (req, res, next) => {
+  try {
+    const result = await executeServerSearch({
+      q: req.query.q,
+      difficulty: req.query.difficulty,
+      keyCount: req.query.keyCount,
+      sort: req.query.sort,
+      page: req.query.page,
+      limit: req.query.limit,
+    });
+    return res.json(result);
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.get('/api/trending', async (req, res, next) => {
+  try {
+    const result = await getServerTrendingCharts({
+      period: req.query.period,
+      limit: req.query.limit,
+    });
+    return res.json(result);
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.post('/api/recommendations', async (req, res, next) => {
+  try {
+    const result = await getServerRecommendations(req.body || {});
     return res.json(result);
   } catch (err) {
     next(err);
@@ -431,6 +477,15 @@ app.post('/api/beta/bug-reports', betaBugLimiter, async (req, res, next) => {
   }
 });
 
+app.get('/api/beta/bug-reports/:id/status', async (req, res, next) => {
+  try {
+    const statusInfo = await getBugReportPublicStatus(req.params.id);
+    return res.json(statusInfo);
+  } catch (err) {
+    next(err);
+  }
+});
+
 app.post('/api/beta/feedback', betaFeedbackLimiter, async (req, res, next) => {
   try {
     const parsed = FeedbackSchema.safeParse(req.body);
@@ -492,7 +547,7 @@ app.patch('/api/admin/beta/reports/:id', requireAdmin, async (req, res, next) =>
     const parsed = UpdateReportSchema.safeParse(req.body);
     if (!parsed.success) {
       return res.status(400).json({
-        error: '올바른 상태 값(received / investigating / resolved)을 선택해 주세요.',
+        error: '올바른 버그 제보 상태 값을 선택해 주세요.',
         code: 'INVALID_REQUEST',
       });
     }
@@ -621,12 +676,16 @@ if (fs.existsSync(distDir)) {
   });
 }
 
-// Error handler
+// Error handler (sanitizes 5xx internal error messages in production)
 app.use((err, _req, res, _next) => {
   const status = Number(err?.status) || 500;
-  console.error(`[BEATVERSE API ERROR]`, err?.message || err);
+  console.error(`[BEATVERSE API ERROR]`, err?.code || status, err?.message || err);
+  const safeClientMessage =
+    status >= 500 && process.env.NODE_ENV === 'production'
+      ? '서버 처리 중 일시적인 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.'
+      : err?.message || '서버 처리 중 오류가 발생했습니다.';
   res.status(status).json({
-    error: err?.message || '서버 처리 중 오류가 발생했습니다.',
+    error: safeClientMessage,
     code: err?.code || 'INTERNAL_ERROR',
   });
 });

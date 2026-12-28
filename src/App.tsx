@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { useAuth } from './contexts/AuthContext';
+import { PreviewPlayerProvider } from './contexts/PreviewPlayerContext';
 import { useSettings } from './contexts/SettingsContext';
 import { useToast } from './contexts/ToastContext';
 import { sharedAudioEngine } from './lib/audioSynth';
@@ -26,7 +27,7 @@ import {
   type ArcadeMissionDef,
 } from './lib/missions';
 import { PvpSocketClient } from './lib/pvpClient';
-import { DJ_TITLES, calculateLpChange } from './lib/pvpLadder';
+import { DJ_TITLES, calculateLpChange, toPvpChartSummary } from './lib/pvpLadder';
 import type { PlaySearchIntent } from './lib/recommendations';
 import {
   fetchAllPlayableCharts,
@@ -51,30 +52,59 @@ import type {
   PvpRoomState,
 } from './types/pvp';
 import { AppShell } from './components/layout/AppShell';
+import { GlobalMiniPlayer } from './components/layout/GlobalMiniPlayer';
 import { LoadingScreen } from './components/layout/LoadingScreen';
 import { AuthModal } from './components/ui/AuthModal';
 import { BetaNoticeModal } from './components/beta/BetaNoticeModal';
 import { BugReportModal } from './components/beta/BugReportModal';
-import { GamePlayView } from './components/game/GamePlayView';
-import { ResultView } from './components/game/ResultView';
-import { PvpResultModal } from './components/pvp/PvpResultModal';
 import { HomePage } from './pages/HomePage';
 import { PlayPage } from './pages/PlayPage';
-import { PvpPage, toPvpChartSummary } from './pages/PvpPage';
-import { MissionPage } from './pages/MissionPage';
-import { CollectionPage } from './pages/CollectionPage';
-import { SongDetailPage } from './pages/SongDetailPage';
-import { StudioPage } from './pages/StudioPage';
-import { CommunityPage } from './pages/CommunityPage';
-import { RankingPage } from './pages/RankingPage';
-import { ProfilePage } from './pages/ProfilePage';
-import { SettingsPage } from './pages/SettingsPage';
-import { AdminBetaPage } from './pages/AdminBetaPage';
+
+const GamePlayView = lazy(() =>
+  import('./components/game/GamePlayView').then((m) => ({ default: m.GamePlayView }))
+);
+const ResultView = lazy(() =>
+  import('./components/game/ResultView').then((m) => ({ default: m.ResultView }))
+);
+const PvpResultModal = lazy(() =>
+  import('./components/pvp/PvpResultModal').then((m) => ({ default: m.PvpResultModal }))
+);
+const PvpPage = lazy(() =>
+  import('./pages/PvpPage').then((m) => ({ default: m.PvpPage }))
+);
+const MissionPage = lazy(() =>
+  import('./pages/MissionPage').then((m) => ({ default: m.MissionPage }))
+);
+const CollectionPage = lazy(() =>
+  import('./pages/CollectionPage').then((m) => ({ default: m.CollectionPage }))
+);
+const SongDetailPage = lazy(() =>
+  import('./pages/SongDetailPage').then((m) => ({ default: m.SongDetailPage }))
+);
+const StudioPage = lazy(() =>
+  import('./pages/StudioPage').then((m) => ({ default: m.StudioPage }))
+);
+const CommunityPage = lazy(() =>
+  import('./pages/CommunityPage').then((m) => ({ default: m.CommunityPage }))
+);
+const RankingPage = lazy(() =>
+  import('./pages/RankingPage').then((m) => ({ default: m.RankingPage }))
+);
+const ProfilePage = lazy(() =>
+  import('./pages/ProfilePage').then((m) => ({ default: m.ProfilePage }))
+);
+const SettingsPage = lazy(() =>
+  import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage }))
+);
+const AdminBetaPage = lazy(() =>
+  import('./pages/AdminBetaPage').then((m) => ({ default: m.AdminBetaPage }))
+);
 
 function parseHashRoute(): { route: AppRoute; param: string | null } {
   const hash = window.location.hash.replace(/^#\/?/, '');
-  if (!hash || hash === 'home') return { route: 'home', param: null };
-  const [seg, rest] = hash.split('/');
+  const [pathOnly] = hash.split('?');
+  if (!pathOnly || pathOnly === 'home') return { route: 'home', param: null };
+  const [seg, rest] = pathOnly.split('/');
   if (seg === 'song' && rest) return { route: 'song', param: decodeURIComponent(rest) };
   if (seg === 'creator' && rest) return { route: 'profile', param: decodeURIComponent(rest) };
   if (seg === 'pvp') return { route: 'pvp', param: rest ? decodeURIComponent(rest).toUpperCase() : null };
@@ -729,7 +759,9 @@ export default function App() {
   }, [profile.level, profile.username, settings.djPlateId, settings.djTitleId]);
 
   return (
-    <>
+    <PreviewPlayerProvider
+      suspended={Boolean(playingChart || pvpPlayingChart || route === 'studio')}
+    >
       <AppShell
         route={route}
         ladderLp={ladderLp}
@@ -748,11 +780,19 @@ export default function App() {
           <AnimatePresence mode="wait">
             <motion.div
               key={`${route}:${viewingCreatorId ?? ''}`}
-              initial={{ opacity: 0, y: 12, scale: 0.995 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: -8, scale: 0.995 }}
-              transition={{ type: 'spring', stiffness: 360, damping: 30 }}
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -6 }}
+              transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
             >
+              <Suspense
+                fallback={
+                  <div className="space-y-3 py-8">
+                    <div className="bv-skeleton h-10 w-56 rounded-xl" />
+                    <div className="bv-skeleton h-48 w-full rounded-2xl" />
+                  </div>
+                }
+              >
               {route === 'home' && (
                 <HomePage
                   charts={charts}
@@ -848,6 +888,8 @@ export default function App() {
                 <SongDetailPage
                   chart={selectedChart}
                   siblingCharts={siblingCharts}
+                  allCharts={charts}
+                  recentRecords={recentRecords}
                   liked={likedIds.includes(selectedChart.id)}
                   favorited={favoriteIds.includes(selectedChart.id)}
                   onToggleLike={handleToggleLike}
@@ -909,105 +951,118 @@ export default function App() {
               {route === 'settings' && <SettingsPage />}
 
               {route === 'admin' && <AdminBetaPage />}
+              </Suspense>
             </motion.div>
           </AnimatePresence>
         )}
       </AppShell>
 
-      {/* Solo & Mission Gameplay */}
-      {playingChart && !playResult && (
-        <GamePlayView
-          chart={playingChart}
-          customAudioBuffer={playingAudioBuffer}
-          missionBanner={
-            activeMission
-              ? {
-                  id: activeMission.id,
-                  title: `${activeMission.tierLabel} · ${activeMission.title}`,
-                  objectiveText: formatMissionObjective(activeMission),
-                  gaugeMode: activeMission.gaugeMode,
-                  hardJudge: activeMission.hardJudge,
-                }
-              : null
-          }
-          onExit={() => {
-            setPlayingChart(null);
-            setPlayingAudioBuffer(null);
-            setActiveMission(null);
-          }}
-          onComplete={handleFinishPlay}
-        />
-      )}
+      <GlobalMiniPlayer
+        onLaunchGame={(c) => handleStartPlay(c)}
+        onOpenDetail={handleOpenSongDetail}
+      />
 
-      {/* Real-time 1:1 DJMAX-Style PvP Gameplay */}
-      {pvpPlayingChart && !pvpMatchResult && (
-        <GamePlayView
-          chart={pvpPlayingChart}
-          pvpConfig={{
-            mode: pvpMatchMeta.mode,
-            judgeMode: pvpMatchMeta.judgeMode,
-            rouletteWinner: pvpMatchMeta.rouletteWinner,
-            meState: pvpMe,
-            opponentState: pvpOpp,
-            allLoaded: pvpMatchMeta.allLoaded || Boolean(pvpRoom?.allLoaded),
-            myName: pvpMe?.username || profile.username,
-            opponentName: pvpOpp?.username || '상대방',
-            opponentProgress: pvpOpponentProgress,
-            opponentConnected: pvpOpp?.connected ?? false,
-            opponentFinished: pvpOpp?.finished ?? false,
-            waitingForOpponentResult: pvpWaitingResult,
-            onMediaLoaded: () => pvpClientRef.current?.notifyMatchLoaded(),
-            onProgressPush: (p) => pvpClientRef.current?.sendProgress(p),
-            onForfeit: () => {
+      <Suspense fallback={null}>
+        {/* Solo & Mission Gameplay */}
+        {playingChart && !playResult && (
+          <GamePlayView
+            chart={playingChart}
+            customAudioBuffer={playingAudioBuffer}
+            missionBanner={
+              activeMission
+                ? {
+                    id: activeMission.id,
+                    title: `${activeMission.tierLabel} · ${activeMission.title}`,
+                    objectiveText: formatMissionObjective(activeMission),
+                    gaugeMode: activeMission.gaugeMode,
+                    hardJudge: activeMission.hardJudge,
+                  }
+                : null
+            }
+            onExit={() => {
+              setPlayingChart(null);
+              setPlayingAudioBuffer(null);
+              setActiveMission(null);
+            }}
+            onComplete={handleFinishPlay}
+          />
+        )}
+
+        {/* Real-time 1:1 DJMAX-Style PvP Gameplay */}
+        {pvpPlayingChart && !pvpMatchResult && (
+          <GamePlayView
+            chart={pvpPlayingChart}
+            pvpConfig={{
+              mode: pvpMatchMeta.mode,
+              judgeMode: pvpMatchMeta.judgeMode,
+              rouletteWinner: pvpMatchMeta.rouletteWinner,
+              meState: pvpMe,
+              opponentState: pvpOpp,
+              allLoaded: pvpMatchMeta.allLoaded || Boolean(pvpRoom?.allLoaded),
+              myName: pvpMe?.username || profile.username,
+              opponentName: pvpOpp?.username || '상대방',
+              opponentProgress: pvpOpponentProgress,
+              opponentConnected: pvpOpp?.connected ?? false,
+              opponentFinished: pvpOpp?.finished ?? false,
+              waitingForOpponentResult: pvpWaitingResult,
+              onMediaLoaded: () => pvpClientRef.current?.notifyMatchLoaded(),
+              onProgressPush: (p) => pvpClientRef.current?.sendProgress(p),
+              onForfeit: () => {
+                pvpClientRef.current?.forfeitMatch();
+                setPvpPlayingChart(null);
+              },
+            }}
+            onExit={() => {
               pvpClientRef.current?.forfeitMatch();
               setPvpPlayingChart(null);
-            },
-          }}
-          onExit={() => {
-            pvpClientRef.current?.forfeitMatch();
-            setPvpPlayingChart(null);
-          }}
-          onComplete={handleFinishPvpPlay}
-        />
-      )}
+            }}
+            onComplete={handleFinishPvpPlay}
+          />
+        )}
 
-      {/* Solo Result */}
-      {playingChart && playResult && (
-        <ResultView
-          result={playResult}
-          totalXpAfter={profile.totalXp}
-          onRetry={() => {
-            setPlayResult(null);
-          }}
-          onBackHome={() => {
-            setPlayResult(null);
-            setPlayingChart(null);
-            setPlayingAudioBuffer(null);
-            setActiveMission(null);
-            loadCatalog();
-          }}
-        />
-      )}
+        {/* Solo Result */}
+        {playingChart && playResult && (
+          <ResultView
+            result={playResult}
+            totalXpAfter={profile.totalXp}
+            allCharts={charts}
+            onPlayRecommended={(nextChart) => {
+              setPlayResult(null);
+              handleStartPlay(nextChart);
+            }}
+            onRetry={() => {
+              setPlayResult(null);
+            }}
+            onBackHome={() => {
+              setPlayResult(null);
+              setPlayingChart(null);
+              setPlayingAudioBuffer(null);
+              setActiveMission(null);
+              loadCatalog();
+            }}
+          />
+        )}
 
-      {/* PvP Result Modal */}
-      {pvpMatchResult && pvpClientId && (
-        <PvpResultModal
-          result={pvpMatchResult}
-          myClientId={pvpClientId}
-          lpSummary={lastLpSummary}
-          onSendEmote={(emoteId) => pvpClientRef.current?.sendEmote(emoteId)}
-          onRematch={() => {
-            setPvpMatchResult(null);
-            setLastLpSummary(null);
-            pvpClientRef.current?.resetRematch();
-          }}
-          onLeaveRoom={() => {
-            setPvpMatchResult(null);
-            setLastLpSummary(null);
-            pvpClientRef.current?.leaveRoom();
-          }}
-        />
-      )}
+        {/* PvP Result Modal */}
+        {pvpMatchResult && pvpClientId && (
+          <PvpResultModal
+            result={pvpMatchResult}
+            myClientId={pvpClientId}
+            lpSummary={lastLpSummary}
+            onSendEmote={(emoteId) => pvpClientRef.current?.sendEmote(emoteId)}
+            onRematch={() => {
+              setPvpMatchResult(null);
+              setLastLpSummary(null);
+              pvpClientRef.current?.resetRematch();
+            }}
+            onLeaveRoom={() => {
+              setPvpMatchResult(null);
+              setLastLpSummary(null);
+              pvpClientRef.current?.leaveRoom();
+            }}
+          />
+        )}
+      </Suspense>
 
       <AuthModal />
       <BetaNoticeModal
@@ -1027,6 +1082,6 @@ export default function App() {
         currentRoute={route}
         onClose={() => setBugReportOpen(false)}
       />
-    </>
+    </PreviewPlayerProvider>
   );
 }

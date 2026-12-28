@@ -1,4 +1,8 @@
 import type { Chart, KeyCount, PlayResult } from '../types/game';
+import { extractHangulChosung, scoreChartSearchRelevance } from './searchEngine';
+
+export { extractHangulChosung };
+export const scoreSearchRelevance = scoreChartSearchRelevance;
 
 export type SourceScope = 'all' | 'official' | 'community' | 'ai';
 
@@ -19,6 +23,16 @@ export interface PlaySearchIntent {
   sourceScope?: SourceScope;
   seedChartId?: string;
   tag?: string;
+  category?: 'all' | 'songs' | 'charts' | 'creators';
+}
+
+export interface RecommendationScoreBreakdown {
+  contentSimilarity: number;
+  preferenceMatch: number;
+  difficultyMatch: number;
+  qualitySignal: number;
+  freshness: number;
+  diversityAdjustment: number;
 }
 
 export interface RecommendedChartItem {
@@ -28,9 +42,11 @@ export interface RecommendedChartItem {
   primaryReason: string;
   reasons: string[];
   seedTitle?: string;
+  breakdown: RecommendationScoreBreakdown;
 }
 
 export interface TasteProfileSummary {
+  personalizationEnabled: boolean;
   hasRecentHistory: boolean;
   analyzedPlayCount: number;
   seedTitles: string[];
@@ -42,6 +58,7 @@ export interface TasteProfileSummary {
   topTags: string[];
   averageRecentAccuracy: number;
   skillDirectiveLabel: string;
+  dismissedCount: number;
 }
 
 export interface RecommendationBundle {
@@ -70,49 +87,6 @@ export interface SongGroupItem {
   latestCreatedAt: string;
   relevanceScore: number;
   recommendation?: RecommendedChartItem;
-}
-
-const CHOSUNG_LIST = [
-  'ㄱ',
-  'ㄲ',
-  'ㄴ',
-  'ㄷ',
-  'ㄸ',
-  'ㄹ',
-  'ㅁ',
-  'ㅂ',
-  'ㅃ',
-  'ㅅ',
-  'ㅆ',
-  'ㅇ',
-  'ㅈ',
-  'ㅉ',
-  'ㅊ',
-  'ㅋ',
-  'ㅌ',
-  'ㅍ',
-  'ㅎ',
-] as const;
-
-/**
- * Extracts Hangul initial consonants (초성) so Korean users can search e.g. "ㅂㅂㅂ" or "ㅇㄹ".
- */
-export function extractHangulChosung(text: string): string {
-  let out = '';
-  for (let i = 0; i < text.length; i++) {
-    const code = text.charCodeAt(i) - 0xac00;
-    if (code >= 0 && code < 11172) {
-      const chosungIdx = Math.floor(code / 588);
-      out += CHOSUNG_LIST[chosungIdx] ?? text[i];
-    } else {
-      out += text[i].toLowerCase();
-    }
-  }
-  return out;
-}
-
-function isChosungOnlyQuery(token: string): boolean {
-  return /^[ㄱ-ㅎ]+$/.test(token);
 }
 
 export function computeChartNps(chart: Chart): number {
@@ -156,120 +130,6 @@ function extractChartFeatureTags(chart: Chart): string[] {
   return Array.from(raw);
 }
 
-/**
- * Multi-signal search relevance scorer supporting title, artist, creator, tags,
- * Hangul Chosung (초성), BPM numbers, key mode ("4k", "6k"), and source keywords.
- * Returns 0 when the chart does not match the query.
- */
-export function scoreSearchRelevance(chart: Chart, rawQuery: string): number {
-  const trimmed = rawQuery.trim().toLowerCase();
-  if (!trimmed) return 1;
-
-  const title = chart.title.toLowerCase();
-  const artist = (chart.song?.artist || '').toLowerCase();
-  const creator = chart.creatorName.toLowerCase();
-  const desc = (chart.description || '').toLowerCase();
-  const tags = extractChartFeatureTags(chart);
-  const titleChosung = extractHangulChosung(chart.title);
-  const artistChosung = extractHangulChosung(chart.song?.artist || '');
-
-  const tokens = trimmed.split(/\s+/).filter(Boolean);
-  let totalScore = 0;
-
-  // Full phrase bonuses
-  if (title === trimmed) totalScore += 150;
-  else if (title.startsWith(trimmed)) totalScore += 95;
-  else if (title.includes(trimmed)) totalScore += 60;
-
-  if (artist === trimmed) totalScore += 110;
-  else if (artist.startsWith(trimmed)) totalScore += 75;
-  else if (artist.includes(trimmed)) totalScore += 48;
-
-  if (creator === trimmed) totalScore += 95;
-  else if (creator.includes(trimmed)) totalScore += 45;
-
-  for (const token of tokens) {
-    let tokenScore = 0;
-
-    if (isChosungOnlyQuery(token)) {
-      if (titleChosung.startsWith(token)) tokenScore = Math.max(tokenScore, 82);
-      else if (titleChosung.includes(token)) tokenScore = Math.max(tokenScore, 56);
-      if (artistChosung.includes(token)) tokenScore = Math.max(tokenScore, 46);
-    }
-
-    if (title === token) tokenScore = Math.max(tokenScore, 100);
-    else if (title.startsWith(token)) tokenScore = Math.max(tokenScore, 78);
-    else if (
-      title
-        .split(/[\s\-_()[\]/]+/)
-        .some((word) => word.startsWith(token))
-    ) {
-      tokenScore = Math.max(tokenScore, 66);
-    } else if (title.includes(token)) {
-      tokenScore = Math.max(tokenScore, 48);
-    }
-
-    if (artist.startsWith(token)) tokenScore = Math.max(tokenScore, 64);
-    else if (artist.includes(token)) tokenScore = Math.max(tokenScore, 44);
-
-    if (creator.startsWith(token)) tokenScore = Math.max(tokenScore, 58);
-    else if (creator.includes(token)) tokenScore = Math.max(tokenScore, 40);
-
-    const cleanTagToken = token.replace(/^#/, '');
-    if (cleanTagToken) {
-      if (tags.some((t) => t === cleanTagToken)) tokenScore = Math.max(tokenScore, 62);
-      else if (tags.some((t) => t.includes(cleanTagToken))) tokenScore = Math.max(tokenScore, 38);
-    }
-
-    if (desc.includes(token)) tokenScore = Math.max(tokenScore, 22);
-
-    // Key mode token ("4k", "6k", "7k", "8k", "4키")
-    const keyMatch = token.match(/^([4678])(?:k|key|키)$/);
-    if (keyMatch && Number(keyMatch[1]) === chart.keyCount) {
-      tokenScore = Math.max(tokenScore, 55);
-    }
-
-    // BPM token ("172", "172bpm")
-    const bpmMatch = token.match(/^(\d{2,3})(?:bpm)?$/);
-    if (bpmMatch) {
-      const targetBpm = Number(bpmMatch[1]);
-      if (Math.abs(chart.bpm - targetBpm) <= 3) {
-        tokenScore = Math.max(tokenScore, 52);
-      }
-    }
-
-    // Source / difficulty Korean & English aliases
-    if (
-      (['오리지널', '공식', 'official', 'builtin'].includes(token) &&
-        (chart.isBuiltin || chart.source === 'builtin')) ||
-      (['커뮤니티', '유저', '플레이어', 'community', 'custom'].includes(token) &&
-        !chart.isBuiltin &&
-        chart.source !== 'builtin') ||
-      (['ai', '제미나이', 'gemini'].includes(token) &&
-        (chart.source === 'ai' || chart.source === 'dsp'))
-    ) {
-      tokenScore = Math.max(tokenScore, 45);
-    }
-
-    if (
-      (['쉬움', 'easy'].includes(token) && chart.difficulty === 'easy') ||
-      (['보통', 'normal'].includes(token) && chart.difficulty === 'normal') ||
-      (['어려움', 'hard'].includes(token) && chart.difficulty === 'hard') ||
-      (['전문가', '익스퍼트', 'expert'].includes(token) && chart.difficulty === 'expert')
-    ) {
-      tokenScore = Math.max(tokenScore, 45);
-    }
-
-    // Multi-token queries behave as AND: every token must match at least one field
-    if (tokenScore === 0) {
-      return 0;
-    }
-    totalScore += tokenScore;
-  }
-
-  return totalScore;
-}
-
 function harmonicBpmDistance(bpmA: number, bpmB: number): number {
   const direct = Math.abs(bpmA - bpmB);
   const half = Math.abs(bpmA * 2 - bpmB);
@@ -278,10 +138,84 @@ function harmonicBpmDistance(bpmA: number, bpmB: number): number {
 }
 
 /**
- * 8-Factor Personalized Rhythm Game Recommendation Engine.
- * Analyzes the user's recently played songs (BPM, genre tags, key mode, note density,
- * recent accuracy/clear performance, artist/creator affinity, and discovery freshness)
- * to recommend similar Official & Player-Created charts with transparent explanations.
+ * Minimum quality gate so empty/broken 1-note uploads aren't blindly boosted purely for being new.
+ */
+function passesQualityGate(chart: Chart): boolean {
+  const dur = Math.max(5, chart.endTimeSec - chart.startTimeSec);
+  return chart.noteCount >= 10 && dur >= 12;
+}
+
+/**
+ * Greedy diversity re-ranker:
+ * - Prevents duplicate songId crowding in the top recommendations
+ * - Caps consecutive/excess exposure from a single creatorId
+ * - Encourages genre/tag variety so the feed doesn't show 10 identical-tag tracks in a row
+ */
+export function applyRecommendationDiversity(
+  candidates: RecommendedChartItem[]
+): RecommendedChartItem[] {
+  if (candidates.length <= 2) return candidates;
+
+  const remaining = [...candidates];
+  const selected: RecommendedChartItem[] = [];
+  const songCounts = new Map<string, number>();
+  const creatorCounts = new Map<string, number>();
+  const tagCounts = new Map<string, number>();
+
+  const maxGreedySteps = Math.min(24, remaining.length);
+
+  for (let step = 0; step < maxGreedySteps; step++) {
+    let bestIdx = 0;
+    let bestAdjusted = -Infinity;
+    let bestPenalty = 0;
+
+    for (let i = 0; i < remaining.length; i++) {
+      const cand = remaining[i];
+      const c = cand.chart;
+      const sCount = songCounts.get(c.songId) ?? 0;
+      const crCount = creatorCounts.get(c.creatorId) ?? 0;
+      const primaryTag = (c.tags?.[0] || c.song?.tags?.[0] || '').toLowerCase();
+      const tCount = primaryTag ? (tagCounts.get(primaryTag) ?? 0) : 0;
+
+      let penalty = 0;
+      if (sCount >= 1) penalty += 28 * sCount; // Keep distinct songs in top slots
+      if (!c.isBuiltin && crCount >= 2) penalty += 14 * (crCount - 1); // Prevent single-creator monopoly
+      if (c.isBuiltin && crCount >= 3) penalty += 8 * (crCount - 2);
+      if (tCount >= 3) penalty += 5 * (tCount - 2); // Gentle genre variety nudge
+
+      const adjusted = cand.rawScore - penalty;
+      if (adjusted > bestAdjusted) {
+        bestAdjusted = adjusted;
+        bestIdx = i;
+        bestPenalty = -penalty;
+      }
+    }
+
+    const [picked] = remaining.splice(bestIdx, 1);
+    songCounts.set(picked.chart.songId, (songCounts.get(picked.chart.songId) ?? 0) + 1);
+    creatorCounts.set(
+      picked.chart.creatorId,
+      (creatorCounts.get(picked.chart.creatorId) ?? 0) + 1
+    );
+    const pTag = (picked.chart.tags?.[0] || picked.chart.song?.tags?.[0] || '').toLowerCase();
+    if (pTag) tagCounts.set(pTag, (tagCounts.get(pTag) ?? 0) + 1);
+
+    selected.push({
+      ...picked,
+      rawScore: Math.round(bestAdjusted * 100) / 100,
+      breakdown: {
+        ...picked.breakdown,
+        diversityAdjustment: Math.round(bestPenalty * 10) / 10,
+      },
+    });
+  }
+
+  return [...selected, ...remaining];
+}
+
+/**
+ * V4 Explainable & Controllable Rhythm Recommendation Engine.
+ * Strictly separated from keyword Search.
  */
 export function buildPersonalizedRecommendations(opts: {
   charts: Chart[];
@@ -289,6 +223,9 @@ export function buildPersonalizedRecommendations(opts: {
   likedIds?: string[];
   favoriteIds?: string[];
   followedCreatorIds?: string[];
+  dismissedChartIds?: string[];
+  mutedCreatorIds?: string[];
+  personalizationEnabled?: boolean;
   preferredKeyCount?: KeyCount;
   playerLevel?: number;
   focusSeedChartId?: string | null;
@@ -300,11 +237,22 @@ export function buildPersonalizedRecommendations(opts: {
     likedIds = [],
     favoriteIds = [],
     followedCreatorIds = [],
+    dismissedChartIds = [],
+    mutedCreatorIds = [],
+    personalizationEnabled = true,
     preferredKeyCount = 4,
     playerLevel = 1,
     focusSeedChartId = null,
     jitterSeed = 0,
   } = opts;
+
+  const dismissedSet = new Set(dismissedChartIds);
+  const mutedCreatorSet = new Set(mutedCreatorIds);
+
+  // Filter out charts/creators explicitly hidden by the user
+  const eligibleCharts = charts.filter(
+    (c) => !dismissedSet.has(c.id) && !mutedCreatorSet.has(c.creatorId)
+  );
 
   const chartById = new Map<string, Chart>();
   for (const c of charts) chartById.set(c.id, c);
@@ -313,7 +261,6 @@ export function buildPersonalizedRecommendations(opts: {
   const favSet = new Set(favoriteIds);
   const followedSet = new Set(followedCreatorIds);
 
-  // Build weighted seed records from recent play history
   interface WeightedSeed {
     chart: Chart;
     record?: PlayResult;
@@ -325,7 +272,7 @@ export function buildPersonalizedRecommendations(opts: {
   const veryRecentChartIds = new Set<string>();
   const playedSongIds = new Set<string>();
 
-  const validRecords = recentRecords.slice(0, 14);
+  const validRecords = personalizationEnabled ? recentRecords.slice(0, 14) : [];
   validRecords.forEach((rec, idx) => {
     recentlyPlayedChartIds.add(rec.chartId);
     if (idx < 2) veryRecentChartIds.add(rec.chartId);
@@ -342,7 +289,6 @@ export function buildPersonalizedRecommendations(opts: {
     seeds.push({ chart: matched, record: rec, weight });
   });
 
-  // If focusSeedChartId wasn't in validRecords (e.g. selected directly), still allow it as seed
   if (focusSeedChartId && seeds.length === 0) {
     const directSeed = chartById.get(focusSeedChartId);
     if (directSeed) {
@@ -350,9 +296,8 @@ export function buildPersonalizedRecommendations(opts: {
     }
   }
 
-  // Cold-start fallback if user has no matching recent records yet: infer from favorites/likes
-  const hasRecentHistory = validRecords.length > 0 && seeds.length > 0;
-  if (seeds.length === 0) {
+  const hasRecentHistory = personalizationEnabled && validRecords.length > 0 && seeds.length > 0;
+  if (personalizationEnabled && seeds.length === 0) {
     const fallbackFavs = [...favoriteIds, ...likedIds]
       .map((id) => chartById.get(id))
       .filter((c): c is Chart => Boolean(c))
@@ -362,7 +307,6 @@ export function buildPersonalizedRecommendations(opts: {
     });
   }
 
-  // Aggregate Player Taste DNA
   let totalWeight = 0;
   let weightedBpm = 0;
   let weightedLevel = 0;
@@ -425,10 +369,11 @@ export function buildPersonalizedRecommendations(opts: {
   const avgAcc = accWeight > 0 ? accSum / accWeight : 91;
   const clearRate = accWeight > 0 ? clearRateSum / accWeight : 0.85;
 
-  // Adaptive skill shift based on recent accuracy & clear rate
   let levelShift = 0;
   let skillDirectiveLabel = '적정 난이도 밸런스 매칭';
-  if (accWeight > 0) {
+  if (!personalizationEnabled) {
+    skillDirectiveLabel = '개인화 꺼짐 · 품질 및 최신 다양성 기준 추천';
+  } else if (accWeight > 0) {
     if (avgAcc >= 96.2 && clearRate >= 0.9) {
       levelShift = 1.6;
       skillDirectiveLabel = '고정확도 달성 · 한 단계 상위 채보 추천';
@@ -462,11 +407,9 @@ export function buildPersonalizedRecommendations(opts: {
 
   const maxTagWeight = Math.max(0.001, ...Array.from(tagAffinity.values()));
 
-  // Score every candidate chart
-  const items: RecommendedChartItem[] = charts.map((chart, index) => {
+  const prelimItems: RecommendedChartItem[] = eligibleCharts.map((chart, index) => {
     const reasons: Array<{ weight: number; text: string; seedTitle?: string }> = [];
 
-    // Find closest individual seed song for personalized explanation ("「X」와 비슷한...")
     let closestSeed: WeightedSeed | null = null;
     let bestPairSim = -1;
     for (const s of seeds) {
@@ -485,25 +428,45 @@ export function buildPersonalizedRecommendations(opts: {
       }
     }
 
-    // 1. BPM Tempo Proximity (0..24)
+    // A. Content Similarity (BPM + NPS/Hold Pattern, 0..34)
     const bpmDist = closestSeed
       ? Math.min(
           harmonicBpmDistance(chart.bpm, avgBpm),
           harmonicBpmDistance(chart.bpm, closestSeed.chart.bpm)
         )
       : harmonicBpmDistance(chart.bpm, avgBpm);
-    const bpmScore = 24 * Math.exp(-(bpmDist * bpmDist) / (2 * 22 * 22));
-    if (bpmScore >= 17.5) {
+    const bpmScore = personalizationEnabled
+      ? 22 * Math.exp(-(bpmDist * bpmDist) / (2 * 22 * 22))
+      : 10;
+
+    if (personalizationEnabled && bpmScore >= 16) {
       reasons.push({
         weight: bpmScore,
         text: closestSeed
-          ? `「${closestSeed.chart.title}」과 유사한 템포 (${chart.bpm} BPM)`
-          : `선호 템포 일치 (${chart.bpm} BPM)`,
+          ? `최근 플레이한 「${closestSeed.chart.title}」과 비슷한 템포 (${chart.bpm} BPM)`
+          : `선호 템포와 비슷해요 (${chart.bpm} BPM)`,
         seedTitle: closestSeed?.chart.title,
       });
     }
 
-    // 2. Genre / Tag / Synth Style Overlap (0..26)
+    const chartNps = computeChartNps(chart);
+    const npsDist = Math.abs(chartNps - avgNps);
+    const holdDist = Math.abs(computeHoldRatio(chart) - avgHoldRatio);
+    const patternScore = personalizationEnabled
+      ? 8 * Math.exp(-(npsDist * npsDist) / (2 * 1.6 * 1.6)) +
+        4 * Math.exp(-(holdDist * holdDist) / (2 * 0.22 * 0.22))
+      : 6;
+
+    if (personalizationEnabled && patternScore >= 9.4) {
+      reasons.push({
+        weight: patternScore + 3,
+        text: `비슷한 노트 밀도의 채보예요 (${chartNps.toFixed(1)} NPS)`,
+      });
+    }
+
+    const contentSimilarity = Math.round((bpmScore + patternScore) * 10) / 10;
+
+    // B. User Preference Match (Tags + Key Mode + Artist/Creator/Follow, 0..42)
     const chartTags = extractChartFeatureTags(chart).filter(
       (t) => t !== 'official' && t !== 'community'
     );
@@ -517,150 +480,149 @@ export function buildPersonalizedRecommendations(opts: {
       }
     }
     const tagScore =
-      tagAffinity.size > 0 ? Math.min(26, tagScoreRaw * 16) : Math.min(12, chartTags.length * 3);
-    if (matchedTags.length > 0) {
+      personalizationEnabled && tagAffinity.size > 0
+        ? Math.min(22, tagScoreRaw * 14)
+        : Math.min(10, chartTags.length * 2.5);
+
+    if (personalizationEnabled && matchedTags.length > 0) {
       reasons.push({
-        weight: tagScore + 3,
-        text: `선호 스타일 #${matchedTags.slice(0, 2).join(' · #')}`,
-        seedTitle: closestSeed?.chart.title,
+        weight: tagScore + 4,
+        text: `즐겨 플레이한 장르와 관련 있어요 (#${matchedTags.slice(0, 2).join(' · #')})`,
       });
     }
 
-    // 3. Adaptive Skill & Level Fit (0..22)
-    const levelDist = Math.abs(chart.levelRating - targetLevel);
-    const skillScore = 22 * Math.exp(-(levelDist * levelDist) / (2 * 3.1 * 3.1));
-    if (skillScore >= 16) {
-      reasons.push({
-        weight: skillScore,
-        text:
-          levelShift > 1
-            ? `실력 상승 도전 (Lv.${chart.levelRating})`
-            : `적정 난이도 매칭 (Lv.${chart.levelRating})`,
-      });
-    }
-
-    // 4. Key Mode Affinity (0..14)
     const keyScore =
       chart.keyCount === dominantKey
-        ? 14
+        ? 11
         : (keyAffinity.get(chart.keyCount) ?? 0) > 0
-          ? 8
-          : 3;
+          ? 6
+          : 2.5;
 
-    // 5. Note Density (NPS) & Hold Character Similarity (0..12)
-    const chartNps = computeChartNps(chart);
-    const npsDist = Math.abs(chartNps - avgNps);
-    const holdDist = Math.abs(computeHoldRatio(chart) - avgHoldRatio);
-    const patternScore =
-      8 * Math.exp(-(npsDist * npsDist) / (2 * 1.6 * 1.6)) +
-      4 * Math.exp(-(holdDist * holdDist) / (2 * 0.22 * 0.22));
-    if (patternScore >= 9.5) {
-      reasons.push({
-        weight: patternScore + 4,
-        text: `비슷한 노트 밀도 (${chartNps.toFixed(1)} NPS)`,
-      });
-    }
-
-    // 6. Artist & Creator & Following Affinity (0..12)
     let creatorArtistScore = 0;
-    const artistKey = (chart.song?.artist || '').trim().toLowerCase();
-    const artistHit = artistKey ? artistAffinity.get(artistKey) : undefined;
-    if (artistHit && closestSeed?.chart.songId !== chart.songId) {
-      creatorArtistScore += 7;
-      reasons.push({
-        weight: 21,
-        text: `최근 플레이한 ${chart.song?.artist}의 다른 트랙`,
-      });
+    if (personalizationEnabled) {
+      const artistKey = (chart.song?.artist || '').trim().toLowerCase();
+      if (artistKey && artistAffinity.has(artistKey) && closestSeed?.chart.songId !== chart.songId) {
+        creatorArtistScore += 5;
+        reasons.push({
+          weight: 19,
+          text: `최근 플레이한 ${chart.song?.artist}의 다른 트랙이에요`,
+        });
+      }
+      if (creatorAffinity.has(chart.creatorId) && !chart.isBuiltin) {
+        creatorArtistScore += 4.5;
+        reasons.push({
+          weight: 18,
+          text: `플레이했던 제작자 ${chart.creatorName}의 채보예요`,
+        });
+      }
+      if (followedSet.has(chart.creatorId)) {
+        creatorArtistScore += 6;
+        reasons.push({
+          weight: 22,
+          text: `팔로우 중인 제작자 ${chart.creatorName}의 채보예요`,
+        });
+      }
     }
-    const creatorHit = creatorAffinity.get(chart.creatorId);
-    if (creatorHit && !chart.isBuiltin) {
-      creatorArtistScore += 6;
-      reasons.push({
-        weight: 20,
-        text: `플레이했던 제작자 ${chart.creatorName}의 채보`,
-      });
-    }
-    if (followedSet.has(chart.creatorId)) {
-      creatorArtistScore += 6;
-      reasons.push({
-        weight: 22,
-        text: `팔로우 중인 제작자 ${chart.creatorName}`,
-      });
-    }
-    creatorArtistScore = Math.min(12, creatorArtistScore);
+    const preferenceMatch = Math.round((tagScore + keyScore + Math.min(9, creatorArtistScore)) * 10) / 10;
 
-    // 7. Discovery & Freshness Adjustment
-    let discoveryDelta = 0;
-    const isFocusSelf = focusSeedChartId === chart.id;
-    if (isFocusSelf) {
-      discoveryDelta = -35;
-    } else if (veryRecentChartIds.has(chart.id)) {
-      discoveryDelta = -20;
-    } else if (recentlyPlayedChartIds.has(chart.id)) {
-      discoveryDelta = -9;
-    } else if (playedSongIds.has(chart.songId)) {
-      // Unplayed difficulty of a song the user already enjoyed!
-      discoveryDelta = 5;
+    // C. Difficulty Match (0..20)
+    const levelDist = Math.abs(chart.levelRating - targetLevel);
+    const difficultyMatch =
+      Math.round(20 * Math.exp(-(levelDist * levelDist) / (2 * 3.1 * 3.1)) * 10) / 10;
+
+    if (difficultyMatch >= 15) {
       reasons.push({
-        weight: 18,
-        text: '최근 즐긴 곡의 미플레이 난이도 도전',
+        weight: difficultyMatch,
+        text:
+          levelShift > 1
+            ? `현재 실력에서 한 단계 도전하기 좋은 Lv.${chart.levelRating} 채보예요`
+            : `비슷한 난이도의 추천 채보예요 (Lv.${chart.levelRating})`,
       });
-    } else {
-      // Brand-new song discovery bonus
-      discoveryDelta = 11;
     }
 
-    // 8. Community Quality & Engagement Prior (0..6)
-    const popularityPrior = Math.min(
-      6,
-      Math.log1p(chart.playCount * 0.4 + chart.likeCount * 2.2 + chart.favoriteCount * 2) * 1.15
+    // D. Quality Signal (damped log engagement + note completeness gate, 0..10)
+    const qualityPass = passesQualityGate(chart);
+    const engagementLog = Math.min(
+      7,
+      Math.log1p(chart.playCount * 0.35 + chart.likeCount * 2.4 + chart.favoriteCount * 2.2) * 1.25
     );
+    const qualitySignal = Math.round(((qualityPass ? 3 : -6) + engagementLog) * 10) / 10;
 
-    // Deterministic micro-jitter when user clicks Refresh (↻) so recommendations breathe naturally
+    // E. Freshness & Unplayed Discovery (prevents old popular monopoly, -28..+14)
+    const ageDays = Math.max(
+      0,
+      (Date.now() - new Date(chart.createdAt).getTime()) / (1000 * 60 * 60 * 24)
+    );
+    let freshness = 0;
+    if (qualityPass && !chart.isBuiltin && ageDays <= 14) {
+      freshness += Math.round((7 * Math.exp(-ageDays / 10)) * 10) / 10;
+      if (ageDays <= 7) {
+        reasons.push({
+          weight: 16.5,
+          text: '새롭게 등록된 검증 채보예요',
+        });
+      }
+    }
+
+    if (focusSeedChartId === chart.id) {
+      freshness -= 35;
+    } else if (veryRecentChartIds.has(chart.id)) {
+      freshness -= 20;
+    } else if (recentlyPlayedChartIds.has(chart.id)) {
+      freshness -= 9;
+    } else if (playedSongIds.has(chart.songId)) {
+      freshness += 4;
+      reasons.push({
+        weight: 17,
+        text: '최근 즐긴 곡의 아직 안 해본 난이도예요',
+      });
+    } else if (qualityPass) {
+      freshness += 8;
+    }
+
     const jitter =
       jitterSeed === 0
         ? 0
         : (((Math.sin((index + 1) * 12.9898 + jitterSeed * 78.233) * 43758.5453) % 1) + 1) %
             1 *
-          4.5;
+          4;
 
     const rawScore =
-      bpmScore +
-      tagScore +
-      skillScore +
-      keyScore +
-      patternScore +
-      creatorArtistScore +
-      discoveryDelta +
-      popularityPrior +
-      jitter;
-
-    // Normalize into intuitive 64..99% match badge
-    const normalized = Math.max(64, Math.min(99, Math.round(52 + rawScore * 0.44)));
+      contentSimilarity + preferenceMatch + difficultyMatch + qualitySignal + freshness + jitter;
+    const matchPercent = Math.max(64, Math.min(99, Math.round(51 + rawScore * 0.43)));
 
     reasons.sort((a, b) => b.weight - a.weight);
     const orderedReasonTexts = Array.from(new Set(reasons.map((r) => r.text)));
-    const fallbackReason = hasRecentHistory
-      ? closestSeed
-        ? `「${closestSeed.chart.title}」 플레이 취향 기반 추천`
-        : `${dominantKey}K · Lv.${chart.levelRating} 맞춤 추천`
-      : chart.isBuiltin
-        ? 'BEATVERSE 공식 추천 오리지널 트랙'
-        : `커뮤니티 추천 채보 (by ${chart.creatorName})`;
-
-    const primaryReason = orderedReasonTexts[0] ?? fallbackReason;
+    const fallbackReason = !personalizationEnabled
+      ? chart.isBuiltin
+        ? '검증된 공식 오리지널 추천 채보예요'
+        : `${chart.creatorName} 제작자의 검증된 채보예요`
+      : hasRecentHistory && closestSeed
+        ? `최근 플레이한 「${closestSeed.chart.title}」과 비슷해요`
+        : `${dominantKey}K · Lv.${chart.levelRating} 추천 채보예요`;
 
     return {
       chart,
-      rawScore,
-      matchPercent: normalized,
-      primaryReason,
+      rawScore: Math.round(rawScore * 100) / 100,
+      matchPercent,
+      primaryReason: orderedReasonTexts[0] ?? fallbackReason,
       reasons: orderedReasonTexts.length > 0 ? orderedReasonTexts.slice(0, 3) : [fallbackReason],
       seedTitle: closestSeed?.chart.title,
+      breakdown: {
+        contentSimilarity,
+        preferenceMatch,
+        difficultyMatch,
+        qualitySignal,
+        freshness: Math.round(freshness * 10) / 10,
+        diversityAdjustment: 0,
+      },
     };
   });
 
-  items.sort((a, b) => b.rawScore - a.rawScore);
+  prelimItems.sort((a, b) => b.rawScore - a.rawScore);
+
+  // Apply diversity & anti-monopoly re-ranking
+  const items = applyRecommendationDiversity(prelimItems);
 
   const byChartId = new Map<string, RecommendedChartItem>();
   for (const item of items) {
@@ -669,6 +631,7 @@ export function buildPersonalizedRecommendations(opts: {
 
   return {
     profile: {
+      personalizationEnabled,
       hasRecentHistory,
       analyzedPlayCount: validRecords.length,
       seedTitles: uniqueSeedTitles,
@@ -680,6 +643,7 @@ export function buildPersonalizedRecommendations(opts: {
       topTags: sortedTopTags,
       averageRecentAccuracy: Math.round(avgAcc * 10) / 10,
       skillDirectiveLabel,
+      dismissedCount: dismissedSet.size + mutedCreatorSet.size,
     },
     items,
     byChartId,
@@ -687,9 +651,169 @@ export function buildPersonalizedRecommendations(opts: {
 }
 
 /**
- * Groups sibling difficulties of the same song (by same creator for community maps,
- * or by songId for builtin official tracks) into Rhythm Plus V2-style Song Rows.
+ * Song Detail Page: Similar Songs (distinct songId) based on content features.
  */
+export function getSimilarSongsForDetail(
+  target: Chart,
+  allCharts: Chart[],
+  limit = 4
+): RecommendedChartItem[] {
+  const bundle = buildPersonalizedRecommendations({
+    charts: allCharts.filter((c) => c.songId !== target.songId),
+    recentRecords: [],
+    likedIds: [target.id],
+    preferredKeyCount: target.keyCount,
+    focusSeedChartId: target.id,
+  });
+
+  // Ensure target itself is used as seed even though filtered from output
+  const targetTags = new Set(extractChartFeatureTags(target));
+  const targetNps = computeChartNps(target);
+
+  const scored = allCharts
+    .filter((c) => c.songId !== target.songId && passesQualityGate(c))
+    .map((c) => {
+      const bpmDist = harmonicBpmDistance(c.bpm, target.bpm);
+      const bpmSim = 26 * Math.exp(-(bpmDist * bpmDist) / (2 * 22 * 22));
+      const cTags = extractChartFeatureTags(c).filter((t) => t !== 'official' && t !== 'community');
+      const shared = cTags.filter((t) => targetTags.has(t));
+      const tagSim = Math.min(24, shared.length * 10);
+      const lvlSim = 18 * Math.exp(-Math.pow(c.levelRating - target.levelRating, 2) / 18);
+      const keySim = c.keyCount === target.keyCount ? 12 : 4;
+      const npsSim = 10 * Math.exp(-Math.pow(computeChartNps(c) - targetNps, 2) / 4);
+      const raw = bpmSim + tagSim + lvlSim + keySim + npsSim;
+      const reasons: string[] = [];
+      if (bpmDist <= 14) reasons.push(`비슷한 템포 (${c.bpm} BPM)`);
+      if (shared.length > 0) reasons.push(`공통 태그 #${shared.slice(0, 2).join(' · #')}`);
+      if (Math.abs(c.levelRating - target.levelRating) <= 2) {
+        reasons.push(`유사 난이도 (Lv.${c.levelRating})`);
+      }
+      const primaryReason = reasons[0] ?? `${c.keyCount}K · ${c.bpm} BPM 추천 곡`;
+      return {
+        chart: c,
+        rawScore: raw,
+        matchPercent: Math.max(66, Math.min(99, Math.round(52 + raw * 0.5))),
+        primaryReason,
+        reasons: reasons.length > 0 ? reasons : [primaryReason],
+        breakdown: {
+          contentSimilarity: Math.round((bpmSim + npsSim) * 10) / 10,
+          preferenceMatch: tagSim + keySim,
+          difficultyMatch: Math.round(lvlSim * 10) / 10,
+          qualitySignal: 5,
+          freshness: 0,
+          diversityAdjustment: 0,
+        },
+      };
+    })
+    .sort((a, b) => b.rawScore - a.rawScore);
+
+  const diversified = applyRecommendationDiversity(scored);
+  return (diversified.length > 0 ? diversified : bundle.items).slice(0, limit);
+}
+
+/**
+ * Song Detail Page: Picks the single best sibling difficulty for the user's current skill level.
+ */
+export function getRecommendedSiblingChartId(
+  siblingCharts: Chart[],
+  recentRecords: PlayResult[],
+  playerLevel: number
+): string | null {
+  if (siblingCharts.length <= 1) return null;
+  const recentSample = recentRecords.slice(0, 10);
+  let targetRating = Math.max(4, Math.min(16, 4 + Math.floor(playerLevel * 0.9)));
+  if (recentSample.length > 0) {
+    const avgAcc = recentSample.reduce((s, r) => s + r.accuracy, 0) / recentSample.length;
+    const avgDiff =
+      recentSample.reduce((s, r) => {
+        const base =
+          r.difficulty === 'easy' ? 5 : r.difficulty === 'normal' ? 9 : r.difficulty === 'hard' ? 14 : 18;
+        return s + base;
+      }, 0) / recentSample.length;
+    targetRating = avgAcc >= 95 ? avgDiff + 1.5 : avgAcc < 78 ? avgDiff - 1.5 : avgDiff;
+  }
+
+  let best = siblingCharts[0];
+  let bestDist = Infinity;
+  for (const ch of siblingCharts) {
+    const d = Math.abs(ch.levelRating - targetRating);
+    if (d < bestDist) {
+      bestDist = d;
+      best = ch;
+    }
+  }
+  return best?.id ?? null;
+}
+
+/**
+ * Result Screen: Next Challenge & Similar Difficulty Picks based on just-finished PlayResult.
+ */
+export function getPostPlayRecommendations(opts: {
+  result: PlayResult;
+  allCharts: Chart[];
+  dismissedChartIds?: string[];
+  limit?: number;
+}): Array<{ chart: Chart; badge: string; reason: string }> {
+  const { result, allCharts, dismissedChartIds = [], limit = 3 } = opts;
+  const dismissed = new Set(dismissedChartIds);
+  const current = allCharts.find((c) => c.id === result.chartId);
+  const curLevel =
+    current?.levelRating ??
+    (result.difficulty === 'easy'
+      ? 5
+      : result.difficulty === 'normal'
+        ? 9
+        : result.difficulty === 'hard'
+          ? 14
+          : 18);
+  const curBpm = current?.bpm ?? 132;
+
+  const targetDelta =
+    result.cleared && !result.failed && result.accuracy >= 95
+      ? 2
+      : result.cleared && !result.failed && result.accuracy >= 86
+        ? 0
+        : -2;
+  const desiredLevel = Math.max(2, Math.min(20, curLevel + targetDelta));
+
+  const candidates = allCharts
+    .filter((c) => c.id !== result.chartId && !dismissed.has(c.id) && passesQualityGate(c))
+    .map((c) => {
+      const levelDist = Math.abs(c.levelRating - desiredLevel);
+      const bpmDist = harmonicBpmDistance(c.bpm, curBpm);
+      const sameKeyBonus = c.keyCount === result.keyCount ? 14 : 0;
+      const diffSongBonus = c.songId !== result.songId ? 6 : 2;
+      const score =
+        28 * Math.exp(-(levelDist * levelDist) / 9) +
+        18 * Math.exp(-(bpmDist * bpmDist) / (2 * 26 * 26)) +
+        sameKeyBonus +
+        diffSongBonus;
+
+      const badge =
+        c.levelRating > curLevel
+          ? '다음 단계 도전'
+          : c.levelRating < curLevel
+            ? '안정권 빌드업'
+            : '비슷한 난이도';
+      const reason =
+        c.songId === result.songId
+          ? `같은 곡의 ${c.keyCount}K · Lv.${c.levelRating} 채보`
+          : `${c.keyCount}K · Lv.${c.levelRating} · ${c.bpm} BPM`;
+      return { chart: c, score, badge, reason };
+    })
+    .sort((a, b) => b.score - a.score);
+
+  const out: Array<{ chart: Chart; badge: string; reason: string }> = [];
+  const usedSongs = new Set<string>();
+  for (const cand of candidates) {
+    if (usedSongs.has(cand.chart.songId) && candidates.length > limit * 2) continue;
+    usedSongs.add(cand.chart.songId);
+    out.push({ chart: cand.chart, badge: cand.badge, reason: cand.reason });
+    if (out.length >= limit) break;
+  }
+  return out;
+}
+
 export function groupChartsIntoSongSets(opts: {
   charts: Chart[];
   recommendationMap?: Map<string, RecommendedChartItem>;
@@ -714,7 +838,6 @@ export function groupChartsIntoSongSets(opts: {
       (a, b) => a.keyCount - b.keyCount || a.levelRating - b.levelRating
     );
 
-    // Pick best representative chart (highest recommendation or relevance, else normal/mid difficulty)
     let representative = sortedCharts[Math.floor((sortedCharts.length - 1) / 2)] ?? sortedCharts[0];
     let bestRec: RecommendedChartItem | undefined;
     let bestRel = 0;
@@ -779,31 +902,37 @@ export function groupChartsIntoSongSets(opts: {
 }
 
 /**
- * Scores trending / popularity rank by selected time period for the "인기곡" tab.
+ * Bayesian-damped, quality-gated, time-decayed Trending scorer (separates Trending from raw cumulative plays).
  */
 export function scorePopularGroup(group: SongGroupItem, period: PopularPeriod): number {
   const ageHours = Math.max(
     1,
     (Date.now() - new Date(group.latestCreatedAt).getTime()) / (1000 * 60 * 60)
   );
+  const qualityGate = group.representative.noteCount >= 10 ? 1.0 : 0.25;
+  const rawInteractions = group.totalPlays + group.totalLikes * 3;
+  // Confidence damping so 1 play + 1 like has lower statistical confidence than sustained activity
+  const confidence = rawInteractions / (rawInteractions + 5);
   const baseEngagement =
-    group.totalPlays * 1.2 + group.totalLikes * 4.5 + (group.isBuiltin ? 6 : 10);
+    (group.totalPlays * 1.15 + group.totalLikes * 4.2 + (group.isBuiltin ? 4 : 8)) *
+    (0.42 + 0.58 * confidence) *
+    qualityGate;
 
   if (period === 'realtime') {
-    return baseEngagement / Math.pow(ageHours + 6, 0.32);
+    return baseEngagement / Math.pow(ageHours + 6, 0.36);
   }
   if (period === 'today') {
-    const recencyBoost = ageHours <= 36 ? 2.1 : ageHours <= 96 ? 1.35 : 0.85;
-    return baseEngagement * recencyBoost;
+    const recencyBoost = ageHours <= 36 ? 2.15 : ageHours <= 96 ? 1.35 : 0.82;
+    return (baseEngagement * recencyBoost) / Math.pow(ageHours + 12, 0.18);
   }
   if (period === 'week') {
-    const weekBoost = ageHours <= 24 * 7 ? 1.65 : 1.0;
-    return baseEngagement * weekBoost + group.totalLikes * 2;
+    const weekBoost = ageHours <= 24 * 7 ? 1.65 : 0.92;
+    return baseEngagement * weekBoost + group.totalLikes * 1.8;
   }
   if (period === 'month') {
-    return group.totalPlays * 1.4 + group.totalLikes * 5;
+    return (group.totalPlays * 1.3 + group.totalLikes * 4.5) * qualityGate;
   }
-  // 'rising' (급상승): strongly favors newer player-created & high-like-ratio uploads
-  const likeRatio = (group.totalLikes + 2) / Math.max(3, group.totalPlays + 3);
-  return (baseEngagement * (1 + likeRatio * 2.5)) / Math.pow(ageHours + 4, 0.48);
+  // 'rising' (급상승): strongly favors high engagement velocity relative to age
+  const likeVelocity = (group.totalLikes + 1.5) / Math.max(4, group.totalPlays + 4);
+  return (baseEngagement * (1 + likeVelocity * 2.4)) / Math.pow(ageHours + 4, 0.52);
 }

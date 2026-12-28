@@ -8,7 +8,13 @@ export type BugReportCategory =
   | 'ui_mobile'
   | 'other';
 
-export type BugReportStatus = 'received' | 'investigating' | 'resolved';
+export type BugReportStatus =
+  | 'received'
+  | 'investigating'
+  | 'fixing'
+  | 'resolved'
+  | 'cannot_reproduce'
+  | 'deferred';
 
 export const BUG_CATEGORY_LABELS: Record<BugReportCategory, string> = {
   gameplay_sync: '게임 플레이 / 노트 싱크',
@@ -23,9 +29,12 @@ export const BUG_STATUS_META: Record<
   BugReportStatus,
   { label: string; color: string; bg: string }
 > = {
-  received: { label: '접수', color: '#FFBE3B', bg: 'rgba(255, 190, 59, 0.16)' },
-  investigating: { label: '확인 중', color: '#00D9FF', bg: 'rgba(0, 217, 255, 0.16)' },
-  resolved: { label: '수정 완료', color: '#2DE0A0', bg: 'rgba(45, 224, 160, 0.16)' },
+  received: { label: '접수', color: '#F2BC68', bg: 'rgba(242, 188, 104, 0.16)' },
+  investigating: { label: '확인 중', color: '#58D5F7', bg: 'rgba(88, 213, 247, 0.16)' },
+  fixing: { label: '수정 중', color: '#8B9BFF', bg: 'rgba(139, 155, 255, 0.18)' },
+  resolved: { label: '수정 완료', color: '#56D6A0', bg: 'rgba(86, 214, 160, 0.16)' },
+  cannot_reproduce: { label: '재현 불가', color: '#A3A9B5', bg: 'rgba(163, 169, 181, 0.16)' },
+  deferred: { label: '보류', color: '#A78BFA', bg: 'rgba(167, 139, 250, 0.16)' },
 };
 
 export interface BugReportItem {
@@ -33,6 +42,7 @@ export interface BugReportItem {
   category: BugReportCategory;
   title: string;
   description: string;
+  stepsToReproduce?: string;
   pageRoute: string;
   browserInfo: string;
   viewport: string;

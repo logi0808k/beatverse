@@ -106,6 +106,7 @@ export function StudioPage({
   const [hasTestPlayed, setHasTestPlayed] = useState(false);
   const [publishOpen, setPublishOpen] = useState(false);
   const [tagsInput, setTagsInput] = useState((chart.tags ?? []).join(', '));
+  const [autoSaveStatus, setAutoSaveStatus] = useState<string>('');
 
   const audioEngineRef = useRef<BeatverseAudioEngine | null>(null);
   const previewRafRef = useRef<number | null>(null);
@@ -187,10 +188,37 @@ export function StudioPage({
 
   const deleteSelected = useCallback(() => {
     if (selectedIds.length === 0) return;
+    if (
+      selectedIds.length >= 10 &&
+      !window.confirm(`선택한 노트 ${selectedIds.length}개를 한 번에 삭제하시겠습니까? (Ctrl+Z로 복구 가능)`)
+    ) {
+      return;
+    }
     const sel = new Set(selectedIds);
     commitNotes(chart.notes.filter((n) => !sel.has(n.id)));
     setSelectedIds([]);
   }, [chart.notes, commitNotes, selectedIds]);
+
+  // Debounced automatic draft protection so work is never accidentally lost
+  useEffect(() => {
+    if (tab !== 'editor' || chart.notes.length === 0) return;
+    const timer = window.setTimeout(() => {
+      const snapshot: Chart = {
+        ...chart,
+        creatorId: user?.id ?? 'local-guest',
+        creatorName: profile.username,
+        noteCount: chart.notes.length,
+      };
+      setDrafts(saveDraftChart(snapshot));
+      const nowStr = new Date().toLocaleTimeString('ko-KR', {
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+      });
+      setAutoSaveStatus(`자동 저장됨 · ${nowStr}`);
+    }, 2000);
+    return () => window.clearTimeout(timer);
+  }, [chart, profile.username, tab, user?.id]);
 
   // Editor keyboard shortcuts
   useEffect(() => {
@@ -479,7 +507,12 @@ export function StudioPage({
           </div>
 
           {tab === 'editor' && (
-            <div className="flex items-center gap-1.5">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {autoSaveStatus && (
+                <span className="mr-1 text-[11px] font-medium text-[var(--bv-success)] bv-tabular">
+                  ✓ {autoSaveStatus}
+                </span>
+              )}
               <Button size="sm" variant="secondary" icon={<Save className="h-3.5 w-3.5" />} onClick={handleSaveDraft}>
                 저장
               </Button>

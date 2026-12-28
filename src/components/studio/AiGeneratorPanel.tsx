@@ -653,8 +653,11 @@ export function AiGeneratorPanel({
                     불러오기
                   </Button>
                 </div>
-                <p className="text-[11px] text-[var(--bv-text-muted)]">
-                  MP3 파일 없이도 링크를 붙여넣으면 제목·아티스트·영상 길이를 자동으로 불러와 Gemini AI가 원곡 끝까지 채보를 생성합니다.
+                <p className="text-[11px] leading-relaxed text-[var(--bv-text-muted)]">
+                  MP3 파일 없이 링크만으로 제목·아티스트·영상 길이를 불러와 원곡 길이 끝까지 채보를 생성합니다.
+                  <span className="mt-1 block text-[10px] text-[var(--bv-warning)]">
+                    ※ 안내: YouTube URL 간편 모드는 YouTube 영상·음원을 다운로드하거나 실제 오디오를 직접 디코딩하지 않으며, 공식 메타데이터와 BPM·곡 구조 추정 기반으로 채보를 설계합니다. 실제 파형·온셋 직접 분석은 [오디오 파일 정밀 분석] 모드를 이용해 주세요.
+                  </span>
                 </p>
               </div>
 

@@ -53,11 +53,15 @@ export async function fetchYouTubeOEmbed(rawUrl) {
         fetched: false,
       };
     }
-    const data = await res.json();
+    const rawText = await res.text();
+    if (rawText.length > 65536) {
+      throw new Error('Upstream oEmbed payload exceeded safe size limit');
+    }
+    const data = JSON.parse(rawText);
     return {
       videoId,
-      title: data.title || `YouTube Video (${videoId})`,
-      authorName: data.author_name || 'Unknown Channel',
+      title: String(data.title || `YouTube Video (${videoId})`).slice(0, 180),
+      authorName: String(data.author_name || 'Unknown Channel').slice(0, 120),
       thumbnailUrl: data.thumbnail_url || `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
       watchUrl,
       fetched: true,

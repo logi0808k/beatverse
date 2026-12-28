@@ -26,6 +26,11 @@ const KEYS = {
   playlists: 'beatverse.playlists.v1',
   followedCreators: 'beatverse.followedCreators.v1',
   recentSearches: 'beatverse.recentSearches.v1',
+  searchHistoryEnabled: 'beatverse.searchHistoryEnabled.v1',
+  personalizationEnabled: 'beatverse.personalizationEnabled.v1',
+  dismissedChartIds: 'beatverse.dismissedCharts.v1',
+  mutedCreatorIds: 'beatverse.mutedCreators.v1',
+  bugReceiptCodes: 'beatverse.bugReceiptCodes.v1',
 } as const;
 
 export interface UserPlaylist {
@@ -355,12 +360,22 @@ export function toggleFollowedCreator(creatorId: string): {
   return { followedIds, following };
 }
 
+export function isSearchHistoryEnabled(): boolean {
+  return readJson<boolean>(KEYS.searchHistoryEnabled, true);
+}
+
+export function setSearchHistoryEnabled(enabled: boolean): boolean {
+  writeJson(KEYS.searchHistoryEnabled, enabled);
+  return enabled;
+}
+
 export function loadRecentSearchQueries(): string[] {
   return readJson<string[]>(KEYS.recentSearches, []);
 }
 
 export function pushRecentSearchQuery(query: string): string[] {
-  const clean = query.trim();
+  if (!isSearchHistoryEnabled()) return loadRecentSearchQueries();
+  const clean = query.trim().slice(0, 60);
   if (!clean) return loadRecentSearchQueries();
   const prev = loadRecentSearchQueries().filter(
     (q) => q.toLowerCase() !== clean.toLowerCase()
@@ -370,7 +385,65 @@ export function pushRecentSearchQuery(query: string): string[] {
   return next;
 }
 
+export function removeRecentSearchQuery(query: string): string[] {
+  const target = query.trim().toLowerCase();
+  const next = loadRecentSearchQueries().filter((q) => q.toLowerCase() !== target);
+  writeJson(KEYS.recentSearches, next);
+  return next;
+}
+
 export function clearRecentSearchQueries(): string[] {
   writeJson(KEYS.recentSearches, []);
   return [];
+}
+
+export function isPersonalizationEnabled(): boolean {
+  return readJson<boolean>(KEYS.personalizationEnabled, true);
+}
+
+export function setPersonalizationEnabled(enabled: boolean): boolean {
+  writeJson(KEYS.personalizationEnabled, enabled);
+  return enabled;
+}
+
+export function loadDismissedChartIds(): string[] {
+  return readJson<string[]>(KEYS.dismissedChartIds, []);
+}
+
+export function dismissRecommendedChart(chartId: string): string[] {
+  const next = Array.from(new Set([chartId, ...loadDismissedChartIds()])).slice(0, 200);
+  writeJson(KEYS.dismissedChartIds, next);
+  return next;
+}
+
+export function resetDismissedRecommendations(): void {
+  writeJson(KEYS.dismissedChartIds, []);
+  writeJson(KEYS.mutedCreatorIds, []);
+}
+
+export function loadMutedCreatorIds(): string[] {
+  return readJson<string[]>(KEYS.mutedCreatorIds, []);
+}
+
+export function muteRecommendedCreator(creatorId: string): string[] {
+  const next = Array.from(new Set([creatorId, ...loadMutedCreatorIds()])).slice(0, 100);
+  writeJson(KEYS.mutedCreatorIds, next);
+  return next;
+}
+
+export interface LocalBugReceipt {
+  id: string;
+  receiptCode: string;
+  title: string;
+  createdAt: string;
+}
+
+export function loadBugReceipts(): LocalBugReceipt[] {
+  return readJson<LocalBugReceipt[]>(KEYS.bugReceiptCodes, []);
+}
+
+export function appendBugReceipt(item: LocalBugReceipt): LocalBugReceipt[] {
+  const next = [item, ...loadBugReceipts().filter((x) => x.id !== item.id)].slice(0, 25);
+  writeJson(KEYS.bugReceiptCodes, next);
+  return next;
 }

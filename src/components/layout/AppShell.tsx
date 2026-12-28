@@ -424,12 +424,12 @@ export function AppShell({
       )}
 
       {/* Main Content */}
-      <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6 sm:py-8">
+      <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 pb-24 sm:px-6 sm:py-8 md:pb-12">
         {children}
       </main>
 
       {/* Subtle Footer */}
-      <footer className="border-t border-[var(--bv-border)] py-5 pb-16 text-center text-[11px] text-[var(--bv-text-subtle)] sm:pb-6">
+      <footer className="border-t border-[var(--bv-border)] py-5 pb-24 text-center text-[11px] text-[var(--bv-text-subtle)] md:pb-6">
         <div className="mx-auto flex max-w-7xl flex-col items-center justify-between gap-2 px-6 sm:flex-row">
           <div className="flex items-center gap-2">
             <span className="font-display tracking-wider text-[var(--bv-text-muted)]">
@@ -467,16 +467,49 @@ export function AppShell({
         </div>
       </footer>
 
-      {/* Always-accessible Floating Bug Report Pill (bottom-right) */}
+      {/* Always-accessible Floating Bug Report Pill (lifted above mobile bottom nav) */}
       <button
         type="button"
         onClick={onOpenBugReport}
         aria-label="버그 제보 열기"
-        className="bv-glass fixed bottom-5 right-5 z-40 inline-flex items-center gap-2 rounded-full border border-[#FFBE3B]/40 px-3.5 py-2 text-xs font-semibold text-[var(--bv-text)] shadow-xl transition hover:scale-105 hover:border-[#FFBE3B]"
+        className="bv-glass fixed bottom-20 right-4 z-40 inline-flex items-center gap-2 rounded-full border border-[var(--bv-warning)]/40 px-3 py-2 text-xs font-semibold text-[var(--bv-text)] shadow-xl transition hover:border-[var(--bv-warning)] md:bottom-5 md:right-5"
       >
-        <Bug className="h-4 w-4 text-[#FFBE3B]" />
+        <Bug className="h-4 w-4 text-[var(--bv-warning)]" />
         <span className="hidden sm:inline">버그 제보</span>
       </button>
+
+      {/* Mobile Bottom Navigation Bar (360px ~ 767px) */}
+      <nav
+        aria-label="모바일 하단 메뉴"
+        className="bv-glass fixed inset-x-0 bottom-0 z-40 grid grid-cols-5 border-t border-[var(--bv-border)] px-1 py-1.5 pb-[max(0.375rem,env(safe-area-inset-bottom))] md:hidden"
+      >
+        {(
+          [
+            { id: 'home' as AppRoute, label: '홈', icon: Home },
+            { id: 'play' as AppRoute, label: '탐색·검색', icon: Search },
+            { id: 'studio' as AppRoute, label: '스튜디오', icon: Sliders },
+            { id: 'pvp' as AppRoute, label: '아레나', icon: Swords },
+            { id: 'profile' as AppRoute, label: '프로필', icon: User },
+          ] as const
+        ).map((item) => {
+          const Icon = item.icon;
+          const isActive = activeNav === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => handleNavClick(item.id)}
+              className={cn(
+                'flex flex-col items-center justify-center gap-0.5 rounded-xl py-1 text-[10px] font-semibold transition',
+                isActive ? 'text-[var(--bv-primary)]' : 'text-[var(--bv-text-muted)]'
+              )}
+            >
+              <Icon className="h-4 w-4" />
+              <span className="truncate">{item.label}</span>
+            </button>
+          );
+        })}
+      </nav>
     </div>
   );
 }

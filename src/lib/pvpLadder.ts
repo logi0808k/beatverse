@@ -1,4 +1,5 @@
-import type { DifficultyKey } from '../types/game';
+import type { Chart, DifficultyKey } from '../types/game';
+import type { PvpChartSummary } from '../types/pvp';
 
 export type PvpTierId =
   | 'iron'
@@ -329,4 +330,23 @@ export const DJ_TITLES: DjTitleDef[] = [
 
 export function getPlateById(id?: string): DjPlateTheme {
   return DJ_PLATES.find((p) => p.id === id) ?? DJ_PLATES[0];
+}
+
+export function toPvpChartSummary(c: Chart, includeNotes = false): PvpChartSummary {
+  return {
+    chartId: c.id,
+    title: c.title,
+    artist: c.song?.artist || c.creatorName,
+    difficulty: c.difficulty,
+    keyCount: c.keyCount,
+    bpm: c.bpm,
+    noteCount: c.noteCount,
+    durationSec: Math.max(15, Math.round(c.endTimeSec - c.startTimeSec)),
+    thumbnailUrl: c.thumbnailUrl,
+    youtubeId: c.youtubeId || c.song?.youtubeId,
+    youtubeUrl: c.youtubeUrl || c.song?.youtubeUrl,
+    startTimeSec: c.startTimeSec,
+    endTimeSec: c.endTimeSec,
+    notesSnapshot: includeNotes && c.notes.length > 0 && c.notes.length <= 4000 ? c.notes : undefined,
+  };
 }
