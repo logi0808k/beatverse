@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   Activity,
@@ -8,6 +16,7 @@ import {
   Check,
   CheckCircle2,
   ChevronDown,
+  ChevronUp,
   Clock,
   Dices,
   Download,
@@ -16,6 +25,7 @@ import {
   EyeOff,
   Flame,
   FolderPlus,
+  Gauge,
   Heart,
   History,
   ListMusic,
@@ -31,6 +41,7 @@ import {
   Search,
   Send,
   Share2,
+  Shuffle,
   SlidersHorizontal,
   Sparkles,
   Star,
@@ -38,6 +49,7 @@ import {
   UserCheck,
   UserPlus,
   Users,
+  Volume2,
   Wand2,
   WifiOff,
   X,
@@ -70,6 +82,7 @@ import {
   toggleFollowedCreator,
   type UserPlaylist,
 } from '../lib/localStore';
+import { SPRING_CHEWY, SPRING_FLUID, SPRING_SNAPPY } from '../lib/motion';
 import {
   buildPersonalizedRecommendations,
   computeChartNps,
@@ -93,11 +106,19 @@ import {
   type SearchSortMode,
   type SearchUiStatus,
 } from '../lib/searchEngine';
-import { formatNumber, formatRelativeDate, formatTime } from '../lib/utils';
+import { SKINS } from '../lib/skins';
+import { cn, formatNumber, formatRelativeDate, formatTime } from '../lib/utils';
 import { addComment, deleteOwnComment, fetchComments } from '../services/repository';
 import { adminDeleteCommentApi } from '../services/apiClient';
 import type { CommentItem } from '../types/database';
-import type { Chart, DifficultyKey, KeyCount, PlayResult } from '../types/game';
+import type {
+  Chart,
+  DifficultyKey,
+  GaugeMode,
+  KeyCount,
+  LaneEffector,
+  PlayResult,
+} from '../types/game';
 import { Button } from '../components/ui/Button';
 import { Card } from '../components/ui/Card';
 import { ChartArtwork } from '../components/ui/ChartArtwork';
@@ -111,11 +132,11 @@ const CATALOG_TABS: {
   icon: typeof Star;
   accent: string;
 }[] = [
-  { id: 'recommend', label: '추천', icon: Star, accent: '#F2BC68' },
-  { id: 'favorites', label: '즐겨찾기', icon: Heart, accent: '#F07878' },
-  { id: 'following', label: '팔로잉', icon: Users, accent: '#A78BFA' },
-  { id: 'popular', label: '인기곡', icon: Flame, accent: '#F2BC68' },
-  { id: 'all', label: '모든 곡', icon: Search, accent: '#8B9BFF' },
+  { id: 'recommend', label: '추천', icon: Star, accent: '#FBBF24' },
+  { id: 'favorites', label: '즐겨찾기', icon: Heart, accent: '#FB7185' },
+  { id: 'following', label: '팔로잉', icon: Users, accent: '#C084FC' },
+  { id: 'popular', label: '인기곡', icon: Flame, accent: '#F59E0B' },
+  { id: 'all', label: '모든 곡', icon: Search, accent: '#38BDF8' },
 ];
 
 const POPULAR_PERIODS: { id: PopularPeriod; label: string }[] = [
@@ -143,9 +164,22 @@ const SORT_LABELS: Record<SearchSortMode, string> = {
   bpm: 'BPM순',
 };
 
+const EFFECTOR_CYCLE: { id: LaneEffector; label: string; short: string }[] = [
+  { id: 'none', label: 'NORMAL', short: 'OFF' },
+  { id: 'mirror', label: 'MIRROR', short: 'MIR' },
+  { id: 'random', label: 'RANDOM', short: 'RND' },
+  { id: 'half_random', label: 'HALF RND', short: 'H-R' },
+];
+
+const GAUGE_CYCLE: { id: GaugeMode; label: string; color: string }[] = [
+  { id: 'standard', label: 'STANDARD', color: '#38BDF8' },
+  { id: 'hard', label: 'HARD LIFE', color: '#FB7185' },
+  { id: 'no_fail', label: 'NO FAIL', color: '#34D399' },
+];
+
 function DensityBars({ nps }: { nps: number }) {
   const filled = Math.max(1, Math.min(5, Math.round(nps / 1.15)));
-  const colors = ['#56D6A0', '#58D5F7', '#F2BC68', '#A78BFA', '#F07878'];
+  const colors = ['#34D399', '#38BDF8', '#FBBF24', '#C084FC', '#FB7185'];
   return (
     <span className="inline-flex items-end gap-[2px]" title={`초당 노트 밀도 ${nps.toFixed(1)} NPS`}>
       {[0, 1, 2, 3, 4].map((idx) => (
@@ -154,11 +188,42 @@ function DensityBars({ nps }: { nps: number }) {
           className="w-[2.5px] rounded-full"
           style={{
             height: `${7 + idx * 1.5}px`,
-            backgroundColor: idx < filled ? colors[idx] : 'rgba(255,255,255,0.14)',
+            backgroundColor: idx < filled ? colors[idx] : 'rgba(255,255,255,0.16)',
           }}
         />
       ))}
     </span>
+  );
+}
+
+/**
+ * DJMAX RESPECT V 15-Star Neon Level Meter
+ */
+function DjmaxStarMeter({ levelRating, color }: { levelRating: number; color: string }) {
+  const filledStars = Math.max(1, Math.min(15, Math.round((levelRating / 20) * 15)));
+  return (
+    <div
+      className="flex items-center gap-[3px]"
+      aria-label={`난이도 레벨 ${levelRating}`}
+      title={`난이도 레벨 Lv.${levelRating}`}
+    >
+      {Array.from({ length: 15 }).map((_, idx) => {
+        const active = idx < filledStars;
+        const starColor =
+          idx >= 11 ? '#FB7185' : idx >= 7 ? '#C084FC' : color || '#FBBF24';
+        return (
+          <Star
+            key={idx}
+            className="h-3.5 w-3.5 transition-transform duration-200"
+            style={{
+              color: active ? starColor : 'rgba(255,255,255,0.13)',
+              fill: active ? starColor : 'transparent',
+              filter: active ? `drop-shadow(0 0 5px ${starColor}88)` : undefined,
+            }}
+          />
+        );
+      })}
+    </div>
   );
 }
 
@@ -168,6 +233,7 @@ export function PlayPage({
   favoriteIds = [],
   recentRecords = [],
   searchIntent = null,
+  onActiveChartChange,
   onToggleLike,
   onToggleFavorite,
   onSelectChart,
@@ -180,6 +246,7 @@ export function PlayPage({
   favoriteIds?: string[];
   recentRecords?: PlayResult[];
   searchIntent?: PlaySearchIntent | null;
+  onActiveChartChange?: (c: Chart) => void;
   onToggleLike?: (chartId: string) => void;
   onToggleFavorite?: (chartId: string) => void;
   onSelectChart: (c: Chart) => void;
@@ -187,10 +254,14 @@ export function PlayPage({
   onEditInStudio?: (c: Chart) => void;
   onOpenCreator?: (creatorId: string) => void;
 }) {
-  const { user, session, profile, isConfigured, setAuthModalOpen } = useAuth();
-  const { currentChart: previewingChart, isPlaying: previewPlaying, togglePreviewChart, stopPreview } =
-    usePreviewPlayer();
-  const { settings } = useSettings();
+  const { user, session, profile, unlockedSkins, isConfigured, setAuthModalOpen } = useAuth();
+  const {
+    currentChart: previewingChart,
+    isPlaying: previewPlaying,
+    togglePreviewChart,
+    stopPreview,
+  } = usePreviewPlayer();
+  const { settings, updateSettings } = useSettings();
   const { pushToast } = useToast();
 
   // Initialize from URL hash query parameters (#/play?q=...) or incoming searchIntent
@@ -259,18 +330,20 @@ export function PlayPage({
     loadFollowedCreators()
   );
 
-  // Right Inspector State
+  // Freestyle Deck / Inspector State
   const [selectedGroupId, setSelectedGroupId] = useState<string | null>(null);
   const [activeInspectorChartId, setActiveInspectorChartId] = useState<string | null>(null);
   const [inspectorOpenMobile, setInspectorOpenMobile] = useState(false);
-  const [inspectorCollapsedDesktop, setInspectorCollapsedDesktop] = useState(false);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const [commentsExpanded, setCommentsExpanded] = useState(false);
 
-  // Inline Comments inside Right Inspector
+  // Inline Comments inside Freestyle Deck
   const [comments, setComments] = useState<CommentItem[]>([]);
   const [commentText, setCommentText] = useState('');
   const [submittingComment, setSubmittingComment] = useState(false);
   const [showScrollTop, setShowScrollTop] = useState(false);
+
+  const rowRefs = useRef<Map<string, HTMLDivElement>>(new Map());
 
   // Apply incoming searchIntent from HomePage
   useEffect(() => {
@@ -291,10 +364,9 @@ export function PlayPage({
     }
     setFocusSeedChartId(searchIntent.seedChartId ?? null);
     setVisibleCount(PAGE_SIZE);
-    setInspectorCollapsedDesktop(false);
   }, [searchIntent]);
 
-  // Debounce search query (250ms) + reset pagination
+  // Debounce search query (240ms) + reset pagination
   useEffect(() => {
     if (query.trim() !== debouncedQuery) {
       setSearchStatus('typing');
@@ -306,7 +378,7 @@ export function PlayPage({
     return () => window.clearTimeout(timer);
   }, [debouncedQuery, query]);
 
-  // Sync URL hash parameters cleanly (#/play?q=...&tab=...) so refresh & back/forward preserve state
+  // Sync URL hash parameters cleanly (#/play?q=...&tab=...)
   useEffect(() => {
     if (typeof window === 'undefined') return;
     if (!window.location.hash.startsWith('#/play')) return;
@@ -344,7 +416,7 @@ export function PlayPage({
     return () => window.removeEventListener('popstate', onPop);
   }, []);
 
-  // Cancellable Server Search Verification with AbortController (detects Offline / 429 Rate Limit / 5xx Error)
+  // Cancellable Server Search Verification with AbortController
   useEffect(() => {
     const q = debouncedQuery;
     if (!q) {
@@ -383,10 +455,12 @@ export function PlayPage({
         setSearchStatus('success');
       })
       .catch((err) => {
-        if (controller.signal.aborted || (err instanceof DOMException && err.name === 'AbortError')) {
+        if (
+          controller.signal.aborted ||
+          (err instanceof DOMException && err.name === 'AbortError')
+        ) {
           return;
         }
-        // In static-only local preview where /api/search isn't running, keep client catalog working gracefully
         setSearchStatus('success');
       });
 
@@ -397,9 +471,14 @@ export function PlayPage({
   const searchBoxWrapRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
     if (!suggestOpen && !playlistMenuChartId) return;
-    const onPointerDown = (e: PointerEvent) => {
+    const onOutside = (e: MouseEvent | PointerEvent) => {
       const target = e.target as Node | null;
-      if (suggestOpen && searchBoxWrapRef.current && target && !searchBoxWrapRef.current.contains(target)) {
+      if (
+        suggestOpen &&
+        searchBoxWrapRef.current &&
+        target &&
+        !searchBoxWrapRef.current.contains(target)
+      ) {
         setSuggestOpen(false);
       }
       if (playlistMenuChartId) {
@@ -409,8 +488,12 @@ export function PlayPage({
         }
       }
     };
-    document.addEventListener('pointerdown', onPointerDown);
-    return () => document.removeEventListener('pointerdown', onPointerDown);
+    document.addEventListener('mousedown', onOutside);
+    document.addEventListener('pointerdown', onOutside);
+    return () => {
+      document.removeEventListener('mousedown', onOutside);
+      document.removeEventListener('pointerdown', onOutside);
+    };
   }, [playlistMenuChartId, suggestOpen]);
 
   useEffect(() => {
@@ -447,7 +530,6 @@ export function PlayPage({
     return out;
   }, [charts, recentRecords]);
 
-  // Separated Recommendation Engine with Diversity & User Controls
   const recBundle = useMemo(
     () =>
       buildPersonalizedRecommendations({
@@ -480,7 +562,6 @@ export function PlayPage({
     ]
   );
 
-  // Autocomplete Suggestions
   const autocompleteItems = useMemo(
     () =>
       buildSearchAutocomplete({
@@ -497,13 +578,7 @@ export function PlayPage({
     [playlists, selectedPlaylistId]
   );
 
-  // Separated Search & Filtering Pipeline
-  const {
-    songGroups,
-    matchingChartsList,
-    matchingCreators,
-    activeFilterCount,
-  } = useMemo(() => {
+  const { songGroups, matchingChartsList, matchingCreators, activeFilterCount } = useMemo(() => {
     const q = debouncedQuery;
     const relevanceMap = new Map<string, number>();
 
@@ -621,7 +696,13 @@ export function PlayPage({
   const suggestedCreators = useMemo(() => {
     const map = new Map<
       string,
-      { creatorId: string; creatorName: string; chartCount: number; totalLikes: number; isBuiltin: boolean }
+      {
+        creatorId: string;
+        creatorName: string;
+        chartCount: number;
+        totalLikes: number;
+        isBuiltin: boolean;
+      }
     >();
     for (const c of charts) {
       const prev = map.get(c.creatorId);
@@ -638,7 +719,6 @@ export function PlayPage({
       .slice(0, 8);
   }, [charts]);
 
-  // Keep selected song group synced cleanly with visible list
   const selectedGroup: SongGroupItem | null = useMemo(() => {
     if (songGroups.length === 0) return null;
     if (selectedGroupId) {
@@ -655,28 +735,40 @@ export function PlayPage({
     }
   }, [selectedGroup, selectedGroupId]);
 
-  const activeInspectorChart: Chart | null = useMemo(() => {
-    if (!selectedGroup) return null;
-    return (
-      selectedGroup.charts.find((c) => c.id === activeInspectorChartId) ??
-      selectedGroup.representative
-    );
-  }, [activeInspectorChartId, selectedGroup]);
-
   const allGroupSiblingCharts = useMemo(() => {
     if (!selectedGroup) return [];
-    return charts
+    const siblings = charts
       .filter((c) =>
         selectedGroup.isBuiltin
-          ? (c.isBuiltin || c.source === 'builtin') && c.songId === selectedGroup.representative.songId
+          ? (c.isBuiltin || c.source === 'builtin') &&
+            c.songId === selectedGroup.representative.songId
           : c.creatorId === selectedGroup.creatorId &&
             (c.youtubeId || c.songId || c.title.trim().toLowerCase()) ===
               (selectedGroup.representative.youtubeId ||
                 selectedGroup.representative.songId ||
                 selectedGroup.representative.title.trim().toLowerCase())
       )
+      .filter((c) => (keyCount === 'all' ? true : c.keyCount === keyCount))
       .sort((a, b) => a.keyCount - b.keyCount || a.levelRating - b.levelRating);
-  }, [charts, selectedGroup]);
+    return siblings.length > 0 ? siblings : selectedGroup.charts;
+  }, [charts, keyCount, selectedGroup]);
+
+  const activeInspectorChart: Chart | null = useMemo(() => {
+    if (!selectedGroup) return null;
+    return (
+      allGroupSiblingCharts.find((c) => c.id === activeInspectorChartId) ??
+      selectedGroup.charts.find((c) => c.id === activeInspectorChartId) ??
+      allGroupSiblingCharts[0] ??
+      selectedGroup.representative
+    );
+  }, [activeInspectorChartId, allGroupSiblingCharts, selectedGroup]);
+
+  // Update global AmbientBackdrop whenever selected chart changes
+  useEffect(() => {
+    if (activeInspectorChart) {
+      onActiveChartChange?.(activeInspectorChart);
+    }
+  }, [activeInspectorChart, onActiveChartChange]);
 
   useEffect(() => {
     setMoreMenuOpen(false);
@@ -696,6 +788,174 @@ export function PlayPage({
       alive = false;
     };
   }, [activeInspectorChart]);
+
+  const handleLaunchPlay = useCallback(
+    (chart: Chart) => {
+      stopPreview();
+      sharedAudioEngine.playClickSfx(true);
+      onQuickPlay(chart);
+    },
+    [onQuickPlay, stopPreview]
+  );
+
+  // Quick Effector, Speed, Gauge & Skin Cyclers right on Freestyle Deck
+  const adjustNoteSpeed = useCallback(
+    (delta: number) => {
+      const next = Math.max(1.0, Math.min(5.0, Math.round((settings.noteSpeed + delta) * 10) / 10));
+      if (next !== settings.noteSpeed) {
+        sharedAudioEngine.playClickSfx(false);
+        updateSettings({ noteSpeed: next });
+      }
+    },
+    [settings.noteSpeed, updateSettings]
+  );
+
+  const cycleLaneEffector = useCallback(() => {
+    sharedAudioEngine.playClickSfx(false);
+    const cur = settings.laneEffector ?? 'none';
+    const idx = EFFECTOR_CYCLE.findIndex((e) => e.id === cur);
+    const next = EFFECTOR_CYCLE[(idx + 1) % EFFECTOR_CYCLE.length];
+    updateSettings({ laneEffector: next.id });
+  }, [settings.laneEffector, updateSettings]);
+
+  const cycleGaugeMode = useCallback(() => {
+    sharedAudioEngine.playClickSfx(false);
+    const cur = settings.gaugeMode ?? 'standard';
+    const idx = GAUGE_CYCLE.findIndex((g) => g.id === cur);
+    const next = GAUGE_CYCLE[(idx + 1) % GAUGE_CYCLE.length];
+    updateSettings({ gaugeMode: next.id });
+  }, [settings.gaugeMode, updateSettings]);
+
+  const cycleNoteSkin = useCallback(() => {
+    sharedAudioEngine.playClickSfx(false);
+    const pool = SKINS.filter((s) => unlockedSkins.includes(s.id));
+    if (pool.length <= 1) return;
+    const curIdx = pool.findIndex((s) => s.id === settings.equippedSkins.note);
+    const nextSkin = pool[(curIdx + 1) % pool.length];
+    updateSettings({
+      equippedSkins: {
+        ...settings.equippedSkins,
+        note: nextSkin.id,
+        judgeLine: nextSkin.id,
+      },
+    });
+  }, [settings.equippedSkins, unlockedSkins, updateSettings]);
+
+  const spinRandomSong = useCallback(() => {
+    if (songGroups.length === 0) return;
+    sharedAudioEngine.playUiNavSfx();
+    const pickIdx = Math.floor(Math.random() * songGroups.length);
+    if (pickIdx >= visibleCount) {
+      setVisibleCount(pickIdx + 6);
+    }
+    const pick = songGroups[pickIdx];
+    setSelectedGroupId(pick.groupId);
+    setActiveInspectorChartId(pick.representative.id);
+    window.setTimeout(() => {
+      rowRefs.current.get(pick.groupId)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 60);
+    pushToast('info', `🎲 랜덤 선곡: ${pick.title}`, `${pick.artist} · Enter로 바로 시작`);
+  }, [pushToast, songGroups, visibleCount]);
+
+  // ===========================================================================
+  // DJMAX RESPECT V ARCADE KEYBOARD NAVIGATION
+  // ===========================================================================
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName;
+      if (
+        tag === 'INPUT' ||
+        tag === 'TEXTAREA' ||
+        tag === 'SELECT' ||
+        target?.isContentEditable ||
+        suggestOpen
+      ) {
+        return;
+      }
+
+      if (resultCategory === 'creators' || songGroups.length === 0) return;
+
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        const curIdx = Math.max(
+          0,
+          songGroups.findIndex((g) => g.groupId === selectedGroup?.groupId)
+        );
+        const nextIdx =
+          e.key === 'ArrowDown'
+            ? (curIdx + 1) % songGroups.length
+            : (curIdx - 1 + songGroups.length) % songGroups.length;
+        if (nextIdx >= visibleCount) {
+          setVisibleCount(nextIdx + PAGE_SIZE);
+        }
+        const nextGroup = songGroups[nextIdx];
+        if (nextGroup) {
+          sharedAudioEngine.playUiNavSfx();
+          setSelectedGroupId(nextGroup.groupId);
+          setActiveInspectorChartId(nextGroup.representative.id);
+          window.requestAnimationFrame(() => {
+            rowRefs.current
+              .get(nextGroup.groupId)
+              ?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+          });
+        }
+        return;
+      }
+
+      if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+        if (allGroupSiblingCharts.length <= 1 || !activeInspectorChart) return;
+        e.preventDefault();
+        const curIdx = Math.max(
+          0,
+          allGroupSiblingCharts.findIndex((c) => c.id === activeInspectorChart.id)
+        );
+        const nextIdx =
+          e.key === 'ArrowRight'
+            ? (curIdx + 1) % allGroupSiblingCharts.length
+            : (curIdx - 1 + allGroupSiblingCharts.length) % allGroupSiblingCharts.length;
+        sharedAudioEngine.playClickSfx(false);
+        setActiveInspectorChartId(allGroupSiblingCharts[nextIdx].id);
+        return;
+      }
+
+      if (e.key === '1') {
+        adjustNoteSpeed(-0.1);
+      } else if (e.key === '2') {
+        adjustNoteSpeed(0.1);
+      } else if (e.key.toLowerCase() === 'm') {
+        cycleLaneEffector();
+      } else if (e.key.toLowerCase() === 'r') {
+        spinRandomSong();
+      } else if (e.key.toLowerCase() === 'p' && activeInspectorChart) {
+        togglePreviewChart(activeInspectorChart);
+      } else if (
+        e.key === 'Enter' &&
+        activeInspectorChart &&
+        (document.activeElement === document.body || tag === 'DIV')
+      ) {
+        e.preventDefault();
+        handleLaunchPlay(activeInspectorChart);
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    activeInspectorChart,
+    adjustNoteSpeed,
+    allGroupSiblingCharts,
+    cycleLaneEffector,
+    handleLaunchPlay,
+    resultCategory,
+    selectedGroup?.groupId,
+    songGroups,
+    spinRandomSong,
+    suggestOpen,
+    togglePreviewChart,
+    visibleCount,
+  ]);
 
   const commitQuery = useCallback(
     (nextVal: string) => {
@@ -719,6 +979,7 @@ export function PlayPage({
     if (e.key === 'Escape') {
       setSuggestOpen(false);
       setActiveSuggestIdx(-1);
+      searchInputRef.current?.blur();
       return;
     }
     if (e.key === 'ArrowDown') {
@@ -732,9 +993,7 @@ export function PlayPage({
     if (e.key === 'ArrowUp') {
       if (suggestOpen && autocompleteItems.length > 0) {
         e.preventDefault();
-        setActiveSuggestIdx((prev) =>
-          prev <= 0 ? autocompleteItems.length - 1 : prev - 1
-        );
+        setActiveSuggestIdx((prev) => (prev <= 0 ? autocompleteItems.length - 1 : prev - 1));
       }
       return;
     }
@@ -756,18 +1015,11 @@ export function PlayPage({
     commitQuery(item.queryValue);
   };
 
-  const handleSelectSongGroup = (group: SongGroupItem) => {
-    sharedAudioEngine.playClickSfx(false);
+  const handleSelectSongGroup = (group: SongGroupItem, openMobile = true) => {
+    sharedAudioEngine.playUiNavSfx();
     setSelectedGroupId(group.groupId);
     setActiveInspectorChartId(group.representative.id);
-    setInspectorCollapsedDesktop(false);
-    setInspectorOpenMobile(true);
-  };
-
-  const handleLaunchPlay = (chart: Chart) => {
-    stopPreview();
-    sharedAudioEngine.playClickSfx(true);
-    onQuickPlay(chart);
+    if (openMobile) setInspectorOpenMobile(true);
   };
 
   const handleDismissRecommendation = (chart: Chart) => {
@@ -808,7 +1060,9 @@ export function PlayPage({
     setFollowedCreatorIds(res.followedIds);
     pushToast(
       'info',
-      res.following ? `${creatorName} 제작자를 팔로우했습니다` : `${creatorName} 팔로우를 해제했습니다`
+      res.following
+        ? `${creatorName} 제작자를 팔로우했습니다`
+        : `${creatorName} 팔로우를 해제했습니다`
     );
   };
 
@@ -851,7 +1105,11 @@ export function PlayPage({
       return;
     }
     if (profile.isBanned) {
-      pushToast('error', '계정 정지 중에는 댓글을 작성할 수 없습니다', profile.banReason || undefined);
+      pushToast(
+        'error',
+        '계정 정지 중에는 댓글을 작성할 수 없습니다',
+        profile.banReason || undefined
+      );
       return;
     }
     setSubmittingComment(true);
@@ -871,7 +1129,13 @@ export function PlayPage({
   const handleDeleteInspectorComment = async (cm: CommentItem) => {
     const isAdmin = Boolean(user && profile.isAdmin);
     const isAdminForce = isAdmin && cm.userId !== user?.id;
-    if (!window.confirm(isAdminForce ? '관리자 권한으로 이 댓글을 삭제하시겠습니까?' : '댓글을 삭제하시겠습니까?')) {
+    if (
+      !window.confirm(
+        isAdminForce
+          ? '관리자 권한으로 이 댓글을 삭제하시겠습니까?'
+          : '댓글을 삭제하시겠습니까?'
+      )
+    ) {
       return;
     }
     try {
@@ -893,17 +1157,19 @@ export function PlayPage({
       initial={{ opacity: 0, y: 6, scale: 0.96 }}
       animate={{ opacity: 1, y: 0, scale: 1 }}
       exit={{ opacity: 0, y: 4, scale: 0.96 }}
+      transition={SPRING_CHEWY}
       onClick={(e) => e.stopPropagation()}
-      className={`absolute top-11 z-40 w-60 space-y-2 rounded-2xl border border-[var(--bv-border-strong)] bg-[#171A23] p-3 text-xs shadow-2xl ${
+      className={cn(
+        'absolute top-11 z-40 w-60 space-y-2 rounded-2xl border border-white/15 bg-[#121827] p-3 text-xs shadow-2xl',
         align === 'right' ? 'right-0' : 'left-0'
-      }`}
+      )}
     >
-      <div className="flex items-center justify-between border-b border-[var(--bv-border)] pb-2">
-        <span className="font-bold text-[var(--bv-text)]">플레이리스트에 담기</span>
+      <div className="flex items-center justify-between border-b border-white/10 pb-2">
+        <span className="font-bold text-white">플레이리스트에 담기</span>
         <button
           type="button"
           onClick={() => setPlaylistMenuChartId(null)}
-          className="text-[var(--bv-text-subtle)] hover:text-[var(--bv-text)]"
+          className="text-white/50 hover:text-white"
         >
           <X className="h-3.5 w-3.5" />
         </button>
@@ -918,13 +1184,14 @@ export function PlayPage({
               onClick={() => handleTogglePlaylistChart(pl.id, chart)}
               className="flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-left transition hover:bg-white/[0.08]"
             >
-              <span className="truncate font-medium text-[var(--bv-text)]">{pl.name}</span>
+              <span className="truncate font-medium text-white">{pl.name}</span>
               <span
-                className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md ${
+                className={cn(
+                  'flex h-5 w-5 shrink-0 items-center justify-center rounded-md',
                   included
-                    ? 'bg-[var(--bv-primary)] text-[#090A0D]'
-                    : 'bg-white/10 text-[var(--bv-text-subtle)]'
-                }`}
+                    ? 'bg-[var(--bv-primary)] text-[#050912]'
+                    : 'bg-white/10 text-white/55'
+                )}
               >
                 {included ? <Check className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}
               </span>
@@ -939,14 +1206,17 @@ export function PlayPage({
           setActiveTab('playlists');
           setCreatingPlaylist(true);
         }}
-        className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-[var(--bv-border-strong)] bg-[var(--bv-primary-soft)] py-1.5 text-[11px] font-bold text-[var(--bv-primary)] transition hover:brightness-110"
+        className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-[var(--bv-primary)]/40 bg-[var(--bv-primary)]/14 py-1.5 text-[11px] font-bold text-[var(--bv-primary)] transition hover:brightness-110"
       >
         <FolderPlus className="h-3.5 w-3.5" /> 새 플레이리스트 만들기
       </button>
     </motion.div>
   );
 
-  const renderInspectorContent = (isMobileSheet = false) => {
+  // ===========================================================================
+  // DJMAX RESPECT V x RHYTHM PLUS V2 FREESTYLE DECK (LEFT STICKY DECK)
+  // ===========================================================================
+  const renderFreestyleDeck = (isMobileSheet = false) => {
     if (!selectedGroup || !activeInspectorChart) return null;
     const isLiked = likedSet.has(activeInspectorChart.id);
     const isFav = favSet.has(activeInspectorChart.id);
@@ -957,86 +1227,154 @@ export function PlayPage({
         selectedGroup.charts.some((c) => c.id === previewingChart.id)
     );
     const recInfo = recBundle.byChartId.get(activeInspectorChart.id);
+    const diffMeta = DIFFICULTY_META[activeInspectorChart.difficulty];
+    const personalBest = bestByChartId.get(activeInspectorChart.id);
+    const nps = computeChartNps(activeInspectorChart);
+    const durSec = Math.max(1, activeInspectorChart.endTimeSec - activeInspectorChart.startTimeSec);
+    const activeEffector =
+      EFFECTOR_CYCLE.find((e) => e.id === (settings.laneEffector ?? 'none')) ?? EFFECTOR_CYCLE[0];
+    const activeGauge =
+      GAUGE_CYCLE.find((g) => g.id === (settings.gaugeMode ?? 'standard')) ?? GAUGE_CYCLE[0];
+    const activeSkin =
+      SKINS.find((s) => s.id === settings.equippedSkins.note) ?? SKINS[0];
     const allTags = Array.from(
       new Set([...(activeInspectorChart.tags ?? []), ...(activeInspectorChart.song?.tags ?? [])])
-    );
+    ).slice(0, 6);
 
     return (
-      <div className="overflow-hidden rounded-2xl border border-[var(--bv-border)] bg-[var(--bv-bg-secondary)] shadow-2xl">
-        {/* Top Banner Cover */}
-        <div className="relative h-52 w-full overflow-hidden bg-[#090A0D]">
-          <ChartArtwork
-            chart={activeInspectorChart}
-            className="h-full w-full"
-            imgClassName="scale-[1.02] transition duration-500"
-          />
-          <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[var(--bv-bg-secondary)] via-[#111318]/45 to-black/25" />
+      <div className="bv-glass overflow-hidden rounded-3xl border border-white/14 shadow-[0_24px_64px_rgba(2,5,14,0.72)]">
+        {/* Top DJMAX Button Mode Strip: ALL / 4B / 6B / 7B / 8B TUNES */}
+        <div className="flex items-center justify-between gap-2 border-b border-white/[0.08] bg-black/35 px-4 py-2.5">
+          <div className="flex items-baseline gap-1.5">
+            <span className="font-display text-xl font-black tracking-tight text-white">
+              {keyCount === 'all' ? `${activeInspectorChart.keyCount}B` : `${keyCount}B`}
+            </span>
+            <span className="font-display text-[10px] font-bold tracking-widest text-[var(--bv-primary)]">
+              FREESTYLE TUNES
+            </span>
+          </div>
 
-          {/* Top-Right Close Button */}
-          <button
-            type="button"
-            onClick={() => {
-              if (isMobileSheet) setInspectorOpenMobile(false);
-              else setInspectorCollapsedDesktop(true);
-            }}
-            aria-label="상세 패널 닫기"
-            className="absolute right-3.5 top-3.5 z-10 flex h-8 w-8 items-center justify-center rounded-full border border-white/15 bg-black/50 text-white/80 backdrop-blur-md transition hover:bg-black/75 hover:text-white"
-          >
-            <X className="h-4 w-4" />
-          </button>
+          <div className="flex items-center gap-1 rounded-full border border-white/10 bg-black/45 p-0.5">
+            {(['all', ...KEY_COUNT_OPTIONS] as const).map((k) => {
+              const active = keyCount === k;
+              return (
+                <button
+                  key={String(k)}
+                  type="button"
+                  onClick={() => {
+                    sharedAudioEngine.playClickSfx(false);
+                    setKeyCount(k);
+                  }}
+                  className={cn(
+                    'relative rounded-full px-2 py-0.5 font-display text-[10px] font-black transition',
+                    active ? 'text-[#050912]' : 'text-white/55 hover:text-white'
+                  )}
+                >
+                  {active && (
+                    <motion.span
+                      layoutId={isMobileSheet ? 'deck-key-pill-mob' : 'deck-key-pill'}
+                      transition={SPRING_CHEWY}
+                      className="bv-gradient-bg absolute inset-0 rounded-full"
+                    />
+                  )}
+                  <span className="relative z-10">{k === 'all' ? 'ALL' : `${k}B`}</span>
+                </button>
+              );
+            })}
+          </div>
 
-          {recInfo && activeTab === 'recommend' && (
-            <div className="absolute left-3.5 top-3.5 z-10 inline-flex items-center gap-1 rounded-full border border-[var(--bv-success)]/45 bg-black/65 px-2.5 py-1 font-display text-[10px] font-bold text-[var(--bv-success)] backdrop-blur-md">
-              <Wand2 className="h-3 w-3" />
-              {recInfo.matchPercent}% 일치
-            </div>
+          {isMobileSheet && (
+            <button
+              type="button"
+              onClick={() => setInspectorOpenMobile(false)}
+              aria-label="패널 닫기"
+              className="flex h-7 w-7 items-center justify-center rounded-full bg-white/10 text-white/80"
+            >
+              <X className="h-4 w-4" />
+            </button>
           )}
+        </div>
 
-          {/* Bottom-Left Song Title, Artist & Circular Action Buttons */}
+        {/* Full-Bleed Jacket Stage with Spring Cross-Fade */}
+        <div className="relative h-52 w-full overflow-hidden bg-[#060912]">
+          <AnimatePresence mode="wait">
+            <motion.div
+              key={activeInspectorChart.id}
+              initial={{ opacity: 0, scale: 1.05 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.98 }}
+              transition={SPRING_FLUID}
+              className="absolute inset-0"
+            >
+              <ChartArtwork chart={activeInspectorChart} className="h-full w-full" />
+              <div className="absolute inset-0 bg-gradient-to-t from-[#090E1B] via-[#090E1B]/45 to-black/20" />
+            </motion.div>
+          </AnimatePresence>
+
+          {/* Top Left Badges */}
+          <div className="absolute left-3.5 top-3 z-10 flex flex-wrap items-center gap-1.5">
+            <SourceBadge source={activeInspectorChart.source} />
+            <span className="rounded-full border border-white/15 bg-black/60 px-2.5 py-0.5 font-display text-[10px] font-bold text-white/90 backdrop-blur-md bv-tabular">
+              BPM {activeInspectorChart.bpm} · {formatTime(durSec)}
+            </span>
+            {recInfo && activeTab === 'recommend' && (
+              <span className="inline-flex items-center gap-1 rounded-full border border-[#34D399]/50 bg-black/70 px-2.5 py-0.5 font-display text-[10px] font-black text-[#34D399] backdrop-blur-md">
+                <Wand2 className="h-2.5 w-2.5" />
+                {recInfo.matchPercent}% 일치
+              </span>
+            )}
+          </div>
+
+          {/* Bottom Overlay: Song Title + Action Buttons + Creator */}
           <div className="absolute inset-x-4 bottom-3.5 z-10 flex items-end justify-between gap-3">
-            <div className="min-w-0 flex-1 space-y-2.5">
+            <div className="min-w-0 flex-1 space-y-2">
               <div>
                 <div className="flex items-center gap-1.5">
                   <CheckCircle2
-                    className={`h-4 w-4 shrink-0 ${
+                    className={cn(
+                      'h-4 w-4 shrink-0',
                       selectedGroup.isBuiltin
-                        ? 'fill-[#56D6A0] text-[#111318]'
-                        : activeInspectorChart.source === 'ai'
-                          ? 'fill-[#58D5F7] text-[#111318]'
-                          : 'fill-[#A78BFA] text-[#111318]'
-                    }`}
+                        ? 'fill-[#34D399] text-[#08101D]'
+                        : 'fill-[#38BDF8] text-[#08101D]'
+                    )}
                   />
-                  <h2 className="truncate text-lg font-extrabold text-white drop-shadow sm:text-xl">
+                  <h2 className="truncate text-xl font-black tracking-tight text-white drop-shadow">
                     {selectedGroup.title}
                   </h2>
                 </div>
-                <p className="truncate text-xs font-medium text-white/75">
+                <p className="truncate text-xs font-semibold text-white/75">
                   {selectedGroup.artist}
                 </p>
               </div>
 
-              {/* Action Bar: Preview · Add to Playlist · Like · Favorite · More */}
-              <div className="relative flex items-center gap-2">
-                <button
+              {/* Circular Quick-Action Pills */}
+              <div className="relative flex items-center gap-1.5">
+                <motion.button
                   type="button"
+                  whileHover={{ scale: 1.08 }}
+                  whileTap={{ scale: 0.92 }}
+                  transition={SPRING_SNAPPY}
                   onClick={() => togglePreviewChart(activeInspectorChart)}
-                  title={isPreviewingThisGroup ? '미리듣기 일시정지' : '전역 플레이어로 미리듣기'}
-                  className={`flex h-8 w-8 items-center justify-center rounded-full border backdrop-blur-md transition ${
+                  title={isPreviewingThisGroup ? '미리듣기 정지 (P)' : '미리듣기 (P)'}
+                  className={cn(
+                    'flex h-8 w-8 items-center justify-center rounded-full border backdrop-blur-md transition',
                     isPreviewingThisGroup
-                      ? 'border-[var(--bv-primary)] bg-[var(--bv-primary)] text-[#090A0D]'
-                      : 'border-white/20 bg-black/50 text-white hover:bg-white/20'
-                  }`}
+                      ? 'border-[var(--bv-primary)] bg-[var(--bv-primary)] text-[#050912] shadow-[var(--bv-glow-primary)]'
+                      : 'border-white/20 bg-black/55 text-white hover:bg-white/20'
+                  )}
                 >
                   {isPreviewingThisGroup ? (
                     <Pause className="h-3.5 w-3.5 fill-current" />
                   ) : (
-                    <Play className="ml-0.5 h-3.5 w-3.5 fill-current" />
+                    <Volume2 className="h-3.5 w-3.5" />
                   )}
-                </button>
+                </motion.button>
 
                 <div className="relative">
-                  <button
+                  <motion.button
                     type="button"
+                    whileHover={{ scale: 1.08 }}
+                    whileTap={{ scale: 0.92 }}
                     onClick={() =>
                       setPlaylistMenuChartId((prev) =>
                         prev === `insp:${activeInspectorChart.id}`
@@ -1044,59 +1382,68 @@ export function PlayPage({
                           : `insp:${activeInspectorChart.id}`
                       )
                     }
-                    title="플레이리스트에 추가"
-                    className="flex h-8 w-8 items-center justify-center rounded-full border border-white/20 bg-black/50 text-white backdrop-blur-md transition hover:bg-white/20"
+                    title="플레이리스트에 담기"
+                    className="flex h-8 w-8 items-center justify-center rounded-full border border-white/20 bg-black/55 text-white backdrop-blur-md transition hover:bg-white/20"
                   >
                     <Plus className="h-4 w-4" />
-                  </button>
+                  </motion.button>
                   <AnimatePresence>
                     {playlistMenuChartId === `insp:${activeInspectorChart.id}` &&
                       renderPlaylistAddPopover(activeInspectorChart, 'left')}
                   </AnimatePresence>
                 </div>
 
-                <button
+                <motion.button
                   type="button"
+                  whileHover={{ scale: 1.08 }}
+                  whileTap={{ scale: 0.92 }}
                   onClick={() => onToggleLike?.(activeInspectorChart.id)}
                   title="좋아요"
-                  className={`flex h-8 w-8 items-center justify-center rounded-full border backdrop-blur-md transition ${
+                  className={cn(
+                    'flex h-8 w-8 items-center justify-center rounded-full border backdrop-blur-md transition',
                     isLiked
-                      ? 'border-[var(--bv-danger)]/70 bg-[var(--bv-danger)]/25 text-[var(--bv-danger)]'
-                      : 'border-white/20 bg-black/50 text-white hover:bg-white/20'
-                  }`}
+                      ? 'border-[#FB7185]/75 bg-[#FB7185]/25 text-[#FB7185]'
+                      : 'border-white/20 bg-black/55 text-white hover:bg-white/20'
+                  )}
                 >
-                  <Heart className={`h-3.5 w-3.5 ${isLiked ? 'fill-current' : ''}`} />
-                </button>
+                  <Heart className={cn('h-3.5 w-3.5', isLiked && 'fill-current')} />
+                </motion.button>
 
-                <button
+                <motion.button
                   type="button"
+                  whileHover={{ scale: 1.08 }}
+                  whileTap={{ scale: 0.92 }}
                   onClick={() => onToggleFavorite?.(activeInspectorChart.id)}
-                  title="즐겨찾기 저장"
-                  className={`flex h-8 w-8 items-center justify-center rounded-full border backdrop-blur-md transition ${
+                  title="즐겨찾기"
+                  className={cn(
+                    'flex h-8 w-8 items-center justify-center rounded-full border backdrop-blur-md transition',
                     isFav
-                      ? 'border-[var(--bv-warning)]/70 bg-[var(--bv-warning)]/25 text-[var(--bv-warning)]'
-                      : 'border-white/20 bg-black/50 text-white hover:bg-white/20'
-                  }`}
+                      ? 'border-[#FBBF24]/75 bg-[#FBBF24]/25 text-[#FBBF24]'
+                      : 'border-white/20 bg-black/55 text-white hover:bg-white/20'
+                  )}
                 >
-                  <Bookmark className={`h-3.5 w-3.5 ${isFav ? 'fill-current' : ''}`} />
-                </button>
+                  <Bookmark className={cn('h-3.5 w-3.5', isFav && 'fill-current')} />
+                </motion.button>
 
                 <div className="relative">
-                  <button
+                  <motion.button
                     type="button"
+                    whileHover={{ scale: 1.08 }}
+                    whileTap={{ scale: 0.92 }}
                     onClick={() => setMoreMenuOpen((v) => !v)}
-                    title="추가 메뉴"
-                    className="flex h-8 w-8 items-center justify-center rounded-full border border-white/20 bg-black/50 text-white/85 backdrop-blur-md transition hover:bg-white/20"
+                    title="추가 기능"
+                    className="flex h-8 w-8 items-center justify-center rounded-full border border-white/20 bg-black/55 text-white/85 backdrop-blur-md transition hover:bg-white/20"
                   >
                     <MoreVertical className="h-3.5 w-3.5" />
-                  </button>
+                  </motion.button>
                   <AnimatePresence>
                     {moreMenuOpen && (
                       <motion.div
                         initial={{ opacity: 0, y: 6, scale: 0.96 }}
                         animate={{ opacity: 1, y: 0, scale: 1 }}
                         exit={{ opacity: 0, y: 4, scale: 0.96 }}
-                        className="bv-glass absolute left-0 top-10 z-40 w-56 space-y-1 rounded-2xl border border-[var(--bv-border-strong)] p-2 text-xs shadow-2xl"
+                        transition={SPRING_CHEWY}
+                        className="absolute left-0 top-10 z-40 w-56 space-y-1 rounded-2xl border border-white/18 bg-[#121827] p-2 text-xs shadow-2xl"
                       >
                         <button
                           type="button"
@@ -1104,10 +1451,10 @@ export function PlayPage({
                             setMoreMenuOpen(false);
                             onSelectChart(activeInspectorChart);
                           }}
-                          className="flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left text-[var(--bv-text)] hover:bg-white/10"
+                          className="flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left text-white hover:bg-white/10"
                         >
                           <ExternalLink className="h-3.5 w-3.5 text-[var(--bv-primary)]" />
-                          전체 상세 · 버전 기록 보기
+                          곡 상세 · 버전 & 랭킹 보기
                         </button>
                         <button
                           type="button"
@@ -1117,10 +1464,10 @@ export function PlayPage({
                             setActiveTab('recommend');
                             commitQuery('');
                           }}
-                          className="flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left text-[var(--bv-text)] hover:bg-white/10"
+                          className="flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left text-white hover:bg-white/10"
                         >
-                          <Wand2 className="h-3.5 w-3.5 text-[var(--bv-success)]" />
-                          이 곡과 비슷한 곡 더 보기
+                          <Wand2 className="h-3.5 w-3.5 text-[#34D399]" />
+                          이 곡과 비슷한 곡 추천
                         </button>
                         {activeTab === 'recommend' && (
                           <>
@@ -1130,9 +1477,9 @@ export function PlayPage({
                                 setMoreMenuOpen(false);
                                 handleDismissRecommendation(activeInspectorChart);
                               }}
-                              className="flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left text-[var(--bv-text-muted)] hover:bg-white/10 hover:text-[var(--bv-text)]"
+                              className="flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left text-white/75 hover:bg-white/10 hover:text-white"
                             >
-                              <EyeOff className="h-3.5 w-3.5 text-[var(--bv-warning)]" />
+                              <EyeOff className="h-3.5 w-3.5 text-[#FBBF24]" />
                               이 추천 곡 관심 없음
                             </button>
                             {!selectedGroup.isBuiltin && (
@@ -1145,9 +1492,9 @@ export function PlayPage({
                                     selectedGroup.creatorName
                                   );
                                 }}
-                                className="flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left text-[var(--bv-text-muted)] hover:bg-white/10 hover:text-[var(--bv-text)]"
+                                className="flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left text-white/75 hover:bg-white/10 hover:text-white"
                               >
-                                <EyeOff className="h-3.5 w-3.5 text-[var(--bv-danger)]" />
+                                <EyeOff className="h-3.5 w-3.5 text-[#FB7185]" />
                                 이 제작자 추천 숨기기
                               </button>
                             )}
@@ -1161,10 +1508,10 @@ export function PlayPage({
                               stopPreview();
                               onEditInStudio(activeInspectorChart);
                             }}
-                            className="flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left text-[var(--bv-text)] hover:bg-white/10"
+                            className="flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left text-white hover:bg-white/10"
                           >
                             <Edit3 className="h-3.5 w-3.5 text-[var(--bv-secondary)]" />
-                            스튜디오에서 편집/리믹스
+                            스튜디오에서 편집 / 리믹스
                           </button>
                         )}
                         <button
@@ -1179,9 +1526,9 @@ export function PlayPage({
                               .then(() => pushToast('success', '공유 링크 복사 완료', shareUrl))
                               .catch(() => pushToast('info', '공유 링크', shareUrl));
                           }}
-                          className="flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left text-[var(--bv-text)] hover:bg-white/10"
+                          className="flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left text-white hover:bg-white/10"
                         >
-                          <Share2 className="h-3.5 w-3.5 text-[var(--bv-success)]" />
+                          <Share2 className="h-3.5 w-3.5 text-[#34D399]" />
                           공유 링크 복사
                         </button>
                         <button
@@ -1202,9 +1549,9 @@ export function PlayPage({
                             URL.revokeObjectURL(url);
                             pushToast('success', '채보 JSON 다운로드 완료');
                           }}
-                          className="flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left text-[var(--bv-text)] hover:bg-white/10"
+                          className="flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left text-white hover:bg-white/10"
                         >
-                          <Download className="h-3.5 w-3.5 text-[var(--bv-warning)]" />
+                          <Download className="h-3.5 w-3.5 text-[#FBBF24]" />
                           채보 JSON 다운로드
                         </button>
                       </motion.div>
@@ -1214,32 +1561,32 @@ export function PlayPage({
               </div>
             </div>
 
-            {/* Bottom-Right Creator Avatar + Name + Follow */}
+            {/* Creator Capsule + Follow */}
             <div className="flex shrink-0 flex-col items-end gap-1.5">
-              <div className="flex items-center gap-2 rounded-2xl border border-white/12 bg-black/45 px-2.5 py-1.5 backdrop-blur-md">
+              <div className="flex items-center gap-2 rounded-2xl border border-white/14 bg-black/55 px-2.5 py-1.5 backdrop-blur-md">
                 {activeInspectorChart.creatorAvatarUrl ? (
                   <img
                     src={activeInspectorChart.creatorAvatarUrl}
                     alt={selectedGroup.creatorName}
-                    className="h-8 w-8 rounded-full object-cover"
+                    className="h-7 w-7 rounded-full object-cover"
                   />
                 ) : (
-                  <div className="bv-gradient-bg flex h-8 w-8 items-center justify-center rounded-full text-xs font-black text-white">
+                  <div className="bv-gradient-bg flex h-7 w-7 items-center justify-center rounded-full text-[11px] font-black text-[#050912]">
                     {selectedGroup.creatorName.slice(0, 1).toUpperCase()}
                   </div>
                 )}
                 <div className="text-left leading-tight">
-                  <div className="text-[10px] text-white/55">채보 제작</div>
+                  <div className="text-[9px] text-white/50">PATTERN BY</div>
                   {onOpenCreator && !selectedGroup.isBuiltin ? (
                     <button
                       type="button"
                       onClick={() => onOpenCreator(selectedGroup.creatorId)}
-                      className="max-w-[96px] truncate text-xs font-bold text-white hover:text-[var(--bv-primary)] hover:underline"
+                      className="max-w-[90px] truncate text-xs font-bold text-white hover:text-[var(--bv-primary)] hover:underline"
                     >
                       {selectedGroup.creatorName}
                     </button>
                   ) : (
-                    <div className="max-w-[96px] truncate text-xs font-bold text-white">
+                    <div className="max-w-[90px] truncate text-xs font-bold text-white">
                       {selectedGroup.creatorName}
                     </div>
                   )}
@@ -1251,15 +1598,16 @@ export function PlayPage({
                 onClick={() =>
                   handleToggleFollow(selectedGroup.creatorId, selectedGroup.creatorName)
                 }
-                className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[10px] font-bold backdrop-blur-md transition ${
+                className={cn(
+                  'inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[10px] font-bold backdrop-blur-md transition',
                   isFollowing
-                    ? 'border-[var(--bv-secondary)]/60 bg-[var(--bv-secondary-soft)] text-[var(--bv-text)]'
-                    : 'border-white/15 bg-black/45 text-white/75 hover:bg-white/15 hover:text-white'
-                }`}
+                    ? 'border-[var(--bv-secondary)]/60 bg-[var(--bv-secondary)]/20 text-white'
+                    : 'border-white/15 bg-black/50 text-white/75 hover:bg-white/15 hover:text-white'
+                )}
               >
                 {isFollowing ? (
                   <>
-                    <UserCheck className="h-3 w-3" /> 팔로잉
+                    <UserCheck className="h-3 w-3 text-[#34D399]" /> 팔로잉
                   </>
                 ) : (
                   <>
@@ -1271,258 +1619,346 @@ export function PlayPage({
           </div>
         </div>
 
-        {/* Body of Right Inspector */}
-        <div className="space-y-5 p-5">
+        {/* Deck Body: Difficulty Tabs + 15-Star Meter + Personal Record + Effector Dock + PLAY! */}
+        <div className="space-y-4 p-4 sm:p-5">
+          {/* Sibling Difficulty Selector Tabs (← / →) */}
           <div className="space-y-2.5">
-            <div className="flex flex-wrap items-center gap-2 text-xs">
-              <SourceBadge source={activeInspectorChart.source} />
-              <span className="inline-flex items-center gap-1 text-[var(--bv-text-muted)]">
-                <Clock className="h-3.5 w-3.5" />
-                {formatRelativeDate(activeInspectorChart.createdAt)}
-              </span>
-              <span className="font-display font-bold text-[var(--bv-primary)]">
-                {activeInspectorChart.bpm} BPM
-              </span>
-              <span className="text-[var(--bv-text-subtle)] bv-tabular">
-                플레이 {formatNumber(selectedGroup.totalPlays)} · 좋아요{' '}
-                {formatNumber(selectedGroup.totalLikes)}
-              </span>
-            </div>
-
-            {recInfo && activeTab === 'recommend' && (
-              <div className="flex flex-wrap items-center justify-between gap-1.5">
-                <div className="flex flex-wrap gap-1.5">
-                  {recInfo.reasons.map((rsn) => (
-                    <span
-                      key={rsn}
-                      className="inline-flex items-center gap-1 rounded-lg border border-[var(--bv-border-strong)] bg-[var(--bv-primary-soft)] px-2.5 py-1 text-[11px] font-medium text-[var(--bv-text)]"
-                    >
-                      <Sparkles className="h-3 w-3 text-[var(--bv-primary)]" />
-                      {rsn}
-                    </span>
-                  ))}
-                </div>
-                <button
-                  type="button"
-                  onClick={() => handleDismissRecommendation(activeInspectorChart)}
-                  className="inline-flex items-center gap-1 text-[11px] text-[var(--bv-text-subtle)] hover:text-[var(--bv-text)]"
-                >
-                  <EyeOff className="h-3 w-3" /> 관심 없음
-                </button>
-              </div>
-            )}
-
-            {allTags.length > 0 && (
-              <div className="flex flex-wrap gap-1.5">
-                {allTags.map((tag) => (
-                  <button
-                    key={tag}
-                    type="button"
-                    onClick={() => {
-                      commitQuery(`#${tag}`);
-                      if (activeTab !== 'all') setActiveTab('all');
-                    }}
-                    className="rounded-full border border-[var(--bv-border)] bg-[var(--bv-bg-elevated)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--bv-text-muted)] transition hover:border-[var(--bv-border-strong)] hover:text-[var(--bv-text)]"
-                  >
-                    #{tag}
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-
-          {/* 🎵 채보 (Difficulty & Key Mode List with PLAY! Pill) */}
-          <div className="space-y-2.5">
-            <div className="flex items-center justify-between">
-              <h3 className="flex items-center gap-1.5 text-sm font-bold text-[var(--bv-text)]">
-                <Music2 className="h-4 w-4 text-[var(--bv-primary)]" />
-                채보 ({allGroupSiblingCharts.length})
-              </h3>
-              <button
-                type="button"
-                onClick={() => onSelectChart(activeInspectorChart)}
-                className="text-[11px] font-semibold text-[var(--bv-primary)] hover:underline"
-              >
-                상세 페이지 →
-              </button>
-            </div>
-
-            <div className="max-h-60 space-y-2 overflow-y-auto pr-1">
+            <div className="flex flex-wrap gap-1.5">
               {allGroupSiblingCharts.map((ch) => {
-                const isSelectedDiff = ch.id === activeInspectorChart.id;
-                const diffMeta = DIFFICULTY_META[ch.difficulty];
-                const nps = computeChartNps(ch);
-                const durSec = Math.max(1, ch.endTimeSec - ch.startTimeSec);
-                const personalBest = bestByChartId.get(ch.id);
-
+                const active = ch.id === activeInspectorChart.id;
+                const meta = DIFFICULTY_META[ch.difficulty];
                 return (
-                  <div
+                  <motion.button
                     key={ch.id}
-                    onClick={() => setActiveInspectorChartId(ch.id)}
-                    className={`flex cursor-pointer items-center justify-between gap-3 rounded-xl border p-3.5 transition ${
-                      isSelectedDiff
-                        ? 'border-[var(--bv-border-strong)] bg-[var(--bv-surface)]'
-                        : 'border-[var(--bv-border)] bg-[var(--bv-bg-elevated)] hover:bg-[var(--bv-surface)]'
-                    }`}
+                    type="button"
+                    whileTap={{ scale: 0.94 }}
+                    transition={SPRING_SNAPPY}
+                    onClick={() => {
+                      sharedAudioEngine.playClickSfx(false);
+                      setActiveInspectorChartId(ch.id);
+                    }}
+                    style={{
+                      borderColor: active ? meta.color : 'rgba(255,255,255,0.1)',
+                      backgroundColor: active ? `${meta.color}24` : 'rgba(255,255,255,0.04)',
+                    }}
+                    className="flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-extrabold transition"
                   >
-                    <div className="min-w-0 flex-1 space-y-1.5">
-                      <div className="flex items-center gap-1.5 text-xs">
-                        <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[var(--bv-success)]" />
-                        <span className="truncate font-semibold text-[var(--bv-text)]">
-                          {ch.description || `${ch.levelRating} · ${diffMeta.label} ${ch.keyCount}K`}
-                        </span>
-                      </div>
-
-                      <div className="flex flex-wrap items-center gap-2 text-[11px] text-[var(--bv-text-muted)] bv-tabular">
-                        <span
-                          className="rounded-full px-2 py-0.5 font-bold"
-                          style={{
-                            backgroundColor: diffMeta.bg,
-                            color: diffMeta.color,
-                          }}
-                        >
-                          {ch.levelRating} · {diffMeta.label}
-                        </span>
-                        <span className="inline-flex items-center gap-1 font-display">
-                          <span className="h-2.5 w-[2.5px] rounded-full bg-[var(--bv-success)]" />
-                          {nps.toFixed(1)}
-                        </span>
-                        <span className="font-display">#{ch.keyCount}K</span>
-                        <span className="inline-flex items-center gap-1 font-display">
-                          <Music2 className="h-3 w-3 text-[var(--bv-text-subtle)]" />
-                          {ch.noteCount}
-                        </span>
-                        <span className="inline-flex items-center gap-1 font-display">
-                          <Clock className="h-3 w-3 text-[var(--bv-text-subtle)]" />
-                          {formatTime(durSec)}
-                        </span>
-                        {personalBest && (
-                          <span className="rounded bg-[var(--bv-primary-soft)] px-1.5 py-0.5 font-display text-[10px] font-bold text-[var(--bv-primary)]">
-                            {personalBest.grade} · {formatNumber(personalBest.score)}
-                          </span>
-                        )}
-                      </div>
-                    </div>
-
-                    <motion.button
-                      type="button"
-                      whileHover={{ scale: 1.03 }}
-                      whileTap={{ scale: 0.96 }}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        handleLaunchPlay(ch);
-                      }}
-                      className="shrink-0 rounded-full bg-gradient-to-r from-[#F07898] via-[#8B9BFF] to-[#56D6A0] px-5 py-2 font-display text-xs font-black tracking-wider text-[#090A0D] shadow-md transition hover:brightness-105"
-                    >
-                      PLAY!
-                    </motion.button>
-                  </div>
+                    <span style={{ color: meta.color }}>{meta.label.toUpperCase()}</span>
+                    <span className="font-display text-[11px] text-white bv-tabular">
+                      Lv.{ch.levelRating}
+                    </span>
+                    <span className="rounded bg-black/40 px-1 py-0.2 font-display text-[9px] text-white/70">
+                      {ch.keyCount}B
+                    </span>
+                  </motion.button>
                 );
               })}
             </div>
+
+            {/* DJMAX 15-Star Level Meter + Density Readout */}
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-white/[0.08] bg-black/35 px-3.5 py-2.5">
+              <DjmaxStarMeter
+                levelRating={activeInspectorChart.levelRating}
+                color={diffMeta.color}
+              />
+              <span className="font-display text-[11px] font-bold text-white/75 bv-tabular">
+                {activeInspectorChart.noteCount} NOTES · {nps.toFixed(1)} NPS
+              </span>
+            </div>
           </div>
 
-          {/* 💬 댓글 (Inline Comments right inside Inspector) */}
-          <div className="space-y-3 border-t border-[var(--bv-border)] pt-4">
-            <div className="flex items-center justify-between">
-              <h3 className="flex items-center gap-1.5 text-sm font-bold text-[var(--bv-text)]">
-                <MessageSquare className="h-4 w-4 text-[var(--bv-secondary)]" />
-                댓글 ({comments.length})
-              </h3>
-              {!activeInspectorChart.isBuiltin && (
-                <button
-                  type="button"
-                  onClick={() => onSelectChart(activeInspectorChart)}
-                  className="text-[11px] text-[var(--bv-text-subtle)] hover:text-[var(--bv-text)]"
-                >
-                  신고 / 전체 댓글
-                </button>
-              )}
+          {/* DJMAX Personal Record Scoreboard */}
+          <div className="grid grid-cols-12 items-center gap-3 rounded-2xl border border-white/[0.09] bg-gradient-to-r from-[#0B1120]/90 via-[#11192E]/85 to-[#151229]/90 p-3.5">
+            <div className="col-span-8 space-y-1 bv-tabular">
+              <div className="flex items-baseline justify-between text-xs">
+                <span className="font-display text-[10px] font-bold tracking-wider text-white/50">
+                  BEST SCORE
+                </span>
+                <span className="font-display text-lg font-black text-[#FDE68A]">
+                  {personalBest ? formatNumber(personalBest.score) : '000,000'}
+                </span>
+              </div>
+              <div className="flex items-baseline justify-between text-xs">
+                <span className="font-display text-[10px] font-bold tracking-wider text-white/50">
+                  MAX RATE
+                </span>
+                <span className="font-display text-sm font-bold text-[var(--bv-primary)]">
+                  {personalBest ? `${personalBest.accuracy.toFixed(2)}%` : '—'}
+                </span>
+              </div>
+              <div className="flex items-baseline justify-between text-xs">
+                <span className="font-display text-[10px] font-bold tracking-wider text-white/50">
+                  MAX COMBO
+                </span>
+                <span className="font-display text-sm font-bold text-white/90">
+                  {personalBest ? formatNumber(personalBest.maxCombo) : '—'}
+                  {personalBest?.fullCombo && (
+                    <span className="ml-1.5 rounded bg-[#34D399]/20 px-1.5 py-0.5 text-[9px] font-black text-[#34D399]">
+                      MAX COMBO
+                    </span>
+                  )}
+                </span>
+              </div>
             </div>
 
-            <form onSubmit={handleInspectorCommentSubmit} className="flex items-center gap-2.5">
-              {profile.avatarUrl ? (
-                <img
-                  src={profile.avatarUrl}
-                  alt={profile.username}
-                  className="h-8 w-8 shrink-0 rounded-full object-cover"
-                />
-              ) : (
-                <div className="bv-gradient-bg flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-xs font-black text-white">
-                  {profile.username.slice(0, 2)}
-                </div>
-              )}
-              <div className="relative flex-1">
-                <input
-                  type="text"
-                  value={commentText}
-                  disabled={Boolean(profile.isBanned)}
-                  onChange={(e) => setCommentText(e.target.value)}
-                  placeholder={
-                    activeInspectorChart.isBuiltin
-                      ? '플레이어 제작 커뮤니티 맵에서 댓글을 남길 수 있습니다...'
-                      : '댓글 남기기...'
-                  }
-                  className="w-full rounded-xl border border-[var(--bv-border)] bg-[var(--bv-bg-elevated)] py-2 pl-3.5 pr-9 text-xs text-[var(--bv-text)] placeholder:text-[var(--bv-text-subtle)] outline-none transition focus:border-[var(--bv-primary)]"
-                />
-                {commentText.trim() && (
-                  <button
-                    type="submit"
-                    disabled={submittingComment}
-                    aria-label="댓글 등록"
-                    className="absolute right-2 top-1/2 -translate-y-1/2 rounded-lg p-1 text-[var(--bv-primary)] hover:bg-white/10"
-                  >
-                    <Send className="h-3.5 w-3.5" />
-                  </button>
+            <div className="col-span-4 flex flex-col items-center justify-center border-l border-white/10 pl-2">
+              <div className="font-display text-[9px] font-bold tracking-widest text-white/45">
+                RANK
+              </div>
+              <div
+                className={cn(
+                  'font-display text-3xl font-black tracking-tight',
+                  personalBest
+                    ? 'bg-gradient-to-b from-[#FDE68A] via-[#F59E0B] to-[#FB7185] bg-clip-text text-transparent drop-shadow'
+                    : 'text-white/20'
                 )}
+              >
+                {personalBest ? personalBest.grade : '—'}
               </div>
-            </form>
+            </div>
+          </div>
 
-            {comments.length === 0 ? (
-              <p className="py-2 text-center text-[11px] text-[var(--bv-text-subtle)]">
-                {activeInspectorChart.isBuiltin
-                  ? '공식 오리지널 트랙입니다. 커뮤니티 업로드 맵에서 자유롭게 피드백을 나눠 보세요!'
-                  : '아직 댓글이 없습니다. 첫 감상을 남겨 보세요!'}
-              </p>
-            ) : (
-              <div className="max-h-52 space-y-2 overflow-y-auto pr-1">
-                {comments.map((cm) => {
-                  const canDel = Boolean(
-                    user && (cm.userId === user.id || profile.isAdmin)
-                  );
-                  return (
-                    <div
-                      key={cm.id}
-                      className="flex items-start gap-2.5 rounded-xl bg-[var(--bv-bg-elevated)] p-2.5 text-xs"
-                    >
-                      <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[var(--bv-primary-soft)] text-[11px] font-bold text-[var(--bv-primary)]">
-                        {cm.username.slice(0, 1).toUpperCase()}
-                      </div>
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="font-bold text-[var(--bv-text)]">{cm.username}</span>
-                          <div className="flex items-center gap-1.5 text-[10px] text-[var(--bv-text-subtle)]">
-                            <span>{formatRelativeDate(cm.createdAt)}</span>
-                            {canDel && (
-                              <button
-                                type="button"
-                                onClick={() => handleDeleteInspectorComment(cm)}
-                                className="text-[var(--bv-danger)] hover:underline"
-                              >
-                                삭제
-                              </button>
-                            )}
-                          </div>
-                        </div>
-                        <p className="mt-0.5 break-words text-[var(--bv-text-muted)]">
-                          {cm.content}
-                        </p>
-                      </div>
-                    </div>
-                  );
-                })}
+          {/* DJMAX Quick Effector / Gear / Note Skin 4-Tile Strip */}
+          <div className="grid grid-cols-4 gap-2">
+            {/* Tile 1: SPEED */}
+            <div className="flex flex-col items-center justify-between rounded-2xl border border-[#FB7185]/35 bg-[#FB7185]/10 p-2 text-center">
+              <span className="font-display text-[9px] font-black tracking-wider text-[#FDA4AF]">
+                SPEED
+              </span>
+              <div className="my-0.5 flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => adjustNoteSpeed(-0.1)}
+                  aria-label="배속 감소"
+                  className="flex h-5 w-5 items-center justify-center rounded-md bg-black/40 text-xs font-bold text-white/80 hover:bg-black/70 hover:text-white"
+                >
+                  -
+                </button>
+                <span className="font-display text-sm font-black text-white bv-tabular">
+                  {settings.noteSpeed.toFixed(1)}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => adjustNoteSpeed(0.1)}
+                  aria-label="배속 증가"
+                  className="flex h-5 w-5 items-center justify-center rounded-md bg-black/40 text-xs font-bold text-white/80 hover:bg-black/70 hover:text-white"
+                >
+                  +
+                </button>
               </div>
-            )}
+              <span className="text-[9px] text-white/50">[1 / 2]</span>
+            </div>
+
+            {/* Tile 2: EFFECTOR */}
+            <motion.button
+              type="button"
+              whileTap={{ scale: 0.93 }}
+              onClick={cycleLaneEffector}
+              className="flex flex-col items-center justify-between rounded-2xl border border-[#FBBF24]/35 bg-[#FBBF24]/10 p-2 text-center transition hover:bg-[#FBBF24]/18"
+            >
+              <span className="font-display text-[9px] font-black tracking-wider text-[#FDE68A]">
+                EFFECTOR
+              </span>
+              <Shuffle className="my-0.5 h-3.5 w-3.5 text-[#FBBF24]" />
+              <span className="truncate font-display text-[10px] font-black text-white">
+                {activeEffector.label}
+              </span>
+            </motion.button>
+
+            {/* Tile 3: GAUGE */}
+            <motion.button
+              type="button"
+              whileTap={{ scale: 0.93 }}
+              onClick={cycleGaugeMode}
+              className="flex flex-col items-center justify-between rounded-2xl border border-white/12 bg-white/[0.05] p-2 text-center transition hover:bg-white/[0.1]"
+            >
+              <span className="font-display text-[9px] font-black tracking-wider text-white/60">
+                GAUGE
+              </span>
+              <Gauge className="my-0.5 h-3.5 w-3.5" style={{ color: activeGauge.color }} />
+              <span
+                className="truncate font-display text-[10px] font-black"
+                style={{ color: activeGauge.color }}
+              >
+                {activeGauge.label}
+              </span>
+            </motion.button>
+
+            {/* Tile 4: NOTE SKIN */}
+            <motion.button
+              type="button"
+              whileTap={{ scale: 0.93 }}
+              onClick={cycleNoteSkin}
+              title="해금된 노트 스킨 빠른 변경"
+              className="flex flex-col items-center justify-between rounded-2xl border border-white/12 bg-white/[0.05] p-2 text-center transition hover:bg-white/[0.1]"
+            >
+              <span className="font-display text-[9px] font-black tracking-wider text-white/60">
+                NOTE SKIN
+              </span>
+              <span
+                className="my-0.5 flex h-3.5 w-7 rounded-full shadow"
+                style={{
+                  background: `linear-gradient(90deg, ${activeSkin.colors.notePrimary}, ${activeSkin.colors.noteSecondary})`,
+                }}
+              />
+              <span className="w-full truncate text-[10px] font-bold text-white">
+                {activeSkin.name.replace(' 스킨', '')}
+              </span>
+            </motion.button>
+          </div>
+
+          {/* Recommendation Reason / Tags */}
+          {recInfo && activeTab === 'recommend' && (
+            <div className="flex flex-wrap items-center justify-between gap-1.5 rounded-xl border border-[var(--bv-primary)]/25 bg-[var(--bv-primary)]/10 px-3 py-2 text-[11px]">
+              <span className="flex items-center gap-1.5 font-semibold text-white">
+                <Sparkles className="h-3.5 w-3.5 shrink-0 text-[var(--bv-primary)]" />
+                {recInfo.primaryReason}
+              </span>
+              <button
+                type="button"
+                onClick={() => handleDismissRecommendation(activeInspectorChart)}
+                className="inline-flex items-center gap-1 text-[10px] text-white/60 hover:text-white"
+              >
+                <EyeOff className="h-3 w-3" /> 숨기기
+              </button>
+            </div>
+          )}
+
+          {allTags.length > 0 && (
+            <div className="flex flex-wrap gap-1.5">
+              {allTags.map((tag) => (
+                <button
+                  key={tag}
+                  type="button"
+                  onClick={() => {
+                    commitQuery(`#${tag}`);
+                    if (activeTab !== 'all') setActiveTab('all');
+                  }}
+                  className="rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-0.5 text-[10px] font-medium text-white/65 transition hover:border-white/25 hover:text-white"
+                >
+                  #{tag}
+                </button>
+              ))}
+            </div>
+          )}
+
+          {/* Primary PLAY! Trigger + Detail Button */}
+          <div className="flex items-center gap-2.5 pt-1">
+            <motion.button
+              type="button"
+              whileHover={{ scale: 1.02 }}
+              whileTap={{ scale: 0.965 }}
+              transition={SPRING_SNAPPY}
+              onClick={() => handleLaunchPlay(activeInspectorChart)}
+              className="bv-play-trigger flex h-12 flex-1 items-center justify-center gap-2 rounded-2xl font-display text-sm font-black tracking-widest text-white"
+            >
+              <Play className="h-4 w-4 fill-current" />
+              <span>PLAY START</span>
+              <span className="hidden rounded bg-black/25 px-1.5 py-0.5 font-mono text-[10px] font-bold text-white/90 sm:inline">
+                Enter
+              </span>
+            </motion.button>
+
+            <Button
+              variant="secondary"
+              size="lg"
+              onClick={() => onSelectChart(activeInspectorChart)}
+              className="h-12 shrink-0 rounded-2xl px-4 text-xs"
+            >
+              상세 · 랭킹
+            </Button>
+          </div>
+
+          {/* Collapsible Inline Comments Drawer */}
+          <div className="border-t border-white/[0.08] pt-3">
+            <button
+              type="button"
+              onClick={() => setCommentsExpanded((v) => !v)}
+              className="flex w-full items-center justify-between text-xs font-bold text-white/80 transition hover:text-white"
+            >
+              <span className="inline-flex items-center gap-1.5">
+                <MessageSquare className="h-3.5 w-3.5 text-[var(--bv-secondary)]" />
+                트랙 댓글 ({comments.length})
+              </span>
+              {commentsExpanded ? (
+                <ChevronUp className="h-4 w-4 text-white/50" />
+              ) : (
+                <ChevronDown className="h-4 w-4 text-white/50" />
+              )}
+            </button>
+
+            <AnimatePresence>
+              {commentsExpanded && (
+                <motion.div
+                  initial={{ opacity: 0, height: 0 }}
+                  animate={{ opacity: 1, height: 'auto' }}
+                  exit={{ opacity: 0, height: 0 }}
+                  transition={SPRING_CHEWY}
+                  className="overflow-hidden"
+                >
+                  <div className="mt-3 space-y-2.5">
+                    <form onSubmit={handleInspectorCommentSubmit} className="flex items-center gap-2">
+                      <input
+                        type="text"
+                        value={commentText}
+                        disabled={Boolean(profile.isBanned)}
+                        onChange={(e) => setCommentText(e.target.value)}
+                        placeholder={
+                          activeInspectorChart.isBuiltin
+                            ? '플레이어 제작 커뮤니티 맵에서 댓글 작성 가능...'
+                            : '댓글 남기기...'
+                        }
+                        className="flex-1 rounded-xl border border-white/12 bg-black/45 px-3 py-2 text-xs text-white placeholder:text-white/40 outline-none focus:border-[var(--bv-primary)]"
+                      />
+                      {commentText.trim() && (
+                        <Button type="submit" size="sm" loading={submittingComment}>
+                          <Send className="h-3.5 w-3.5" />
+                        </Button>
+                      )}
+                    </form>
+
+                    {comments.length === 0 ? (
+                      <p className="py-1.5 text-center text-[11px] text-white/45">
+                        {activeInspectorChart.isBuiltin
+                          ? '공식 오리지널 트랙입니다.'
+                          : '아직 등록된 댓글이 없습니다.'}
+                      </p>
+                    ) : (
+                      <div className="max-h-44 space-y-1.5 overflow-y-auto pr-1">
+                        {comments.map((cm) => {
+                          const canDel = Boolean(
+                            user && (cm.userId === user.id || profile.isAdmin)
+                          );
+                          return (
+                            <div
+                              key={cm.id}
+                              className="rounded-xl bg-black/35 px-3 py-2 text-xs"
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="font-bold text-white">{cm.username}</span>
+                                <div className="flex items-center gap-1.5 text-[10px] text-white/45">
+                                  <span>{formatRelativeDate(cm.createdAt)}</span>
+                                  {canDel && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleDeleteInspectorComment(cm)}
+                                      className="text-[#FB7185] hover:underline"
+                                    >
+                                      삭제
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+                              <p className="mt-0.5 break-words text-white/75">{cm.content}</p>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                </motion.div>
+              )}
+            </AnimatePresence>
           </div>
         </div>
       </div>
@@ -1541,116 +1977,121 @@ export function PlayPage({
         : visibleSongGroups.length < songGroups.length;
 
   return (
-    <div className="min-w-0 space-y-5">
-      {/* Top Header + Random Select */}
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-        <div>
-          <h1 className="text-3xl font-extrabold tracking-tight text-[var(--bv-text)]">
-            곡 선택 및 검색
-          </h1>
-          <p className="mt-1 text-xs text-[var(--bv-text-muted)] sm:text-sm">
-            오리지널 곡과 플레이어 제작 채보를 정확하게 검색하고, 개인화 추천과 인기 트렌드를 탐색하세요.
-          </p>
+    <div className="min-w-0 space-y-5 pb-12">
+      {/* Top Bar: FREESTYLE Header + Category Folder Capsule Strip + Random Select */}
+      <div className="flex flex-col gap-3.5 xl:flex-row xl:items-center xl:justify-between">
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="flex items-center gap-2">
+            <span className="rounded-lg border border-[var(--bv-primary)]/40 bg-[var(--bv-primary)]/14 px-2 py-1 font-display text-[10px] font-black tracking-widest text-[var(--bv-primary)]">
+              FREESTYLE
+            </span>
+            <h1 className="text-2xl font-black tracking-tight text-white sm:text-3xl">곡 선택</h1>
+          </div>
+          <span className="rounded-full border border-white/10 bg-white/[0.05] px-3 py-1 text-xs font-semibold text-white/65 bv-tabular">
+            {songGroups.length}곡 · {matchingChartsList.length}채보
+          </span>
         </div>
 
-        <div className="flex items-center gap-2.5">
-          <span className="rounded-full border border-[var(--bv-border)] bg-[var(--bv-bg-secondary)] px-3 py-1 text-xs font-semibold text-[var(--bv-text-muted)] bv-tabular">
-            {songGroups.length}개 곡 · {matchingChartsList.length}개 채보
-          </span>
+        {/* Category Capsule Bar (플레이리스트 | 추천 · 즐겨찾기 · 팔로잉 · 인기곡 · 모든 곡) + Random */}
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex max-w-full flex-wrap items-center gap-1 rounded-full border border-white/12 bg-[#0B101D]/80 p-1 backdrop-blur-xl">
+            <button
+              type="button"
+              onClick={() => {
+                sharedAudioEngine.playClickSfx(false);
+                setActiveTab('playlists');
+                setResultCategory('all');
+              }}
+              className={cn(
+                'relative inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-bold transition',
+                activeTab === 'playlists' ? 'text-white' : 'text-white/60 hover:text-white'
+              )}
+            >
+              {activeTab === 'playlists' && (
+                <motion.span
+                  layoutId="play-catalog-tab-pill"
+                  transition={SPRING_CHEWY}
+                  className="absolute inset-0 rounded-full border border-white/22 bg-white/12 shadow"
+                />
+              )}
+              <ListMusic className="relative z-10 h-3.5 w-3.5 text-[#34D399]" />
+              <span className="relative z-10">플레이리스트</span>
+            </button>
+
+            <span className="mx-0.5 hidden h-4 w-px bg-white/10 sm:inline-block" />
+
+            {CATALOG_TABS.map((tab) => {
+              const Icon = tab.icon;
+              const active = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => {
+                    sharedAudioEngine.playClickSfx(false);
+                    setActiveTab(tab.id);
+                  }}
+                  className={cn(
+                    'relative inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-bold transition',
+                    active ? 'text-white' : 'text-white/60 hover:text-white'
+                  )}
+                >
+                  {active && (
+                    <motion.span
+                      layoutId="play-catalog-tab-pill"
+                      transition={SPRING_CHEWY}
+                      className="absolute inset-0 rounded-full border border-white/22 bg-white/12 shadow"
+                    />
+                  )}
+                  <Icon className="relative z-10 h-3.5 w-3.5" style={{ color: tab.accent }} />
+                  <span className="relative z-10">{tab.label}</span>
+                </button>
+              );
+            })}
+          </div>
+
           {songGroups.length > 0 && (
             <Button
               size="sm"
               variant="secondary"
-              icon={<Dices className="h-3.5 w-3.5 text-[var(--bv-primary)]" />}
-              onClick={() => {
-                const groupPick = songGroups[Math.floor(Math.random() * songGroups.length)];
-                if (groupPick) handleLaunchPlay(groupPick.representative);
-              }}
+              icon={<Dices className="h-3.5 w-3.5 text-[var(--bv-gold)]" />}
+              onClick={spinRandomSong}
+              className="rounded-full"
             >
-              랜덤 선곡
+              <span>랜덤</span>
             </Button>
           )}
         </div>
       </div>
 
-      {/* Category Capsule Bar (플레이리스트 | 추천 · 즐겨찾기 · 팔로잉 · 인기곡 · 모든 곡) */}
-      <div className="inline-flex max-w-full flex-wrap items-center gap-1 rounded-full border border-[var(--bv-border)] bg-[var(--bv-bg-secondary)] p-1.5">
-        <button
-          type="button"
-          onClick={() => {
-            sharedAudioEngine.playClickSfx(false);
-            setActiveTab('playlists');
-            setResultCategory('all');
-          }}
-          className={`relative inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-bold transition ${
-            activeTab === 'playlists'
-              ? 'text-[var(--bv-text)]'
-              : 'text-[var(--bv-text-muted)] hover:text-[var(--bv-text)]'
-          }`}
-        >
-          {activeTab === 'playlists' && (
-            <motion.span
-              layoutId="play-catalog-tab-pill"
-              transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
-              className="absolute inset-0 rounded-full border border-[var(--bv-border-strong)] bg-[var(--bv-surface)]"
-            />
-          )}
-          <ListMusic className="relative z-10 h-3.5 w-3.5 text-[var(--bv-success)]" />
-          <span className="relative z-10">플레이리스트</span>
-        </button>
-
-        <span className="mx-1 hidden h-4 w-px bg-[var(--bv-border)] sm:inline-block" />
-
-        {CATALOG_TABS.map((tab) => {
-          const Icon = tab.icon;
-          const active = activeTab === tab.id;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => {
-                sharedAudioEngine.playClickSfx(false);
-                setActiveTab(tab.id);
-              }}
-              className={`relative inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-bold transition ${
-                active
-                  ? 'text-[var(--bv-text)]'
-                  : 'text-[var(--bv-text-muted)] hover:text-[var(--bv-text)]'
-              }`}
-            >
-              {active && (
-                <motion.span
-                  layoutId="play-catalog-tab-pill"
-                  transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
-                  className="absolute inset-0 rounded-full border border-[var(--bv-border-strong)] bg-[var(--bv-surface)]"
-                />
-              )}
-              <Icon className="relative z-10 h-3.5 w-3.5" style={{ color: tab.accent }} />
-              <span className="relative z-10">{tab.label}</span>
-            </button>
-          );
-        })}
-      </div>
-
-      {/* Main Split Grid: Left Song/Search List + Right Sticky Song Inspector */}
+      {/* ===================================================================== */}
+      {/* MAIN SPLIT: Left Sticky DJMAX Freestyle Deck + Right Gliding Tracklist */}
+      {/* ===================================================================== */}
       <div className="grid min-w-0 items-start gap-6 lg:grid-cols-12">
+        {/* LEFT COLUMN (Desktop): DJMAX Freestyle Deck */}
+        {selectedGroup && resultCategory !== 'creators' && (
+          <aside className="hidden lg:sticky lg:top-20 lg:col-span-5 lg:block">
+            {renderFreestyleDeck(false)}
+          </aside>
+        )}
+
+        {/* RIGHT COLUMN: Search, Filters & Gliding Tracklist */}
         <div
-          className={`min-w-0 space-y-3.5 ${
-            selectedGroup && !inspectorCollapsedDesktop && resultCategory !== 'creators'
-              ? 'lg:col-span-7'
-              : 'lg:col-span-12'
-          }`}
+          className={cn(
+            'min-w-0 space-y-3.5',
+            selectedGroup && resultCategory !== 'creators' ? 'lg:col-span-7' : 'lg:col-span-12'
+          )}
         >
-          {/* Contextual Header A: ★ 추천 (Recent-Play Taste DNA + User Personalization Controls) */}
+          {/* Contextual Header A: ★ 추천 */}
           {activeTab === 'recommend' && (
-            <div className="space-y-3 rounded-2xl border border-[var(--bv-border-strong)] bg-[var(--bv-bg-secondary)] p-4">
+            <div className="bv-panel space-y-3 p-4">
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="flex items-start gap-2.5">
-                  <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[var(--bv-primary-soft)] text-[var(--bv-primary)]">
+                  <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[var(--bv-primary)]/16 text-[var(--bv-primary)]">
                     <Wand2 className="h-4 w-4" />
                   </span>
                   <div>
-                    <div className="text-xs font-bold text-[var(--bv-text)] sm:text-sm">
+                    <div className="text-xs font-bold text-white sm:text-sm">
                       {!personalizationOn
                         ? '기본 추천 모드 (개인화 꺼짐)'
                         : recBundle.profile.focusedSeedTitle
@@ -1659,7 +2100,7 @@ export function PlayPage({
                             ? '최근 플레이 취향 & 실력 알고리즘 추천'
                             : '신규 플레이어 맞춤 입문 & 다양성 추천'}
                     </div>
-                    <div className="mt-0.5 text-[11px] text-[var(--bv-text-muted)]">
+                    <div className="mt-0.5 text-[11px] text-white/60">
                       {!personalizationOn
                         ? '개인 활동 기록을 사용하지 않고 품질·신규 다양성 기준으로 추천합니다.'
                         : recBundle.profile.hasRecentHistory
@@ -1669,16 +2110,16 @@ export function PlayPage({
                   </div>
                 </div>
 
-                {/* Personalization Toggle & Reset Hidden Controls */}
                 <div className="flex flex-wrap items-center gap-2 text-[11px]">
                   <button
                     type="button"
                     onClick={handleTogglePersonalization}
-                    className={`rounded-lg border px-2.5 py-1 font-semibold transition ${
+                    className={cn(
+                      'rounded-full border px-3 py-1 font-bold transition',
                       personalizationOn
-                        ? 'border-[var(--bv-primary)]/45 bg-[var(--bv-primary-soft)] text-[var(--bv-primary)]'
-                        : 'border-[var(--bv-border)] bg-[var(--bv-bg-elevated)] text-[var(--bv-text-muted)]'
-                    }`}
+                        ? 'border-[var(--bv-primary)]/45 bg-[var(--bv-primary)]/15 text-[var(--bv-primary)]'
+                        : 'border-white/10 bg-white/[0.05] text-white/60'
+                    )}
                   >
                     개인화 {personalizationOn ? 'ON' : 'OFF'}
                   </button>
@@ -1691,7 +2132,7 @@ export function PlayPage({
                         setMutedCreators([]);
                         pushToast('info', '숨긴 추천 항목을 모두 복원했습니다');
                       }}
-                      className="inline-flex items-center gap-1 rounded-lg border border-[var(--bv-border)] bg-[var(--bv-bg-elevated)] px-2.5 py-1 text-[var(--bv-text-muted)] hover:text-[var(--bv-text)]"
+                      className="inline-flex items-center gap-1 rounded-full border border-white/12 bg-white/[0.06] px-2.5 py-1 text-white/70 hover:text-white"
                     >
                       <RotateCcw className="h-3 w-3" />
                       숨김 해제 ({recBundle.profile.dismissedCount})
@@ -1701,16 +2142,17 @@ export function PlayPage({
               </div>
 
               {personalizationOn && recentSeedOptions.length > 0 && (
-                <div className="flex flex-wrap items-center gap-1.5 border-t border-[var(--bv-border)] pt-2.5 text-[11px]">
-                  <span className="text-[var(--bv-text-subtle)]">기준 곡:</span>
+                <div className="flex flex-wrap items-center gap-1.5 border-t border-white/[0.07] pt-2.5 text-[11px]">
+                  <span className="text-white/45">기준 곡:</span>
                   <button
                     type="button"
                     onClick={() => setFocusSeedChartId(null)}
-                    className={`rounded-full px-2.5 py-1 font-semibold transition ${
+                    className={cn(
+                      'rounded-full px-2.5 py-1 font-semibold transition',
                       focusSeedChartId === null
-                        ? 'bg-[var(--bv-primary)] text-[#090A0D]'
-                        : 'bg-[var(--bv-bg-elevated)] text-[var(--bv-text-muted)] hover:text-[var(--bv-text)]'
-                    }`}
+                        ? 'bg-[var(--bv-primary)] text-[#050912]'
+                        : 'bg-white/[0.06] text-white/65 hover:text-white'
+                    )}
                   >
                     전체 최근 플레이 종합
                   </button>
@@ -1719,11 +2161,12 @@ export function PlayPage({
                       key={seed.chartId}
                       type="button"
                       onClick={() => setFocusSeedChartId(seed.chartId)}
-                      className={`max-w-[170px] truncate rounded-full px-2.5 py-1 font-semibold transition ${
+                      className={cn(
+                        'max-w-[170px] truncate rounded-full px-2.5 py-1 font-semibold transition',
                         focusSeedChartId === seed.chartId
-                          ? 'bg-[var(--bv-secondary)] text-[#090A0D]'
-                          : 'bg-[var(--bv-bg-elevated)] text-[var(--bv-text-muted)] hover:text-[var(--bv-text)]'
-                      }`}
+                          ? 'bg-[var(--bv-secondary)] text-[#050912]'
+                          : 'bg-white/[0.06] text-white/65 hover:text-white'
+                      )}
                     >
                       「{seed.title}」
                     </button>
@@ -1733,34 +2176,33 @@ export function PlayPage({
             </div>
           )}
 
-          {/* Contextual Header B: 🔥 인기곡 Period Strip */}
+          {/* Contextual Header B: 🔥 인기곡 */}
           {activeTab === 'popular' && (
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-[var(--bv-border)] bg-[var(--bv-bg-secondary)] p-1">
+              <div className="inline-flex flex-wrap items-center gap-1 rounded-full border border-white/12 bg-black/35 p-1">
                 {POPULAR_PERIODS.map((p) => (
                   <button
                     key={p.id}
                     type="button"
                     onClick={() => setPopularPeriod(p.id)}
-                    className={`rounded-lg px-3 py-1.5 text-xs font-bold transition ${
+                    className={cn(
+                      'rounded-full px-3 py-1 text-xs font-bold transition',
                       popularPeriod === p.id
-                        ? 'bg-[var(--bv-surface)] text-[var(--bv-text)]'
-                        : 'text-[var(--bv-text-muted)] hover:text-[var(--bv-text)]'
-                    }`}
+                        ? 'bg-white/15 text-white'
+                        : 'text-white/55 hover:text-white'
+                    )}
                   >
                     {p.label}
                   </button>
                 ))}
               </div>
-              <span className="text-[11px] text-[var(--bv-text-subtle)]">
-                최근 활동 속도 · 신뢰도 보정 Trending 반영
-              </span>
+              <span className="text-[11px] text-white/50">최근 활동 속도 · 신뢰도 보정 반영</span>
             </div>
           )}
 
-          {/* Contextual Header C: 📁 플레이리스트 Manager */}
+          {/* Contextual Header C: 📁 플레이리스트 */}
           {activeTab === 'playlists' && (
-            <div className="space-y-3 rounded-2xl border border-[var(--bv-border)] bg-[var(--bv-bg-secondary)] p-4">
+            <div className="bv-panel space-y-3 p-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-1.5">
                   {playlists.map((pl) => (
@@ -1768,14 +2210,15 @@ export function PlayPage({
                       key={pl.id}
                       type="button"
                       onClick={() => setSelectedPlaylistId(pl.id)}
-                      className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition ${
+                      className={cn(
+                        'inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-bold transition',
                         selectedPlaylist?.id === pl.id
-                          ? 'border-[var(--bv-success)]/45 bg-[var(--bv-success)]/16 text-[var(--bv-success)]'
-                          : 'border-transparent bg-[var(--bv-bg-elevated)] text-[var(--bv-text-muted)] hover:text-[var(--bv-text)]'
-                      }`}
+                          ? 'border-[#34D399]/50 bg-[#34D399]/16 text-[#34D399]'
+                          : 'border-transparent bg-white/[0.06] text-white/65 hover:text-white'
+                      )}
                     >
                       <span>{pl.name}</span>
-                      <span className="rounded-full bg-black/30 px-1.5 py-0.2 text-[10px]">
+                      <span className="rounded-full bg-black/35 px-1.5 py-0.2 text-[10px]">
                         {pl.chartIds.length}
                       </span>
                     </button>
@@ -1783,7 +2226,7 @@ export function PlayPage({
                   <button
                     type="button"
                     onClick={() => setCreatingPlaylist((v) => !v)}
-                    className="inline-flex items-center gap-1 rounded-xl border border-dashed border-[var(--bv-border-strong)] px-2.5 py-1.5 text-xs font-semibold text-[var(--bv-primary)]"
+                    className="inline-flex items-center gap-1 rounded-full border border-dashed border-[var(--bv-primary)]/45 px-2.5 py-1.5 text-xs font-semibold text-[var(--bv-primary)]"
                   >
                     <Plus className="h-3.5 w-3.5" /> 새 목록
                   </button>
@@ -1793,13 +2236,17 @@ export function PlayPage({
                   <button
                     type="button"
                     onClick={() => {
-                      if (!window.confirm(`「${selectedPlaylist.name}」 플레이리스트를 삭제하시겠습니까?`))
+                      if (
+                        !window.confirm(
+                          `「${selectedPlaylist.name}」 플레이리스트를 삭제하시겠습니까?`
+                        )
+                      )
                         return;
                       const next = deletePlaylist(selectedPlaylist.id);
                       setPlaylists(next);
                       setSelectedPlaylistId(next[0].id);
                     }}
-                    className="inline-flex items-center gap-1 text-[11px] text-[var(--bv-text-subtle)] hover:text-[var(--bv-danger)]"
+                    className="inline-flex items-center gap-1 text-[11px] text-white/50 hover:text-[#FB7185]"
                   >
                     <Trash2 className="h-3.5 w-3.5" /> 목록 삭제
                   </button>
@@ -1813,7 +2260,7 @@ export function PlayPage({
                     value={newPlaylistName}
                     onChange={(e) => setNewPlaylistName(e.target.value)}
                     placeholder="플레이리스트 이름 입력..."
-                    className="flex-1 rounded-xl border border-[var(--bv-border)] bg-[var(--bv-bg-elevated)] px-3 py-1.5 text-xs text-[var(--bv-text)] outline-none focus:border-[var(--bv-primary)]"
+                    className="flex-1 rounded-xl border border-white/12 bg-black/45 px-3 py-1.5 text-xs text-white outline-none focus:border-[var(--bv-primary)]"
                   />
                   <Button type="submit" size="sm">
                     생성
@@ -1823,14 +2270,14 @@ export function PlayPage({
             </div>
           )}
 
-          {/* Contextual Header D: 👥 팔로잉 Creator Discovery */}
+          {/* Contextual Header D: 👥 팔로잉 */}
           {activeTab === 'following' && (
-            <div className="space-y-2.5 rounded-2xl border border-[var(--bv-border)] bg-[var(--bv-bg-secondary)] p-4">
+            <div className="bv-panel space-y-2.5 p-4">
               <div className="flex items-center justify-between text-xs">
-                <span className="font-bold text-[var(--bv-text)]">
+                <span className="font-bold text-white">
                   팔로우 중인 제작자 ({followedCreatorIds.length}명)
                 </span>
-                <span className="text-[11px] text-[var(--bv-text-subtle)]">
+                <span className="text-[11px] text-white/50">
                   제작자를 팔로우해 신규 채보를 모아보세요
                 </span>
               </div>
@@ -1842,21 +2289,20 @@ export function PlayPage({
                       key={cr.creatorId}
                       type="button"
                       onClick={() => handleToggleFollow(cr.creatorId, cr.creatorName)}
-                      className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold transition ${
+                      className={cn(
+                        'inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold transition',
                         following
-                          ? 'border-[var(--bv-secondary)]/55 bg-[var(--bv-secondary-soft)] text-[var(--bv-text)]'
-                          : 'border-[var(--bv-border)] bg-[var(--bv-bg-elevated)] text-[var(--bv-text-muted)] hover:text-[var(--bv-text)]'
-                      }`}
+                          ? 'border-[var(--bv-secondary)]/55 bg-[var(--bv-secondary)]/18 text-white'
+                          : 'border-white/10 bg-white/[0.05] text-white/65 hover:text-white'
+                      )}
                     >
                       {following ? (
-                        <UserCheck className="h-3 w-3 text-[var(--bv-success)]" />
+                        <UserCheck className="h-3 w-3 text-[#34D399]" />
                       ) : (
-                        <UserPlus className="h-3 w-3 text-[var(--bv-text-subtle)]" />
+                        <UserPlus className="h-3 w-3 text-white/45" />
                       )}
                       <span>{cr.creatorName}</span>
-                      <span className="text-[10px] text-[var(--bv-text-subtle)]">
-                        ({cr.chartCount})
-                      </span>
+                      <span className="text-[10px] text-white/45">({cr.chartCount})</span>
                     </button>
                   );
                 })}
@@ -1865,11 +2311,11 @@ export function PlayPage({
           )}
 
           {/* ================================================================= */}
-          {/* SEARCH INPUT + KEYBOARD AUTOCOMPLETE + REFRESH + SORT + FILTER    */}
+          {/* SEARCH INPUT + AUTOCOMPLETE + REFRESH + SORT + FILTER             */}
           {/* ================================================================= */}
           <div className="flex min-w-0 flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
             <div ref={searchBoxWrapRef} className="relative z-40 min-w-0 flex-1">
-              <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--bv-text-subtle)]" />
+              <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-white/45" />
               <input
                 ref={searchInputRef}
                 type="text"
@@ -1887,8 +2333,8 @@ export function PlayPage({
                   else if (sortBy === 'relevance') setSortBy('latest');
                 }}
                 onKeyDown={handleSearchKeyDown}
-                placeholder="곡 제목, 아티스트, 제작자, 태그, BPM, 초성·오타 허용 검색..."
-                className="h-10 w-full rounded-xl border border-[var(--bv-border)] bg-[var(--bv-bg-secondary)] pl-10 pr-14 text-xs text-[var(--bv-text)] placeholder:text-[var(--bv-text-subtle)] outline-none transition focus:border-[var(--bv-primary)] sm:text-sm"
+                placeholder="곡 또는 아티스트, 제작자, 태그, BPM, 초성·오타 검색..."
+                className="h-10 w-full rounded-2xl border border-white/12 bg-[#0C1220]/85 pl-10 pr-16 text-xs text-white placeholder:text-white/40 outline-none backdrop-blur-xl transition focus:border-[var(--bv-primary)] focus:bg-[#0D1526] sm:text-sm"
               />
               <div className="absolute right-2.5 top-1/2 flex -translate-y-1/2 items-center gap-1.5">
                 {searchStatus === 'loading' && (
@@ -1902,36 +2348,36 @@ export function PlayPage({
                       searchInputRef.current?.focus();
                     }}
                     aria-label="검색어 지우기"
-                    className="flex h-5 w-5 items-center justify-center rounded-full bg-white/10 text-[var(--bv-text-muted)] hover:bg-white/20 hover:text-[var(--bv-text)]"
+                    className="flex h-5 w-5 items-center justify-center rounded-full bg-white/12 text-white/75 hover:bg-white/25 hover:text-white"
                   >
                     <X className="h-3 w-3" />
                   </button>
                 ) : (
-                  <kbd className="hidden rounded border border-[var(--bv-border)] bg-[var(--bv-bg-elevated)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--bv-text-subtle)] sm:inline-block">
-                    Ctrl K
-                  </kbd>
+                  <span className="bv-keycap hidden sm:inline-flex">Ctrl K</span>
                 )}
               </div>
 
-              {/* Autocomplete & Recent Search Control Dropdown (solid opaque elevated surface) */}
+              {/* Solid Opaque Autocomplete Dropdown */}
               <AnimatePresence>
                 {suggestOpen && autocompleteItems.length > 0 && (
                   <motion.div
                     initial={{ opacity: 0, y: 4 }}
                     animate={{ opacity: 1, y: 0 }}
                     exit={{ opacity: 0, y: 4 }}
-                    transition={{ duration: 0.14 }}
-                    className="absolute inset-x-0 top-11 z-50 overflow-hidden rounded-2xl border border-[var(--bv-border-strong)] bg-[#161922] p-2 shadow-[0_20px_50px_rgba(0,0,0,0.82)]"
+                    transition={SPRING_SNAPPY}
+                    className="absolute inset-x-0 top-11 z-50 overflow-hidden rounded-2xl border border-white/18 bg-[#121826] p-2 shadow-[0_22px_55px_rgba(0,0,0,0.88)]"
                   >
-                    <div className="flex items-center justify-between px-2.5 py-1 text-[10px] text-[var(--bv-text-subtle)]">
+                    <div className="flex items-center justify-between px-2.5 py-1 text-[10px] text-white/45">
                       <span>
-                        {query.trim() ? '자동완성 제안 (↑↓ 이동 · Enter 선택)' : '최근 검색 및 인기 키워드'}
+                        {query.trim()
+                          ? '자동완성 제안 (↑↓ 이동 · Enter 선택)'
+                          : '최근 검색 및 인기 키워드'}
                       </span>
                       <div className="flex items-center gap-2">
                         <button
                           type="button"
                           onClick={handleToggleSearchHistorySetting}
-                          className="hover:text-[var(--bv-text)]"
+                          className="hover:text-white"
                         >
                           기록 저장 {historyEnabled ? 'ON' : 'OFF'}
                         </button>
@@ -1939,7 +2385,7 @@ export function PlayPage({
                           <button
                             type="button"
                             onClick={() => setRecentQueries(clearRecentSearchQueries())}
-                            className="text-[var(--bv-danger)] hover:underline"
+                            className="text-[#FB7185] hover:underline"
                           >
                             전체 삭제
                           </button>
@@ -1957,25 +2403,26 @@ export function PlayPage({
                             aria-selected={highlighted}
                             onMouseEnter={() => setActiveSuggestIdx(idx)}
                             onClick={() => handleSelectSuggestion(item)}
-                            className={`flex cursor-pointer items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-xs transition ${
+                            className={cn(
+                              'flex cursor-pointer items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-xs transition',
                               highlighted
-                                ? 'bg-[var(--bv-primary-soft)] text-[var(--bv-text)]'
-                                : 'text-[var(--bv-text-muted)] hover:bg-white/[0.05]'
-                            }`}
+                                ? 'bg-[var(--bv-primary)]/18 text-white'
+                                : 'text-white/75 hover:bg-white/[0.06]'
+                            )}
                           >
                             <div className="flex min-w-0 items-center gap-2">
                               {item.kind === 'recent' ? (
-                                <History className="h-3.5 w-3.5 shrink-0 text-[var(--bv-text-subtle)]" />
+                                <History className="h-3.5 w-3.5 shrink-0 text-white/45" />
                               ) : item.kind === 'creator' ? (
                                 <Users className="h-3.5 w-3.5 shrink-0 text-[var(--bv-secondary)]" />
                               ) : (
                                 <Search className="h-3.5 w-3.5 shrink-0 text-[var(--bv-primary)]" />
                               )}
-                              <span className="truncate font-semibold text-[var(--bv-text)]">
+                              <span className="truncate font-semibold text-white">
                                 {item.label}
                               </span>
                               {item.sublabel && (
-                                <span className="hidden truncate text-[11px] text-[var(--bv-text-subtle)] sm:inline">
+                                <span className="hidden truncate text-[11px] text-white/45 sm:inline">
                                   · {item.sublabel}
                                 </span>
                               )}
@@ -1989,7 +2436,7 @@ export function PlayPage({
                                   e.stopPropagation();
                                   setRecentQueries(removeRecentSearchQuery(item.queryValue));
                                 }}
-                                className="rounded p-1 text-[var(--bv-text-subtle)] hover:bg-white/10 hover:text-[var(--bv-danger)]"
+                                className="rounded p-1 text-white/45 hover:bg-white/10 hover:text-[#FB7185]"
                               >
                                 <X className="h-3 w-3" />
                               </button>
@@ -2003,9 +2450,11 @@ export function PlayPage({
               </AnimatePresence>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
-              <button
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
+              <motion.button
                 type="button"
+                whileTap={{ scale: 0.9, rotate: 90 }}
+                transition={SPRING_SNAPPY}
                 onClick={() => {
                   sharedAudioEngine.playClickSfx(false);
                   setRecJitterSeed((s) => s + 1);
@@ -2018,16 +2467,16 @@ export function PlayPage({
                   );
                 }}
                 title="새로고침"
-                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[var(--bv-border)] bg-[var(--bv-bg-secondary)] text-[var(--bv-text-muted)] transition hover:border-[var(--bv-border-strong)] hover:text-[var(--bv-text)]"
+                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl border border-white/12 bg-[#0C1220]/85 text-white/70 transition hover:border-white/25 hover:text-white"
               >
                 <RefreshCw className="h-4 w-4" />
-              </button>
+              </motion.button>
 
               <select
                 aria-label="정렬 기준"
                 value={sortBy}
                 onChange={(e) => setSortBy(e.target.value as SearchSortMode)}
-                className="h-10 min-w-0 flex-1 rounded-xl border border-[var(--bv-border)] bg-[var(--bv-bg-secondary)] pl-3 pr-7 text-xs font-semibold text-[var(--bv-text)] outline-none transition focus:border-[var(--bv-primary)] sm:flex-none"
+                className="h-10 min-w-0 flex-1 rounded-2xl border border-white/12 bg-[#0C1220]/90 pl-3 pr-7 text-xs font-bold text-white outline-none transition focus:border-[var(--bv-primary)] sm:flex-none"
               >
                 {debouncedQuery && <option value="relevance">⇅ {SORT_LABELS.relevance}</option>}
                 <option value="latest">⇅ {SORT_LABELS.latest}</option>
@@ -2038,29 +2487,31 @@ export function PlayPage({
                 <option value="bpm">⇅ {SORT_LABELS.bpm}</option>
               </select>
 
-              <button
+              <motion.button
                 type="button"
+                whileTap={{ scale: 0.95 }}
                 onClick={() => setFilterDrawerOpen((v) => !v)}
-                className={`inline-flex h-10 items-center gap-1.5 rounded-xl border px-3.5 text-xs font-bold transition ${
+                className={cn(
+                  'inline-flex h-10 items-center gap-1.5 rounded-2xl border px-3.5 text-xs font-bold transition',
                   filterDrawerOpen || activeFilterCount > 0
-                    ? 'border-[var(--bv-primary)]/55 bg-[var(--bv-primary-soft)] text-[var(--bv-primary)]'
-                    : 'border-[var(--bv-border)] bg-[var(--bv-bg-secondary)] text-[var(--bv-text-muted)] hover:text-[var(--bv-text)]'
-                }`}
+                    ? 'border-[var(--bv-primary)]/55 bg-[var(--bv-primary)]/16 text-[var(--bv-primary)]'
+                    : 'border-white/12 bg-[#0C1220]/85 text-white/75 hover:text-white'
+                )}
               >
                 <SlidersHorizontal className="h-3.5 w-3.5" />
                 <span>필터</span>
                 {activeFilterCount > 0 && (
-                  <span className="rounded-full bg-[var(--bv-primary)] px-1.5 py-0.2 font-display text-[10px] font-black text-[#090A0D]">
+                  <span className="rounded-full bg-[var(--bv-primary)] px-1.5 py-0.2 font-display text-[10px] font-black text-[#050912]">
                     {activeFilterCount}
                   </span>
                 )}
-              </button>
+              </motion.button>
             </div>
           </div>
 
           {/* Search Category Tabs (All · Songs · Charts · Creators) + Source Scope Pills */}
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-            <div className="inline-flex items-center gap-1 rounded-xl border border-[var(--bv-border)] bg-[var(--bv-bg-secondary)] p-1">
+            <div className="inline-flex items-center gap-1 rounded-full border border-white/10 bg-[#0B101D]/80 p-1">
               {(
                 [
                   { id: 'all', label: '전체', count: songGroups.length },
@@ -2076,16 +2527,15 @@ export function PlayPage({
                     setResultCategory(cat.id);
                     setVisibleCount(PAGE_SIZE);
                   }}
-                  className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold transition ${
+                  className={cn(
+                    'rounded-full px-2.5 py-1 text-[11px] font-bold transition',
                     resultCategory === cat.id
-                      ? 'bg-[var(--bv-surface)] text-[var(--bv-text)]'
-                      : 'text-[var(--bv-text-muted)] hover:text-[var(--bv-text)]'
-                  }`}
+                      ? 'bg-white/14 text-white'
+                      : 'text-white/55 hover:text-white'
+                  )}
                 >
                   {cat.label}{' '}
-                  <span className="text-[10px] text-[var(--bv-text-subtle)] bv-tabular">
-                    {cat.count}
-                  </span>
+                  <span className="text-[10px] text-white/45 bv-tabular">{cat.count}</span>
                 </button>
               ))}
             </div>
@@ -2098,11 +2548,12 @@ export function PlayPage({
                     key={sc.id}
                     type="button"
                     onClick={() => setSourceScope(sc.id)}
-                    className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold transition ${
+                    className={cn(
+                      'rounded-full border px-2.5 py-1 text-[11px] font-semibold transition',
                       active
-                        ? 'bg-[var(--bv-primary-soft)] text-[var(--bv-primary)] border border-[var(--bv-border-strong)]'
-                        : 'border border-transparent bg-[var(--bv-bg-secondary)] text-[var(--bv-text-muted)] hover:text-[var(--bv-text)]'
-                    }`}
+                        ? 'border-[var(--bv-primary)]/45 bg-[var(--bv-primary)]/14 text-[var(--bv-primary)]'
+                        : 'border-transparent bg-white/[0.04] text-white/60 hover:text-white'
+                    )}
                   >
                     {sc.label}
                   </button>
@@ -2111,12 +2562,12 @@ export function PlayPage({
             </div>
           </div>
 
-          {/* Explicit Error / Rate-Limit / Offline Banner (separate from Empty State!) */}
+          {/* Explicit Error / Rate-Limit / Offline Banner */}
           {(searchStatus === 'error' ||
             searchStatus === 'offline' ||
             searchStatus === 'rate_limited') &&
             searchErrorMsg && (
-              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--bv-warning)]/40 bg-[var(--bv-warning)]/10 px-4 py-2.5 text-xs text-[var(--bv-warning)]">
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#FBBF24]/40 bg-[#FBBF24]/10 px-4 py-2.5 text-xs text-[#FDE68A]">
                 <div className="flex items-center gap-2">
                   {searchStatus === 'offline' ? (
                     <WifiOff className="h-4 w-4 shrink-0" />
@@ -2125,11 +2576,7 @@ export function PlayPage({
                   )}
                   <span>{searchErrorMsg}</span>
                 </div>
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  onClick={() => setRetryTick((t) => t + 1)}
-                >
+                <Button size="sm" variant="secondary" onClick={() => setRetryTick((t) => t + 1)}>
                   다시 시도
                 </Button>
               </div>
@@ -2142,19 +2589,21 @@ export function PlayPage({
                 initial={{ opacity: 0, height: 0 }}
                 animate={{ opacity: 1, height: 'auto' }}
                 exit={{ opacity: 0, height: 0 }}
+                transition={SPRING_CHEWY}
                 className="overflow-hidden"
               >
-                <div className="space-y-3 rounded-2xl border border-[var(--bv-border)] bg-[var(--bv-bg-secondary)] p-4 text-xs">
+                <div className="bv-panel space-y-3 p-4 text-xs">
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="mr-1 font-semibold text-[var(--bv-text-muted)]">난이도:</span>
+                    <span className="mr-1 font-semibold text-white/60">난이도:</span>
                     <button
                       type="button"
                       onClick={() => setDifficulty('all')}
-                      className={`rounded-lg px-2.5 py-1 font-semibold ${
+                      className={cn(
+                        'rounded-lg px-2.5 py-1 font-bold',
                         difficulty === 'all'
-                          ? 'bg-[var(--bv-primary)] text-[#090A0D]'
-                          : 'bg-[var(--bv-bg-elevated)] text-[var(--bv-text-muted)]'
-                      }`}
+                          ? 'bg-[var(--bv-primary)] text-[#050912]'
+                          : 'bg-white/[0.06] text-white/65'
+                      )}
                     >
                       전체
                     </button>
@@ -2170,9 +2619,10 @@ export function PlayPage({
                             backgroundColor: active ? meta.bg : undefined,
                             color: active ? meta.color : undefined,
                           }}
-                          className={`rounded-lg px-2.5 py-1 font-semibold ${
-                            active ? '' : 'bg-[var(--bv-bg-elevated)] text-[var(--bv-text-muted)]'
-                          }`}
+                          className={cn(
+                            'rounded-lg px-2.5 py-1 font-bold',
+                            !active && 'bg-white/[0.06] text-white/65'
+                          )}
                         >
                           {meta.label}
                         </button>
@@ -2180,17 +2630,18 @@ export function PlayPage({
                     })}
                   </div>
 
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--bv-border)] pt-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.07] pt-2.5">
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="mr-1 font-semibold text-[var(--bv-text-muted)]">키 모드:</span>
+                      <span className="mr-1 font-semibold text-white/60">키 모드:</span>
                       <button
                         type="button"
                         onClick={() => setKeyCount('all')}
-                        className={`rounded-lg px-2.5 py-1 font-display font-bold ${
+                        className={cn(
+                          'rounded-lg px-2.5 py-1 font-display font-bold',
                           keyCount === 'all'
-                            ? 'bg-[var(--bv-primary-soft)] text-[var(--bv-primary)]'
-                            : 'bg-[var(--bv-bg-elevated)] text-[var(--bv-text-muted)]'
-                        }`}
+                            ? 'bg-[var(--bv-primary)]/20 text-[var(--bv-primary)]'
+                            : 'bg-white/[0.06] text-white/65'
+                        )}
                       >
                         ALL
                       </button>
@@ -2199,11 +2650,12 @@ export function PlayPage({
                           key={k}
                           type="button"
                           onClick={() => setKeyCount(k)}
-                          className={`rounded-lg px-2.5 py-1 font-display font-bold ${
+                          className={cn(
+                            'rounded-lg px-2.5 py-1 font-display font-bold',
                             keyCount === k
-                              ? 'bg-[var(--bv-primary-soft)] text-[var(--bv-primary)]'
-                              : 'bg-[var(--bv-bg-elevated)] text-[var(--bv-text-muted)]'
-                          }`}
+                              ? 'bg-[var(--bv-primary)]/20 text-[var(--bv-primary)]'
+                              : 'bg-white/[0.06] text-white/65'
+                          )}
                         >
                           {k}K
                         </button>
@@ -2218,7 +2670,7 @@ export function PlayPage({
                           setDifficulty('all');
                           setKeyCount('all');
                         }}
-                        className="text-[11px] font-semibold text-[var(--bv-danger)] hover:underline"
+                        className="text-[11px] font-bold text-[#FB7185] hover:underline"
                       >
                         필터 초기화
                       </button>
@@ -2234,7 +2686,7 @@ export function PlayPage({
           {/* ================================================================= */}
           {resultCategory === 'creators' ? (
             visibleCreators.length === 0 ? (
-              <Card variant="subtle" className="p-10 text-center text-xs text-[var(--bv-text-muted)]">
+              <Card variant="subtle" className="p-10 text-center text-xs text-white/60">
                 검색 조건과 일치하는 제작자를 찾지 못했습니다.
               </Card>
             ) : (
@@ -2243,8 +2695,9 @@ export function PlayPage({
                   const following = followedSet.has(cr.creatorId);
                   return (
                     <Card
-                      key={cr.creatorId}
+                      key={`${cr.creatorId}::${cr.creatorName}`}
                       variant="subtle"
+                      hoverable
                       className="flex items-center justify-between gap-3 p-4"
                     >
                       <div className="flex min-w-0 items-center gap-3">
@@ -2255,7 +2708,7 @@ export function PlayPage({
                             className="h-11 w-11 shrink-0 rounded-full object-cover"
                           />
                         ) : (
-                          <div className="bv-gradient-bg flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-sm font-black text-white">
+                          <div className="bv-gradient-bg flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-sm font-black text-[#050912]">
                             {cr.creatorName.slice(0, 1).toUpperCase()}
                           </div>
                         )}
@@ -2269,11 +2722,11 @@ export function PlayPage({
                                 setResultCategory('all');
                               }
                             }}
-                            className="truncate text-sm font-bold text-[var(--bv-text)] hover:text-[var(--bv-primary)] hover:underline"
+                            className="truncate text-sm font-bold text-white hover:text-[var(--bv-primary)] hover:underline"
                           >
                             {cr.creatorName}
                           </button>
-                          <div className="mt-0.5 text-[11px] text-[var(--bv-text-muted)] bv-tabular">
+                          <div className="mt-0.5 text-[11px] text-white/60 bv-tabular">
                             제작 채보 {cr.chartCount}개 · ♥ {formatNumber(cr.totalLikes)} · 플레이{' '}
                             {formatNumber(cr.totalPlays)}
                           </div>
@@ -2283,11 +2736,12 @@ export function PlayPage({
                       <button
                         type="button"
                         onClick={() => handleToggleFollow(cr.creatorId, cr.creatorName)}
-                        className={`shrink-0 rounded-full border px-3 py-1.5 text-xs font-semibold transition ${
+                        className={cn(
+                          'shrink-0 rounded-full border px-3 py-1.5 text-xs font-semibold transition',
                           following
-                            ? 'border-[var(--bv-secondary)]/55 bg-[var(--bv-secondary-soft)] text-[var(--bv-text)]'
-                            : 'border-[var(--bv-border)] bg-[var(--bv-bg-elevated)] text-[var(--bv-text-muted)] hover:text-[var(--bv-text)]'
-                        }`}
+                            ? 'border-[var(--bv-secondary)]/55 bg-[var(--bv-secondary)]/18 text-white'
+                            : 'border-white/12 bg-white/[0.06] text-white/75 hover:text-white'
+                        )}
                       >
                         {following ? '팔로잉' : '+ 팔로우'}
                       </button>
@@ -2301,58 +2755,68 @@ export function PlayPage({
             /* RESULT VIEW B: INDIVIDUAL CHARTS CATEGORY                         */
             /* ================================================================= */
             visibleCharts.length === 0 ? (
-              <Card variant="subtle" className="p-10 text-center text-xs text-[var(--bv-text-muted)]">
+              <Card variant="subtle" className="p-10 text-center text-xs text-white/60">
                 일치하는 개별 채보가 없습니다.
               </Card>
             ) : (
               <div className="space-y-2">
-                {visibleCharts.map((ch) => (
-                  <div
-                    key={ch.id}
-                    onClick={() => {
-                      const foundGroup = songGroups.find((g) =>
-                        g.charts.some((item) => item.id === ch.id)
-                      );
-                      if (foundGroup) {
-                        setSelectedGroupId(foundGroup.groupId);
-                        setActiveInspectorChartId(ch.id);
-                        setInspectorCollapsedDesktop(false);
-                        setInspectorOpenMobile(true);
-                      }
-                    }}
-                    className="flex cursor-pointer items-center justify-between gap-3 rounded-2xl border border-[var(--bv-border)] bg-[var(--bv-bg-secondary)] p-3 transition hover:border-[var(--bv-border-strong)] hover:bg-[var(--bv-surface)]"
-                  >
-                    <div className="flex min-w-0 items-center gap-3">
-                      <ChartArtwork chart={ch} className="h-12 w-20 shrink-0 rounded-lg" />
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-2">
-                          <span className="truncate text-sm font-bold text-[var(--bv-text)]">
-                            {ch.title}
-                          </span>
-                          <DifficultyBadge difficulty={ch.difficulty} rating={ch.levelRating} />
-                          <span className="font-display text-xs font-bold text-[var(--bv-primary)]">
-                            {ch.keyCount}K
-                          </span>
-                        </div>
-                        <div className="mt-0.5 truncate text-xs text-[var(--bv-text-muted)]">
-                          {ch.song?.artist || 'Unknown'} · 제작자 {ch.creatorName} · {ch.noteCount} 노트 ·{' '}
-                          {ch.bpm} BPM
+                {visibleCharts.map((ch) => {
+                  const active = activeInspectorChart?.id === ch.id;
+                  return (
+                    <motion.div
+                      key={ch.id}
+                      whileHover={{ x: 3 }}
+                      transition={SPRING_SNAPPY}
+                      onClick={() => {
+                        const foundGroup = songGroups.find((g) =>
+                          g.charts.some((item) => item.id === ch.id)
+                        );
+                        if (foundGroup) {
+                          setSelectedGroupId(foundGroup.groupId);
+                          setActiveInspectorChartId(ch.id);
+                          setInspectorOpenMobile(true);
+                        }
+                      }}
+                      className={cn(
+                        'flex cursor-pointer items-center justify-between gap-3 rounded-2xl border p-3 transition',
+                        active
+                          ? 'bv-djmax-bar border-[#F59E0B]/65 shadow-lg'
+                          : 'border-white/10 bg-[#0D1322]/75 hover:border-white/25 hover:bg-[#121A2D]/85'
+                      )}
+                    >
+                      <div className="flex min-w-0 items-center gap-3">
+                        <ChartArtwork chart={ch} className="h-12 w-20 shrink-0 rounded-xl" />
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2">
+                            <span className="truncate text-sm font-bold text-white">
+                              {ch.title}
+                            </span>
+                            <DifficultyBadge difficulty={ch.difficulty} rating={ch.levelRating} />
+                            <span className="font-display text-xs font-bold text-[var(--bv-primary)]">
+                              {ch.keyCount}B
+                            </span>
+                          </div>
+                          <div className="mt-0.5 truncate text-xs text-white/65">
+                            {ch.song?.artist || 'Unknown'} · {ch.creatorName} · {ch.noteCount} 노트 ·{' '}
+                            {ch.bpm} BPM
+                          </div>
                         </div>
                       </div>
-                    </div>
 
-                    <Button
-                      size="sm"
-                      icon={<Play className="h-3.5 w-3.5 fill-current" />}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        handleLaunchPlay(ch);
-                      }}
-                    >
-                      플레이
-                    </Button>
-                  </div>
-                ))}
+                      <Button
+                        size="sm"
+                        variant="play"
+                        icon={<Play className="h-3.5 w-3.5 fill-current" />}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleLaunchPlay(ch);
+                        }}
+                      >
+                        PLAY
+                      </Button>
+                    </motion.div>
+                  );
+                })}
               </div>
             )
           ) : songGroups.length === 0 ? (
@@ -2360,7 +2824,7 @@ export function PlayPage({
             /* EMPTY STATE                                                       */
             /* ================================================================= */
             <Card variant="subtle" className="space-y-3 p-10 text-center">
-              <p className="text-sm font-bold text-[var(--bv-text)]">
+              <p className="text-sm font-bold text-white">
                 {activeTab === 'favorites'
                   ? '아직 좋아요 또는 즐겨찾기한 곡이 없습니다.'
                   : activeTab === 'following'
@@ -2400,13 +2864,18 @@ export function PlayPage({
             </Card>
           ) : (
             /* ================================================================= */
-            /* RESULT VIEW C: RHYTHM PLUS V2 HORIZONTAL SONG ROWS                */
+            /* RESULT VIEW C: DJMAX x RHYTHM PLUS V2 GLIDING SONG ROWS           */
             /* ================================================================= */
-            <div className="space-y-2.5">
+            <div className="space-y-2">
               {visibleSongGroups.map((group, idx) => {
                 const rep = group.representative;
                 const isSelected = selectedGroup?.groupId === group.groupId;
                 const anyLiked = group.charts.some((c) => likedSet.has(c.id));
+                const groupBest = group.charts
+                  .map((c) => bestByChartId.get(c.id))
+                  .filter((r): r is PlayResult => Boolean(r))
+                  .sort((a, b) => b.score - a.score)[0];
+
                 const flameTier = Math.max(
                   1,
                   Math.min(5, Math.ceil(Math.log2(group.totalPlays + group.totalLikes * 3 + 2)))
@@ -2421,100 +2890,107 @@ export function PlayPage({
                     : `${group.minNps.toFixed(1)}-${group.maxNps.toFixed(1)}`;
 
                 return (
-                  <div
+                  <motion.div
                     key={group.groupId}
-                    onClick={() => handleSelectSongGroup(group)}
+                    ref={(el) => {
+                      if (el) rowRefs.current.set(group.groupId, el);
+                      else rowRefs.current.delete(group.groupId);
+                    }}
+                    whileHover={{ x: isSelected ? 0 : 4 }}
+                    whileTap={{ scale: 0.992 }}
+                    transition={SPRING_SNAPPY}
+                    onClick={() => handleSelectSongGroup(group, true)}
                     onDoubleClick={() => handleLaunchPlay(rep)}
-                    className={`group relative flex cursor-pointer items-center gap-3.5 rounded-2xl border p-2.5 transition duration-150 sm:gap-4 sm:p-3 ${
+                    className={cn(
+                      'group relative flex cursor-pointer items-center gap-3.5 overflow-visible rounded-2xl border p-2.5 transition-colors sm:gap-4 sm:p-3',
                       isSelected
-                        ? 'border-[var(--bv-primary)]/65 bg-[var(--bv-surface)] shadow-md'
-                        : 'border-[var(--bv-border)] bg-[var(--bv-bg-secondary)] hover:border-[var(--bv-border-strong)] hover:bg-[var(--bv-bg-elevated)]'
-                    }`}
+                        ? 'border-[#F59E0B]/65 text-white'
+                        : 'border-white/[0.08] bg-[#0C1220]/72 hover:border-white/22 hover:bg-[#111A2E]/82'
+                    )}
                   >
-                    {/* Left 16:9 Thumbnail (clicking selects in Right Inspector; compact corner button quick-plays) */}
-                    <div className="relative aspect-video w-24 shrink-0 overflow-hidden rounded-xl sm:w-36">
+                    {/* Gliding Chewy DJMAX Amber -> Coral -> Violet Highlight Layer */}
+                    {isSelected && (
+                      <motion.div
+                        layoutId="djmax-selected-track-bar"
+                        transition={SPRING_CHEWY}
+                        className="bv-djmax-bar pointer-events-none absolute inset-0 rounded-2xl"
+                      />
+                    )}
+
+                    {/* Left 16:9 Jacket Thumbnail */}
+                    <div className="relative z-10 aspect-video w-24 shrink-0 overflow-hidden rounded-xl shadow-md sm:w-32">
                       <ChartArtwork
                         chart={rep}
                         className="h-full w-full"
                         imgClassName="transition duration-300 group-hover:scale-105"
                       />
 
-                      {activeTab !== 'popular' && (
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            handleLaunchPlay(rep);
-                          }}
-                          aria-label={`${group.title} 바로 플레이`}
-                          title="바로 플레이"
-                          className="absolute bottom-1.5 right-1.5 flex h-7 w-7 items-center justify-center rounded-full bg-[var(--bv-primary)] text-[#090A0D] opacity-0 shadow-md transition group-hover:opacity-100 focus-visible:opacity-100"
-                        >
-                          <Play className="ml-0.5 h-3.5 w-3.5 fill-current" />
-                        </button>
-                      )}
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleLaunchPlay(rep);
+                        }}
+                        aria-label={`${group.title} 바로 플레이`}
+                        title="바로 플레이"
+                        className={cn(
+                          'bv-play-trigger absolute bottom-1.5 right-1.5 flex h-7 w-7 items-center justify-center rounded-full text-white transition',
+                          isSelected
+                            ? 'opacity-100'
+                            : 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100'
+                        )}
+                      >
+                        <Play className="ml-0.5 h-3 w-3 fill-current" />
+                      </button>
 
                       {activeTab === 'popular' && (
-                        <div className="pointer-events-none absolute bottom-1.5 right-1.5 rounded-lg bg-black/80 px-2 py-0.5 font-display text-xs font-black text-white backdrop-blur-md">
+                        <div className="pointer-events-none absolute left-1.5 top-1.5 rounded-md bg-black/80 px-1.5 py-0.5 font-display text-[10px] font-black text-[#FDE68A] backdrop-blur-md">
                           #{idx + 1}
                         </div>
                       )}
 
                       {activeTab === 'recommend' && group.recommendation && (
-                        <div className="pointer-events-none absolute bottom-1.5 left-1.5 rounded-md border border-[var(--bv-success)]/45 bg-black/80 px-1.5 py-0.5 font-display text-[10px] font-bold text-[var(--bv-success)] backdrop-blur-md">
-                          {group.recommendation.matchPercent}% 일치
+                        <div className="pointer-events-none absolute bottom-1.5 left-1.5 rounded-md border border-[#34D399]/45 bg-black/80 px-1.5 py-0.5 font-display text-[9px] font-black text-[#34D399] backdrop-blur-md">
+                          {group.recommendation.matchPercent}%
                         </div>
                       )}
                     </div>
 
-                    {/* Center Song & Chart Metadata */}
-                    <div className="min-w-0 flex-1 space-y-1">
+                    {/* Center Metadata */}
+                    <div className="relative z-10 min-w-0 flex-1 space-y-0.5">
                       <div className="flex items-center gap-1.5">
                         <CheckCircle2
-                          className={`h-4 w-4 shrink-0 ${
+                          className={cn(
+                            'h-4 w-4 shrink-0',
                             group.isBuiltin
-                              ? 'fill-[#56D6A0] text-[#111318]'
+                              ? 'fill-[#34D399] text-[#08101D]'
                               : rep.source === 'ai'
-                                ? 'fill-[#58D5F7] text-[#111318]'
-                                : 'fill-[#A78BFA] text-[#111318]'
-                          }`}
+                                ? 'fill-[#38BDF8] text-[#08101D]'
+                                : 'fill-[#C084FC] text-[#08101D]'
+                          )}
                         />
-                        <h3 className="truncate text-sm font-bold text-[var(--bv-text)] sm:text-base">
+                        <h3 className="truncate text-sm font-extrabold text-white sm:text-[15px]">
                           {group.title}
                         </h3>
                       </div>
 
-                      <p className="truncate text-xs text-[var(--bv-text-muted)]">{group.artist}</p>
+                      <p className="truncate text-xs text-white/70">
+                        {group.artist} ·{' '}
+                        <span className="text-white/55">채보 {group.creatorName}</span>
+                      </p>
 
-                      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-[var(--bv-text-subtle)]">
-                        <span>
-                          채보 제작{' '}
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              if (onOpenCreator && !group.isBuiltin) {
-                                e.stopPropagation();
-                                onOpenCreator(group.creatorId);
-                              }
-                            }}
-                            className="font-semibold text-[var(--bv-text-muted)] underline decoration-white/25 underline-offset-2 hover:text-[var(--bv-primary)]"
-                          >
-                            {group.creatorName}
-                          </button>
-                        </span>
-                        {activeTab === 'recommend' && group.recommendation && (
-                          <span className="truncate text-[var(--bv-primary)]">
-                            · ✦ {group.recommendation.primaryReason}
-                          </span>
-                        )}
-                      </div>
+                      {activeTab === 'recommend' && group.recommendation && (
+                        <p className="truncate text-[11px] font-semibold text-[var(--bv-primary)]">
+                          ✦ {group.recommendation.primaryReason}
+                        </p>
+                      )}
 
-                      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 pt-0.5 text-[11px] text-[var(--bv-text-subtle)] bv-tabular">
+                      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 pt-0.5 text-[11px] text-white/55 bv-tabular">
                         <span className="inline-flex items-center gap-0.5" title="인기도">
                           {Array.from({ length: flameTier }).map((_, fIdx) => (
                             <Flame
                               key={fIdx}
-                              className="h-3 w-3 fill-white/35 text-white/35"
+                              className="h-3 w-3 fill-amber-300/55 text-amber-300/55"
                             />
                           ))}
                         </span>
@@ -2526,22 +3002,38 @@ export function PlayPage({
                           <Music2 className="h-3 w-3" />
                           채보 {group.charts.length}개
                         </span>
-                        <span className="font-display text-[var(--bv-text-muted)]">
-                          #{group.keyCounts.map((k) => `${k}K`).join(', ')}
+                        <span className="font-display font-bold text-white/80">
+                          #{group.keyCounts.map((k) => `${k}B`).join('·')}
                         </span>
-                        <span className="inline-flex items-center gap-1 font-display text-[var(--bv-text-muted)]">
+                        <span className="inline-flex items-center gap-1 font-display text-white/80">
                           <Activity className="h-3 w-3 text-[var(--bv-primary)]" />
                           {levelText}
                         </span>
-                        <span className="inline-flex items-center gap-1 font-display text-[var(--bv-text-muted)]">
+                        <span className="inline-flex items-center gap-1 font-display text-white/75">
                           <DensityBars nps={group.maxNps} />
                           {npsText}
                         </span>
                       </div>
                     </div>
 
-                    {/* Right Circular Action Buttons */}
-                    <div className="relative flex shrink-0 items-center gap-1.5 pr-1">
+                    {/* Right Clear Grade Medal + Playlist + Like */}
+                    <div className="relative z-10 flex shrink-0 items-center gap-1.5 pr-0.5">
+                      {groupBest && (
+                        <div
+                          title={`최고 기록 ${formatNumber(groupBest.score)} (${groupBest.accuracy.toFixed(1)}%)`}
+                          className="hidden flex-col items-end pr-1 text-right sm:flex bv-tabular"
+                        >
+                          <span className="font-display text-sm font-black text-[#FDE68A]">
+                            {groupBest.grade}
+                          </span>
+                          {groupBest.fullCombo && (
+                            <span className="font-display text-[8px] font-black text-[#34D399]">
+                              FC
+                            </span>
+                          )}
+                        </div>
+                      )}
+
                       {activeTab === 'recommend' && (
                         <button
                           type="button"
@@ -2550,7 +3042,7 @@ export function PlayPage({
                             handleDismissRecommendation(rep);
                           }}
                           title="이 추천 관심 없음"
-                          className="hidden h-8 w-8 items-center justify-center rounded-full border border-transparent text-[var(--bv-text-subtle)] opacity-0 transition group-hover:opacity-100 hover:bg-white/10 hover:text-[var(--bv-text)] sm:flex"
+                          className="hidden h-8 w-8 items-center justify-center rounded-full text-white/45 opacity-0 transition group-hover:opacity-100 hover:bg-white/10 hover:text-white sm:flex"
                         >
                           <EyeOff className="h-3.5 w-3.5" />
                         </button>
@@ -2561,12 +3053,10 @@ export function PlayPage({
                           type="button"
                           onClick={(e) => {
                             e.stopPropagation();
-                            setPlaylistMenuChartId((prev) =>
-                              prev === rep.id ? null : rep.id
-                            );
+                            setPlaylistMenuChartId((prev) => (prev === rep.id ? null : rep.id));
                           }}
                           title="플레이리스트에 담기"
-                          className="flex h-8 w-8 items-center justify-center rounded-full border border-[var(--bv-border)] bg-[var(--bv-bg-elevated)] text-[var(--bv-text-muted)] transition hover:text-[var(--bv-text)]"
+                          className="flex h-8 w-8 items-center justify-center rounded-full border border-white/14 bg-black/35 text-white/75 transition hover:border-white/35 hover:text-white"
                         >
                           <Plus className="h-4 w-4" />
                         </button>
@@ -2582,16 +3072,17 @@ export function PlayPage({
                           onToggleLike?.(rep.id);
                         }}
                         title="좋아요"
-                        className={`flex h-8 w-8 items-center justify-center rounded-full border transition ${
+                        className={cn(
+                          'flex h-8 w-8 items-center justify-center rounded-full border transition',
                           anyLiked
-                            ? 'border-[var(--bv-danger)]/60 bg-[var(--bv-danger)]/20 text-[var(--bv-danger)]'
-                            : 'border-[var(--bv-border)] bg-[var(--bv-bg-elevated)] text-[var(--bv-text-muted)] hover:text-[var(--bv-text)]'
-                        }`}
+                            ? 'border-[#FB7185]/70 bg-[#FB7185]/22 text-[#FB7185]'
+                            : 'border-white/14 bg-black/35 text-white/75 hover:border-white/35 hover:text-white'
+                        )}
                       >
-                        <Heart className={`h-3.5 w-3.5 ${anyLiked ? 'fill-current' : ''}`} />
+                        <Heart className={cn('h-3.5 w-3.5', anyLiked && 'fill-current')} />
                       </button>
                     </div>
-                  </div>
+                  </motion.div>
                 );
               })}
             </div>
@@ -2613,9 +3104,9 @@ export function PlayPage({
 
           {/* Companion Recent-Play Similarity Strip when searching with a keyword */}
           {companionSimilarItems.length > 0 && resultCategory !== 'creators' && (
-            <div className="mt-6 min-w-0 space-y-3 rounded-2xl border border-[var(--bv-border)] bg-[var(--bv-bg-secondary)] p-4">
+            <div className="bv-panel mt-6 min-w-0 space-y-3 p-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2 text-xs font-bold text-[var(--bv-text)] sm:text-sm">
+                <div className="flex items-center gap-2 text-xs font-bold text-white sm:text-sm">
                   <Wand2 className="h-4 w-4 text-[var(--bv-primary)]" />
                   <span>최근 플레이한 곡과 비슷한 알고리즘 추천</span>
                 </div>
@@ -2625,7 +3116,7 @@ export function PlayPage({
                     commitQuery('');
                     setActiveTab('recommend');
                   }}
-                  className="text-xs font-semibold text-[var(--bv-primary)] hover:underline"
+                  className="text-xs font-bold text-[var(--bv-primary)] hover:underline"
                 >
                   추천 탭 전체 보기 →
                 </button>
@@ -2642,22 +3133,22 @@ export function PlayPage({
                       if (targetGroup) {
                         commitQuery('');
                         setActiveTab('recommend');
-                        handleSelectSongGroup(targetGroup);
+                        handleSelectSongGroup(targetGroup, true);
                       }
                     }}
-                    className="flex min-w-0 cursor-pointer items-center gap-3 overflow-hidden rounded-xl border border-[var(--bv-border)] bg-[var(--bv-bg-elevated)] p-2.5 transition hover:border-[var(--bv-border-strong)]"
+                    className="flex min-w-0 cursor-pointer items-center gap-3 overflow-hidden rounded-xl border border-white/10 bg-black/35 p-2.5 transition hover:border-white/25"
                   >
                     <ChartArtwork chart={item.chart} className="h-12 w-20 shrink-0 rounded-lg" />
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center justify-between gap-1">
-                        <span className="truncate text-xs font-bold text-[var(--bv-text)]">
+                        <span className="truncate text-xs font-bold text-white">
                           {item.chart.title}
                         </span>
-                        <span className="shrink-0 font-display text-[10px] font-bold text-[var(--bv-success)]">
+                        <span className="shrink-0 font-display text-[10px] font-bold text-[#34D399]">
                           {item.matchPercent}%
                         </span>
                       </div>
-                      <p className="mt-0.5 truncate text-[10px] text-[var(--bv-text-muted)]">
+                      <p className="mt-0.5 truncate text-[10px] text-white/60">
                         ✦ {item.primaryReason}
                       </p>
                     </div>
@@ -2667,7 +3158,7 @@ export function PlayPage({
                         e.stopPropagation();
                         handleLaunchPlay(item.chart);
                       }}
-                      className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--bv-primary)] text-[#090A0D]"
+                      className="bv-play-trigger flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-white"
                     >
                       <Play className="ml-0.5 h-3.5 w-3.5 fill-current" />
                     </button>
@@ -2677,18 +3168,46 @@ export function PlayPage({
             </div>
           )}
         </div>
-
-        {/* ================================================================= */}
-        {/* RIGHT COLUMN: Sticky Desktop Live Song Inspector                  */}
-        {/* ================================================================= */}
-        {selectedGroup && !inspectorCollapsedDesktop && resultCategory !== 'creators' && (
-          <aside className="hidden lg:sticky lg:top-20 lg:col-span-5 lg:block">
-            {renderInspectorContent(false)}
-          </aside>
-        )}
       </div>
 
-      {/* Mobile / Tablet Slide-Up Song Inspector Drawer */}
+      {/* DJMAX Arcade Keyboard Legend Bar (Desktop Bottom Floating Dock) */}
+      <div className="bv-glass pointer-events-none fixed bottom-4 left-1/2 z-30 hidden -translate-x-1/2 items-center gap-4 rounded-full border border-white/14 px-5 py-2 text-[11px] text-white/75 lg:flex">
+        <span className="inline-flex items-center gap-1.5">
+          <span className="bv-keycap">↑</span>
+          <span className="bv-keycap">↓</span>
+          <span>곡 이동</span>
+        </span>
+        <span className="inline-flex items-center gap-1.5">
+          <span className="bv-keycap">←</span>
+          <span className="bv-keycap">→</span>
+          <span>난이도</span>
+        </span>
+        <span className="inline-flex items-center gap-1.5">
+          <span className="bv-keycap">1</span>
+          <span className="bv-keycap">2</span>
+          <span>배속</span>
+        </span>
+        <span className="inline-flex items-center gap-1.5">
+          <span className="bv-keycap">M</span>
+          <span>이펙터</span>
+        </span>
+        <span className="inline-flex items-center gap-1.5">
+          <span className="bv-keycap">P</span>
+          <span>미리듣기</span>
+        </span>
+        <span className="inline-flex items-center gap-1.5">
+          <span className="bv-keycap">R</span>
+          <span>랜덤</span>
+        </span>
+        <span className="inline-flex items-center gap-1.5 font-bold text-white">
+          <span className="bv-keycap border-[var(--bv-primary)]/50 text-[var(--bv-primary)]">
+            Enter
+          </span>
+          <span>PLAY!</span>
+        </span>
+      </div>
+
+      {/* Mobile / Tablet Slide-Up Freestyle Deck Drawer */}
       <AnimatePresence>
         {inspectorOpenMobile && selectedGroup && (
           <motion.div
@@ -2696,17 +3215,17 @@ export function PlayPage({
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             onClick={() => setInspectorOpenMobile(false)}
-            className="fixed inset-0 z-50 flex items-end justify-center bg-black/70 p-3 backdrop-blur-sm lg:hidden"
+            className="fixed inset-0 z-[60] flex items-end justify-center bg-black/80 p-3 pb-5 backdrop-blur-md lg:hidden"
           >
             <motion.div
-              initial={{ y: 48, opacity: 0 }}
-              animate={{ y: 0, opacity: 1 }}
-              exit={{ y: 48, opacity: 0 }}
-              transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+              initial={{ y: 56, opacity: 0, scale: 0.98 }}
+              animate={{ y: 0, opacity: 1, scale: 1 }}
+              exit={{ y: 48, opacity: 0, scale: 0.98 }}
+              transition={SPRING_CHEWY}
               onClick={(e) => e.stopPropagation()}
-              className="max-h-[88vh] w-full max-w-lg overflow-y-auto rounded-2xl"
+              className="max-h-[84vh] w-full max-w-lg overflow-y-auto rounded-3xl bg-[#0B101D]"
             >
-              {renderInspectorContent(true)}
+              {renderFreestyleDeck(true)}
             </motion.div>
           </motion.div>
         )}
@@ -2720,9 +3239,10 @@ export function PlayPage({
             initial={{ opacity: 0, scale: 0.85 }}
             animate={{ opacity: 1, scale: 1 }}
             exit={{ opacity: 0, scale: 0.85 }}
+            transition={SPRING_SNAPPY}
             onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
             aria-label="맨 위로 이동"
-            className="fixed bottom-32 right-5 z-30 flex h-10 w-10 items-center justify-center rounded-full border border-[var(--bv-border-strong)] bg-[var(--bv-surface)] text-[var(--bv-text)] shadow-xl transition hover:bg-[var(--bv-panel-hover)] md:bottom-20"
+            className="bv-glass fixed bottom-32 right-5 z-30 flex h-10 w-10 items-center justify-center rounded-full text-white md:bottom-20"
           >
             <ArrowUp className="h-4 w-4" />
           </motion.button>

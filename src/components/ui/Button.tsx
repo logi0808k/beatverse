@@ -1,9 +1,10 @@
 import { forwardRef, type ReactNode } from 'react';
 import { motion, useReducedMotion, type HTMLMotionProps } from 'framer-motion';
 import { AlertCircle, Check, Loader2 } from 'lucide-react';
+import { SPRING_SNAPPY } from '../../lib/motion';
 import { cn } from '../../lib/utils';
 
-type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'danger' | 'outline';
+type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'danger' | 'outline' | 'gold' | 'play';
 type ButtonSize = 'sm' | 'md' | 'lg' | 'icon';
 type ButtonFeedbackState = 'idle' | 'success' | 'error';
 
@@ -18,28 +19,30 @@ export interface ButtonProps extends Omit<HTMLMotionProps<'button'>, 'children'>
 
 const VARIANT_CLASSES: Record<ButtonVariant, string> = {
   primary:
-    'bg-[var(--bv-primary)] text-[#090A0D] font-semibold shadow-[var(--bv-glow-primary)] hover:bg-[#9DAAFF] border border-white/10',
+    'bg-gradient-to-r from-[#38BDF8] via-[#60A5FA] to-[#A78BFA] text-[#050811] font-bold shadow-[var(--bv-glow-primary)] border border-white/25 hover:brightness-108',
+  play:
+    'bv-play-trigger text-[#060911] font-black tracking-wide border border-white/30 hover:brightness-108',
+  gold:
+    'bg-gradient-to-r from-[#FBBF24] via-[#F59E0B] to-[#FB7185] text-[#090A0F] font-extrabold shadow-[var(--bv-glow-gold)] border border-white/30 hover:brightness-108',
   secondary:
-    'bg-[var(--bv-surface)] text-[var(--bv-text)] border border-[var(--bv-border)] hover:border-[var(--bv-border-strong)] hover:bg-[var(--bv-panel-hover)]',
+    'bg-[var(--bv-surface)] text-[var(--bv-text)] border border-[var(--bv-border)] shadow-[inset_0_1px_0_rgba(255,255,255,0.07)] hover:border-[var(--bv-border-strong)] hover:bg-[var(--bv-panel-hover)]',
   outline:
-    'bg-transparent text-[var(--bv-text)] border border-[var(--bv-border-strong)] hover:bg-[var(--bv-primary-soft)]',
+    'bg-white/[0.03] text-[var(--bv-text)] border border-[var(--bv-border-strong)] hover:bg-[var(--bv-primary-soft)]',
   ghost:
-    'bg-transparent text-[var(--bv-text-muted)] border border-transparent hover:bg-white/[0.06] hover:text-[var(--bv-text)]',
+    'bg-transparent text-[var(--bv-text-muted)] border border-transparent hover:bg-white/[0.07] hover:text-[var(--bv-text)]',
   danger:
-    'bg-[#F07878]/16 text-[#F79A9A] border border-[#F07878]/35 hover:bg-[#F07878]/26',
+    'bg-[#FB7185]/16 text-[#FDA4AF] border border-[#FB7185]/35 hover:bg-[#FB7185]/28',
 };
 
 const FEEDBACK_CLASSES: Record<Exclude<ButtonFeedbackState, 'idle'>, string> = {
-  success:
-    'bg-[#56D6A0]/20 text-[#56D6A0] border border-[#56D6A0]/45 shadow-none',
-  error:
-    'bg-[#F07878]/22 text-[#F79A9A] border border-[#F07878]/50 shadow-none',
+  success: 'bg-[#34D399]/20 text-[#34D399] border border-[#34D399]/45 shadow-none',
+  error: 'bg-[#FB7185]/22 text-[#FDA4AF] border border-[#FB7185]/50 shadow-none',
 };
 
 const SIZE_CLASSES: Record<ButtonSize, string> = {
-  sm: 'h-8 px-3 text-xs rounded-lg gap-1.5',
+  sm: 'h-8 px-3.5 text-xs rounded-xl gap-1.5',
   md: 'h-10 px-4 text-sm rounded-xl gap-2',
-  lg: 'h-11 px-5 text-sm sm:text-base rounded-xl gap-2 font-semibold',
+  lg: 'h-12 px-6 text-sm sm:text-base rounded-2xl gap-2.5 font-bold',
   icon: 'h-9 w-9 p-0 rounded-xl justify-center',
 };
 
@@ -73,13 +76,13 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
   return (
     <motion.button
       ref={ref}
-      whileHover={isDisabled || prefersReducedMotion ? undefined : { scale: 1.015 }}
-      whileTap={isDisabled || prefersReducedMotion ? undefined : { scale: 0.975 }}
-      transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+      whileHover={isDisabled || prefersReducedMotion ? undefined : { scale: 1.028, y: -1 }}
+      whileTap={isDisabled || prefersReducedMotion ? undefined : { scale: 0.945, y: 0.5 }}
+      transition={SPRING_SNAPPY}
       disabled={isDisabled}
       aria-busy={loading || undefined}
       className={cn(
-        'inline-flex items-center justify-center font-medium select-none whitespace-nowrap transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--bv-primary)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bv-bg)]',
+        'relative inline-flex items-center justify-center font-semibold select-none whitespace-nowrap transition-[background-color,border-color,color,filter] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--bv-primary)]',
         feedbackState !== 'idle' ? FEEDBACK_CLASSES[feedbackState] : VARIANT_CLASSES[variant],
         SIZE_CLASSES[size],
         className

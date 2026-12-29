@@ -83,7 +83,7 @@ export function generateCoverDataUrl(title: string, colorA: string, colorB: stri
       <rect x="136" y="112" width="14" height="108" rx="7" fill="${colorB}"/>
       <rect x="160" y="160" width="14" height="60" rx="7"/>
     </g>
-    <text x="580" y="295" font-family="Orbitron, Inter, sans-serif" font-size="96" font-weight="900" fill="white" fill-opacity="0.12" text-anchor="end">${initials}</text>
+    <text x="580" y="295" font-family="Plus Jakarta Sans, Inter, sans-serif" font-size="96" font-weight="900" fill="white" fill-opacity="0.12" text-anchor="end">${initials}</text>
   </svg>`;
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
 }

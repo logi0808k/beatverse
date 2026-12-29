@@ -1,52 +1,82 @@
-import { useEffect, useState, type ReactNode } from 'react';
-import { motion } from 'framer-motion';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
 import {
   AlertTriangle,
   Ban,
+  Bell,
   Bot,
   Bug,
-  Compass,
   Disc3,
   Globe,
   Headphones,
   Home,
   LogIn,
-  Menu,
+  Maximize2,
+  Minimize2,
   Radar,
   Search,
   Settings,
   Shield,
-  Sliders,
   Swords,
   Target,
   Trophy,
   User,
-  X,
+  Volume2,
+  VolumeX,
+  Wrench,
 } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
+import { useSettings } from '../../contexts/SettingsContext';
 import { sharedAudioEngine } from '../../lib/audioSynth';
-import { getTierByLp } from '../../lib/pvpLadder';
+import { SPRING_CHEWY, SPRING_SNAPPY } from '../../lib/motion';
+import { getPlateById, getTierByLp } from '../../lib/pvpLadder';
 import { acknowledgeOwnWarningApi, fetchOwnModerationNotice } from '../../services/apiClient';
 import { APP_BETA_VERSION, type UserWarningItem } from '../../types/beta';
 import { cn } from '../../lib/utils';
-import type { AppRoute } from '../../types/game';
+import type { AppRoute, Chart } from '../../types/game';
+import { AmbientBackdrop } from './AmbientBackdrop';
 import { Button } from '../ui/Button';
 
-const NAV_ITEMS: { id: AppRoute; label: string; icon: typeof Home }[] = [
-  { id: 'home', label: 'Home', icon: Home },
-  { id: 'play', label: 'Play', icon: Disc3 },
-  { id: 'pvp', label: 'PvP', icon: Swords },
-  { id: 'mission', label: 'Mission', icon: Target },
-  { id: 'studio', label: 'Studio', icon: Sliders },
-  { id: 'community', label: 'Community', icon: Globe },
-  { id: 'collection', label: 'Collection', icon: Headphones },
-  { id: 'ranking', label: 'Ranking', icon: Trophy },
-  { id: 'profile', label: 'Profile', icon: User },
-  { id: 'settings', label: 'Settings', icon: Settings },
+type PrimaryHubId = 'home' | 'play' | 'studio' | 'arena' | 'account';
+
+const PRIMARY_HUBS: {
+  id: PrimaryHubId;
+  targetRoute: AppRoute;
+  label: string;
+  icon: typeof Home;
+}[] = [
+  { id: 'home', targetRoute: 'home', label: '홈', icon: Home },
+  { id: 'play', targetRoute: 'play', label: '곡 선택', icon: Disc3 },
+  { id: 'studio', targetRoute: 'studio', label: '내 스튜디오', icon: Wrench },
+  { id: 'arena', targetRoute: 'pvp', label: '아레나', icon: Swords },
+  { id: 'account', targetRoute: 'profile', label: '계정', icon: User },
 ];
+
+const ARENA_SUB_TABS: { id: AppRoute; label: string; icon: typeof Swords }[] = [
+  { id: 'pvp', label: '1:1 실시간 대전', icon: Swords },
+  { id: 'mission', label: '라이선스 & 미션', icon: Target },
+  { id: 'ranking', label: '글로벌 랭킹', icon: Trophy },
+];
+
+const ACCOUNT_SUB_TABS: { id: AppRoute; label: string; icon: typeof User }[] = [
+  { id: 'profile', label: '계정 허브 & 스킨', icon: User },
+  { id: 'collection', label: '실력 레이더 & 주크박스', icon: Headphones },
+  { id: 'community', label: '커뮤니티 라운지', icon: Globe },
+  { id: 'settings', label: '게임 설정', icon: Settings },
+];
+
+function resolvePrimaryHub(route: AppRoute): PrimaryHubId | 'admin' {
+  if (route === 'admin') return 'admin';
+  if (route === 'home') return 'home';
+  if (route === 'play' || route === 'song') return 'play';
+  if (route === 'studio') return 'studio';
+  if (route === 'pvp' || route === 'mission' || route === 'ranking') return 'arena';
+  return 'account';
+}
 
 export function AppShell({
   route,
+  ambientChart = null,
   ladderLp = 1050,
   pvpQueued = false,
   pvpQueueElapsedSec = 0,
@@ -59,6 +89,7 @@ export function AppShell({
   children,
 }: {
   route: AppRoute;
+  ambientChart?: Chart | null;
   ladderLp?: number;
   pvpQueued?: boolean;
   pvpQueueElapsedSec?: number;
@@ -71,13 +102,47 @@ export function AppShell({
   children: ReactNode;
 }) {
   const { profile, user, session, isConfigured, setAuthModalOpen } = useAuth();
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const { settings, updateSettings } = useSettings();
+
+  const [volumePopoverOpen, setVolumePopoverOpen] = useState(false);
+  const [noticePopoverOpen, setNoticePopoverOpen] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(
+    () => typeof document !== 'undefined' && Boolean(document.fullscreenElement)
+  );
   const [unreadWarnings, setUnreadWarnings] = useState<UserWarningItem[]>([]);
-  const [banInfo, setBanInfo] = useState<{ isBanned: boolean; bannedUntil: string | null; banReason: string }>({
+  const [banInfo, setBanInfo] = useState<{
+    isBanned: boolean;
+    bannedUntil: string | null;
+    banReason: string;
+  }>({
     isBanned: false,
     bannedUntil: null,
     banReason: '',
   });
+
+  const utilDockRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const onFs = () => setIsFullscreen(Boolean(document.fullscreenElement));
+    document.addEventListener('fullscreenchange', onFs);
+    return () => document.removeEventListener('fullscreenchange', onFs);
+  }, []);
+
+  useEffect(() => {
+    if (!volumePopoverOpen && !noticePopoverOpen) return;
+    const onOutside = (e: MouseEvent | PointerEvent) => {
+      if (utilDockRef.current && !utilDockRef.current.contains(e.target as Node)) {
+        setVolumePopoverOpen(false);
+        setNoticePopoverOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onOutside);
+    document.addEventListener('pointerdown', onOutside);
+    return () => {
+      document.removeEventListener('mousedown', onOutside);
+      document.removeEventListener('pointerdown', onOutside);
+    };
+  }, [noticePopoverOpen, volumePopoverOpen]);
 
   useEffect(() => {
     if (!session?.access_token) {
@@ -104,254 +169,438 @@ export function AppShell({
     }
   };
 
+  const toggleFullscreen = () => {
+    sharedAudioEngine.playClickSfx(false);
+    if (!document.fullscreenElement) {
+      document.documentElement.requestFullscreen?.().catch(() => {});
+    } else {
+      document.exitFullscreen?.().catch(() => {});
+    }
+  };
+
   const activeBan = profile.isBanned || banInfo.isBanned;
   const activeBanReason = profile.banReason || banInfo.banReason;
   const activeBanUntil = profile.bannedUntil || banInfo.bannedUntil;
   const isVerifiedAdmin = Boolean(user && !profile.isLocalGuest && profile.isAdmin);
   const myTier = getTierByLp(ladderLp);
-
-  const activeNav = route === 'song' ? 'play' : route;
+  const myPlate = getPlateById(settings.djPlateId);
+  const activeHub = resolvePrimaryHub(route);
 
   const handleNavClick = (target: AppRoute) => {
     sharedAudioEngine.playUiNavSfx();
     onNavigate(target);
   };
 
-  return (
-    <div className="flex min-h-screen flex-col">
-      {/* Top Navigation */}
-      <header className="bv-glass sticky top-0 z-40 border-b border-[var(--bv-border)]">
-        <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-4 px-4 sm:px-6">
-          {/* Logo */}
-          <button
-            type="button"
-            onClick={() => handleNavClick('home')}
-            className="flex shrink-0 items-center gap-2.5 focus:outline-none"
-          >
-            <div className="bv-gradient-bg flex h-9 w-9 items-center justify-center rounded-xl shadow-[var(--bv-glow-primary)]">
-              <div className="flex h-5 items-end gap-[3px]">
-                <span className="bv-eq-bar-1 h-4 w-[3px] rounded-full bg-white/90" />
-                <span className="bv-eq-bar-2 h-5 w-[3px] rounded-full bg-white" />
-                <span className="bv-eq-bar-3 h-3.5 w-[3px] rounded-full bg-white/85" />
-              </div>
-            </div>
-            <div className="text-left leading-none">
-              <div className="flex items-center gap-1.5">
-                <span className="font-display text-base font-extrabold tracking-wider bv-gradient-text">
-                  BEATVERSE
-                </span>
-                <span
-                  title={`오픈 베타 (${APP_BETA_VERSION})`}
-                  className="rounded-md border border-[#00D9FF]/45 bg-[#00D9FF]/15 px-1.5 py-0.5 font-display text-[9px] font-extrabold tracking-wider text-[#00D9FF]"
-                >
-                  BETA
-                </span>
-              </div>
-              <div className="mt-0.5 text-[10px] font-medium tracking-widest text-[var(--bv-text-subtle)]">
-                AI RHYTHM PLATFORM
-              </div>
-            </div>
-          </button>
+  const subTabs =
+    activeHub === 'arena'
+      ? ARENA_SUB_TABS
+      : activeHub === 'account'
+        ? ACCOUNT_SUB_TABS
+        : null;
 
-          {/* Desktop Navigation */}
-          <nav className="hidden items-center gap-0.5 xl:flex" aria-label="주요 메뉴">
-            {NAV_ITEMS.map((item) => {
-              const Icon = item.icon;
-              const isActive = activeNav === item.id;
-              return (
-                <button
-                  key={item.id}
+  return (
+    <div className="relative flex min-h-screen flex-col">
+      {/* Dynamic Living Aurora & Selected Song Album-Art Backdrop */}
+      <AmbientBackdrop activeChart={ambientChart} />
+
+      {/* Sleek Translucent Game Launcher Top Bar (Rhythm Plus V2 x DJMAX V) */}
+      <header className="sticky top-0 z-40 border-b border-white/[0.07] bg-[#080B13]/72 backdrop-blur-2xl">
+        <div className="mx-auto flex h-16 max-w-[1440px] items-center justify-between gap-3 px-4 sm:px-6">
+          {/* Left: Brand Logo + 5 Primary Launcher Hubs */}
+          <div className="flex items-center gap-4 lg:gap-7">
+            <motion.button
+              type="button"
+              whileHover={{ scale: 1.03 }}
+              whileTap={{ scale: 0.96 }}
+              transition={SPRING_SNAPPY}
+              onClick={() => handleNavClick('home')}
+              className="flex shrink-0 items-center gap-2.5 focus:outline-none"
+            >
+              <div className="bv-gradient-bg flex h-9 w-9 items-center justify-center rounded-xl shadow-[var(--bv-glow-primary)]">
+                <div className="flex h-4 items-end gap-[2.5px]">
+                  <span className="bv-eq-bar-1 h-3.5 w-[2.5px] rounded-full bg-[#060911]" />
+                  <span className="bv-eq-bar-2 h-4 w-[2.5px] rounded-full bg-[#060911]" />
+                  <span className="bv-eq-bar-3 h-2.5 w-[2.5px] rounded-full bg-[#060911]" />
+                </div>
+              </div>
+              <div className="hidden text-left leading-none sm:block">
+                <div className="flex items-center gap-1.5">
+                  <span className="font-display text-sm font-black tracking-wider text-white">
+                    BEATVERSE
+                  </span>
+                  <span
+                    title={`오픈 베타 (${APP_BETA_VERSION})`}
+                    className="rounded-md border border-[var(--bv-primary)]/40 bg-[var(--bv-primary-soft)] px-1.5 py-0.5 font-display text-[9px] font-black tracking-wider text-[var(--bv-primary)]"
+                  >
+                    V
+                  </span>
+                </div>
+              </div>
+            </motion.button>
+
+            {/* 5 Clean Primary Launcher Pills */}
+            <nav className="hidden items-center gap-1 md:flex" aria-label="메인 런처 메뉴">
+              {PRIMARY_HUBS.map((hub) => {
+                const Icon = hub.icon;
+                const isActive = activeHub === hub.id;
+                return (
+                  <motion.button
+                    key={hub.id}
+                    type="button"
+                    whileTap={{ scale: 0.95 }}
+                    transition={SPRING_SNAPPY}
+                    onClick={() => handleNavClick(hub.targetRoute)}
+                    className={cn(
+                      'relative flex items-center gap-2 rounded-full px-4 py-2 text-xs font-bold transition-colors',
+                      isActive
+                        ? 'text-white'
+                        : 'text-white/60 hover:text-white/95'
+                    )}
+                  >
+                    {isActive && (
+                      <motion.span
+                        layoutId="launcher-primary-pill"
+                        transition={SPRING_CHEWY}
+                        className="absolute inset-0 rounded-full border border-white/22 bg-white/[0.11] shadow-[0_4px_20px_rgba(56,189,248,0.18),inset_0_1px_0_rgba(255,255,255,0.22)]"
+                      />
+                    )}
+                    <Icon className="relative z-10 h-4 w-4" />
+                    <span className="relative z-10">{hub.label}</span>
+                  </motion.button>
+                );
+              })}
+
+              {isVerifiedAdmin && (
+                <motion.button
                   type="button"
-                  onClick={() => handleNavClick(item.id)}
+                  whileTap={{ scale: 0.95 }}
+                  onClick={() => handleNavClick('admin')}
                   className={cn(
-                    'relative flex items-center gap-1.5 rounded-xl px-2.5 py-2 text-xs font-semibold transition-colors',
-                    isActive
-                      ? 'text-[var(--bv-text)]'
-                      : 'text-[var(--bv-text-muted)] hover:bg-white/5 hover:text-[var(--bv-text)]'
+                    'relative flex items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-bold transition-colors',
+                    activeHub === 'admin'
+                      ? 'text-[var(--bv-primary)]'
+                      : 'text-[var(--bv-primary)]/80 hover:text-[var(--bv-primary)]'
                   )}
                 >
-                  {isActive && (
+                  {activeHub === 'admin' && (
                     <motion.span
-                      layoutId="nav-active-pill"
-                      transition={{ type: 'spring', stiffness: 420, damping: 30 }}
-                      className="absolute inset-0 rounded-xl border border-[var(--bv-border-strong)] bg-[var(--bv-primary-soft)]"
+                      layoutId="launcher-primary-pill"
+                      transition={SPRING_CHEWY}
+                      className="absolute inset-0 rounded-full border border-[var(--bv-primary)]/45 bg-[var(--bv-primary-soft)]"
                     />
                   )}
-                  <Icon className="relative z-10 h-3.5 w-3.5" />
-                  <span className="relative z-10">{item.label}</span>
-                </button>
-              );
-            })}
-            {isVerifiedAdmin && (
-              <button
-                type="button"
-                onClick={() => handleNavClick('admin')}
-                className={cn(
-                  'relative flex items-center gap-1.5 rounded-xl px-2.5 py-2 text-xs font-bold transition-colors',
-                  activeNav === 'admin'
-                    ? 'text-[#00D9FF]'
-                    : 'text-[#00D9FF]/85 hover:bg-[#00D9FF]/10 hover:text-[#00D9FF]'
-                )}
-              >
-                {activeNav === 'admin' && (
-                  <motion.span
-                    layoutId="nav-active-pill"
-                    transition={{ type: 'spring', stiffness: 420, damping: 30 }}
-                    className="absolute inset-0 rounded-xl border border-[#00D9FF]/55 bg-[#00D9FF]/15"
-                  />
-                )}
-                <Shield className="relative z-10 h-3.5 w-3.5" />
-                <span className="relative z-10">Admin</span>
-              </button>
-            )}
-          </nav>
+                  <Shield className="relative z-10 h-3.5 w-3.5" />
+                  <span className="relative z-10">Admin</span>
+                </motion.button>
+              )}
+            </nav>
+          </div>
 
-          {/* Right User / Auth controls */}
-          <div className="flex items-center gap-2">
+          {/* Right: Launcher Utility Icon Dock + DJMAX Player Plate Pill */}
+          <div ref={utilDockRef} className="relative flex items-center gap-1.5 sm:gap-2">
             {onQuickSearch && route !== 'play' && (
-              <Button
-                size="sm"
-                variant="ghost"
+              <motion.button
+                type="button"
+                whileHover={{ scale: 1.08 }}
+                whileTap={{ scale: 0.92 }}
+                transition={SPRING_SNAPPY}
                 onClick={() => {
                   sharedAudioEngine.playUiNavSfx();
                   onQuickSearch();
                 }}
-                icon={<Search className="h-3.5 w-3.5 text-[#00D9FF]" />}
-                title="곡 검색 & 맞춤 추천 열기 (Ctrl+K)"
-                className="border border-white/10"
+                title="곡 검색 및 추천 (Ctrl+K)"
+                aria-label="곡 검색 열기"
+                className="flex h-9 w-9 items-center justify-center rounded-full text-white/70 transition hover:bg-white/[0.09] hover:text-white"
               >
-                <span className="hidden lg:inline">검색</span>
-              </Button>
+                <Search className="h-4 w-4" />
+              </motion.button>
             )}
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={onOpenBugReport}
-              icon={<Bug className="h-3.5 w-3.5 text-[#FFBE3B]" />}
-              title="버그 제보하기"
-              className="border border-white/10"
+
+            {/* Quick Volume Mixer Icon + Popover */}
+            <motion.button
+              type="button"
+              whileHover={{ scale: 1.08 }}
+              whileTap={{ scale: 0.92 }}
+              transition={SPRING_SNAPPY}
+              onClick={() => {
+                setNoticePopoverOpen(false);
+                setVolumePopoverOpen((v) => !v);
+              }}
+              title="사운드 볼륨 조절"
+              aria-label="볼륨 조절"
+              className={cn(
+                'flex h-9 w-9 items-center justify-center rounded-full transition',
+                volumePopoverOpen
+                  ? 'bg-white/15 text-[var(--bv-primary)]'
+                  : 'text-white/70 hover:bg-white/[0.09] hover:text-white'
+              )}
             >
-              <span className="hidden md:inline">버그 제보</span>
-            </Button>
+              {settings.musicVolume === 0 ? (
+                <VolumeX className="h-4 w-4 text-[var(--bv-danger)]" />
+              ) : (
+                <Volume2 className="h-4 w-4" />
+              )}
+            </motion.button>
 
-            {!isConfigured && (
-              <span
-                title="Supabase 미연결: 로컬 체험 모드로 실행 중"
-                className="hidden shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-[#FFBE3B]/35 bg-[#FFBE3B]/10 px-2.5 py-1 text-[10px] font-semibold text-[#FFBE3B] xl:inline-flex"
-              >
-                <Compass className="h-3 w-3 shrink-0" />
-                로컬 체험
-              </span>
-            )}
+            {/* Fullscreen Toggle */}
+            <motion.button
+              type="button"
+              whileHover={{ scale: 1.08 }}
+              whileTap={{ scale: 0.92 }}
+              transition={SPRING_SNAPPY}
+              onClick={toggleFullscreen}
+              title="전체화면 전환"
+              aria-label="전체화면 전환"
+              className="hidden h-9 w-9 items-center justify-center rounded-full text-white/70 transition hover:bg-white/[0.09] hover:text-white sm:flex"
+            >
+              {isFullscreen ? (
+                <Minimize2 className="h-4 w-4" />
+              ) : (
+                <Maximize2 className="h-4 w-4" />
+              )}
+            </motion.button>
 
+            {/* Beta / Bug Report Bell Menu */}
+            <motion.button
+              type="button"
+              whileHover={{ scale: 1.08 }}
+              whileTap={{ scale: 0.92 }}
+              transition={SPRING_SNAPPY}
+              onClick={() => {
+                setVolumePopoverOpen(false);
+                setNoticePopoverOpen((v) => !v);
+              }}
+              title="베타 소식 및 버그 제보"
+              aria-label="알림 및 버그 제보"
+              className={cn(
+                'relative flex h-9 w-9 items-center justify-center rounded-full transition',
+                noticePopoverOpen
+                  ? 'bg-white/15 text-[var(--bv-gold)]'
+                  : 'text-white/70 hover:bg-white/[0.09] hover:text-white'
+              )}
+            >
+              <Bell className="h-4 w-4" />
+              {unreadWarnings.length > 0 && (
+                <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-[var(--bv-danger)]" />
+              )}
+            </motion.button>
+
+            {/* Floating Volume Mixer Popover */}
+            <AnimatePresence>
+              {volumePopoverOpen && (
+                <motion.div
+                  initial={{ opacity: 0, y: 8, scale: 0.94 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={{ opacity: 0, y: 6, scale: 0.95 }}
+                  transition={SPRING_CHEWY}
+                  className="absolute right-14 top-12 z-50 w-64 space-y-3 rounded-2xl border border-white/18 bg-[#0E1526] p-4 text-xs shadow-[0_24px_60px_rgba(0,0,0,0.9)]"
+                >
+                  <div className="flex items-center justify-between font-bold text-white">
+                    <span>사운드 믹서</span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateSettings({ musicVolume: settings.musicVolume > 0 ? 0 : 0.72 })
+                      }
+                      className="text-[11px] font-semibold text-[var(--bv-primary)] hover:underline"
+                    >
+                      {settings.musicVolume === 0 ? '음소거 해제' : '음소거'}
+                    </button>
+                  </div>
+                  <label className="block space-y-1">
+                    <div className="flex justify-between text-white/75 bv-tabular">
+                      <span>음악 볼륨</span>
+                      <span>{Math.round(settings.musicVolume * 100)}%</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={1}
+                      step={0.02}
+                      value={settings.musicVolume}
+                      onChange={(e) => updateSettings({ musicVolume: Number(e.target.value) })}
+                      className="h-1.5 w-full accent-[var(--bv-primary)]"
+                    />
+                  </label>
+                  <label className="block space-y-1">
+                    <div className="flex justify-between text-white/75 bv-tabular">
+                      <span>타격 / UI 효과음</span>
+                      <span>{Math.round(settings.sfxVolume * 100)}%</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={1}
+                      step={0.02}
+                      value={settings.sfxVolume}
+                      onChange={(e) => updateSettings({ sfxVolume: Number(e.target.value) })}
+                      className="h-1.5 w-full accent-[var(--bv-secondary)]"
+                    />
+                  </label>
+                </motion.div>
+              )}
+
+              {noticePopoverOpen && (
+                <motion.div
+                  initial={{ opacity: 0, y: 8, scale: 0.94 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={{ opacity: 0, y: 6, scale: 0.95 }}
+                  transition={SPRING_CHEWY}
+                  className="absolute right-4 top-12 z-50 w-64 space-y-1.5 rounded-2xl border border-white/18 bg-[#0E1526] p-2.5 text-xs shadow-[0_24px_60px_rgba(0,0,0,0.9)]"
+                >
+                  <div className="px-2.5 py-1 text-[11px] font-bold text-white/55">
+                    BEATVERSE {APP_BETA_VERSION} {!isConfigured ? '· 로컬 체험 모드' : ''}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setNoticePopoverOpen(false);
+                      onOpenBugReport();
+                    }}
+                    className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left font-semibold text-white transition hover:bg-white/10"
+                  >
+                    <Bug className="h-4 w-4 text-[var(--bv-gold)]" />
+                    버그 제보 및 내 상태 조회
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setNoticePopoverOpen(false);
+                      onOpenBetaNotice();
+                    }}
+                    className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left font-medium text-white/80 transition hover:bg-white/10 hover:text-white"
+                  >
+                    <Bell className="h-4 w-4 text-[var(--bv-primary)]" />
+                    오픈 베타 안내 보기
+                  </button>
+                </motion.div>
+              )}
+            </AnimatePresence>
+
+            {/* Player Avatar + Nickname + Level DJ Plate Capsule (Images 1, 4, 5, 7) */}
             {user ? (
-              <button
+              <motion.button
                 type="button"
-                onClick={() => onNavigate('profile')}
-                className="flex items-center gap-2.5 rounded-xl border border-[var(--bv-border)] bg-[var(--bv-panel)] py-1.5 pl-2 pr-3 transition hover:border-[var(--bv-border-strong)]"
+                whileHover={{ scale: 1.03 }}
+                whileTap={{ scale: 0.96 }}
+                transition={SPRING_SNAPPY}
+                onClick={() => handleNavClick('profile')}
+                style={{
+                  background: myPlate.gradient,
+                  borderColor: myPlate.borderColor,
+                }}
+                className="ml-1 flex items-center gap-2.5 rounded-full border py-1 pl-1.5 pr-3.5 shadow-lg"
               >
-                <div className="bv-gradient-bg flex h-7 w-7 items-center justify-center rounded-lg text-xs font-bold text-white">
-                  {profile.username.slice(0, 1).toUpperCase()}
-                </div>
+                {profile.avatarUrl ? (
+                  <img
+                    src={profile.avatarUrl}
+                    alt={profile.username}
+                    className="h-8 w-8 rounded-full border border-white/25 object-cover"
+                  />
+                ) : (
+                  <div
+                    className="flex h-8 w-8 items-center justify-center rounded-full text-xs font-black text-white shadow"
+                    style={{ background: myTier.tier.bgGradient }}
+                  >
+                    {profile.username.slice(0, 2).toUpperCase()}
+                  </div>
+                )}
                 <div className="hidden text-left leading-tight sm:block">
-                  <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--bv-text)]">
-                    <span>{profile.username}</span>
+                  <div className="flex items-center gap-1.5 text-xs font-bold text-white">
+                    <span className="max-w-[96px] truncate">{profile.username}</span>
                     {isVerifiedAdmin && (
-                      <span className="rounded bg-[#00D9FF]/20 px-1 py-0.5 font-display text-[9px] font-extrabold tracking-wider text-[#00D9FF]">
-                        ADMIN
+                      <span className="rounded bg-[var(--bv-primary)]/25 px-1 py-0.2 font-display text-[8px] font-black text-[var(--bv-primary)]">
+                        ADM
                       </span>
                     )}
                   </div>
-                  <div className="flex items-center gap-1.5 font-display text-[10px] text-[var(--bv-secondary)]">
+                  <div className="flex items-center gap-1.5 font-display text-[10px] text-white/75 bv-tabular">
                     <span>Lv.{profile.level}</span>
-                    <span
-                      className="rounded px-1 py-0.2 text-[9px] font-black"
-                      style={{
-                        backgroundColor: `${myTier.tier.color}22`,
-                        color: myTier.tier.color,
-                      }}
-                    >
-                      {myTier.tier.shortLabel}
-                    </span>
+                    <span style={{ color: myTier.tier.color }}>{myTier.tier.shortLabel}</span>
                   </div>
                 </div>
-              </button>
+              </motion.button>
             ) : (
-              <Button
-                size="sm"
-                variant="secondary"
-                icon={<LogIn className="h-3.5 w-3.5" />}
-                onClick={() => setAuthModalOpen(true)}
-              >
-                <span className="hidden sm:inline">{isConfigured ? '로그인' : '계정 연결'}</span>
-              </Button>
+              <div className="ml-1 flex items-center gap-2">
+                <motion.button
+                  type="button"
+                  whileHover={{ scale: 1.03 }}
+                  whileTap={{ scale: 0.96 }}
+                  transition={SPRING_SNAPPY}
+                  onClick={() => handleNavClick('profile')}
+                  className="hidden items-center gap-2 rounded-full border border-white/12 bg-white/[0.06] py-1 pl-1.5 pr-3 lg:flex"
+                >
+                  <div className="bv-gradient-bg flex h-7 w-7 items-center justify-center rounded-full text-[11px] font-black text-[#060911]">
+                    {profile.username.slice(0, 2)}
+                  </div>
+                  <div className="text-left leading-tight">
+                    <div className="text-[11px] font-bold text-white">{profile.username}</div>
+                    <div className="font-display text-[9px] text-white/60">Lv.{profile.level}</div>
+                  </div>
+                </motion.button>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  icon={<LogIn className="h-3.5 w-3.5" />}
+                  onClick={() => setAuthModalOpen(true)}
+                  className="rounded-full"
+                >
+                  <span>{isConfigured ? '로그인' : '계정 연결'}</span>
+                </Button>
+              </div>
             )}
-
-            <button
-              type="button"
-              onClick={() => setMobileMenuOpen((v) => !v)}
-              className="rounded-xl p-2 text-[var(--bv-text-muted)] transition hover:bg-white/6 hover:text-[var(--bv-text)] xl:hidden"
-              aria-label="메뉴 열기"
-            >
-              {mobileMenuOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
-            </button>
           </div>
         </div>
 
-        {/* Mobile / Tablet drawer nav */}
-        {mobileMenuOpen && (
-          <nav className="grid grid-cols-2 gap-1.5 border-t border-[var(--bv-border)] bg-[var(--bv-panel)] p-3 sm:grid-cols-5 xl:hidden">
-            {NAV_ITEMS.map((item) => {
-              const Icon = item.icon;
-              const isActive = activeNav === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => {
-                    handleNavClick(item.id);
-                    setMobileMenuOpen(false);
-                  }}
-                  className={cn(
-                    'flex items-center gap-2 rounded-xl px-3 py-2.5 text-xs font-semibold transition',
-                    isActive
-                      ? 'border border-[var(--bv-border-strong)] bg-[var(--bv-primary-soft)] text-[var(--bv-text)]'
-                      : 'text-[var(--bv-text-muted)] hover:bg-white/5'
-                  )}
-                >
-                  <Icon className="h-4 w-4" />
-                  <span>{item.label}</span>
-                </button>
-              );
-            })}
-            {isVerifiedAdmin && (
-              <button
-                type="button"
-                onClick={() => {
-                  onNavigate('admin');
-                  setMobileMenuOpen(false);
-                }}
-                className={cn(
-                  'flex items-center gap-2 rounded-xl px-3 py-2.5 text-xs font-bold transition',
-                  activeNav === 'admin'
-                    ? 'border border-[#00D9FF]/55 bg-[#00D9FF]/15 text-[#00D9FF]'
-                    : 'text-[#00D9FF] hover:bg-[#00D9FF]/10'
-                )}
-              >
-                <Shield className="h-4 w-4" />
-                <span>Admin</span>
-              </button>
-            )}
-          </nav>
-        )}
+        {/* Contextual Secondary Sub-Navigation Strip (only inside Arena or Account hub) */}
+        <AnimatePresence>
+          {subTabs && (
+            <motion.div
+              initial={{ opacity: 0, height: 0 }}
+              animate={{ opacity: 1, height: 'auto' }}
+              exit={{ opacity: 0, height: 0 }}
+              transition={SPRING_CHEWY}
+              className="overflow-hidden border-t border-white/[0.05] bg-black/25"
+            >
+              <div className="mx-auto flex max-w-[1440px] items-center gap-1.5 overflow-x-auto px-4 py-2 sm:px-6">
+                {subTabs.map((sub) => {
+                  const SubIcon = sub.icon;
+                  const active = route === sub.id;
+                  return (
+                    <motion.button
+                      key={sub.id}
+                      type="button"
+                      whileTap={{ scale: 0.95 }}
+                      onClick={() => handleNavClick(sub.id)}
+                      className={cn(
+                        'relative flex shrink-0 items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors',
+                        active ? 'text-[#050811] font-bold' : 'text-white/65 hover:text-white'
+                      )}
+                    >
+                      {active && (
+                        <motion.span
+                          layoutId="launcher-sub-pill"
+                          transition={SPRING_CHEWY}
+                          className="bv-gradient-bg absolute inset-0 rounded-full shadow"
+                        />
+                      )}
+                      <SubIcon className="relative z-10 h-3.5 w-3.5" />
+                      <span className="relative z-10">{sub.label}</span>
+                    </motion.button>
+                  );
+                })}
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
       </header>
 
-      {/* Global Live PvP Ladder Matchmaking Radar Bar (shown when queued outside PvP page) */}
+      {/* Global Live PvP Ladder Matchmaking Radar Bar */}
       {pvpQueued && route !== 'pvp' && (
-        <div className="mx-auto w-full max-w-7xl px-4 pt-4 sm:px-6">
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#00D9FF]/45 bg-[#00D9FF]/12 px-4 py-2.5 text-xs shadow-lg">
+        <div className="relative z-10 mx-auto w-full max-w-[1440px] px-4 pt-4 sm:px-6">
+          <div className="bv-glass flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--bv-primary)]/45 px-4 py-2.5 text-xs">
             <div className="flex items-center gap-2.5">
-              <Radar className="h-4 w-4 animate-spin text-[#00D9FF]" />
+              <Radar className="h-4 w-4 animate-spin text-[var(--bv-primary)]" />
               <span className="font-display font-black text-white">
                 LADDER MATCH 탐색 중 · {String(Math.floor(pvpQueueElapsedSec / 60)).padStart(2, '0')}:
                 {String(pvpQueueElapsedSec % 60).padStart(2, '0')}
@@ -362,7 +611,7 @@ export function AppShell({
                 <Button
                   size="sm"
                   variant="secondary"
-                  icon={<Bot className="h-3.5 w-3.5 text-[#00D9FF]" />}
+                  icon={<Bot className="h-3.5 w-3.5 text-[var(--bv-primary)]" />}
                   onClick={onInstantAiMatch}
                 >
                   AI 라이벌 즉시 대전
@@ -383,10 +632,10 @@ export function AppShell({
 
       {/* Account Ban / Warning Notice Banners */}
       {(activeBan || unreadWarnings.length > 0) && (
-        <div className="mx-auto w-full max-w-7xl space-y-2 px-4 pt-4 sm:px-6">
+        <div className="relative z-10 mx-auto w-full max-w-[1440px] space-y-2 px-4 pt-4 sm:px-6">
           {activeBan && (
-            <div className="flex flex-wrap items-start gap-3 rounded-2xl border border-[#FF3B6B]/55 bg-[#FF1E56]/14 px-4 py-3 text-xs text-[#FF9BB4]">
-              <Ban className="mt-0.5 h-4 w-4 shrink-0 text-[#FF3B6B]" />
+            <div className="flex flex-wrap items-start gap-3 rounded-2xl border border-[var(--bv-danger)]/55 bg-[var(--bv-danger)]/14 px-4 py-3 text-xs text-[#FDA4AF]">
+              <Ban className="mt-0.5 h-4 w-4 shrink-0 text-[var(--bv-danger)]" />
               <div className="flex-1">
                 <span className="font-bold text-white">계정 이용이 정지(밴)되었습니다.</span>{' '}
                 <span>
@@ -395,9 +644,6 @@ export function AppShell({
                     ? new Date(activeBanUntil).toLocaleString('ko-KR')
                     : '영구 정지'}
                 </span>
-                <p className="mt-0.5 text-[11px] text-white/70">
-                  정지 기간 중에는 댓글 작성 및 커뮤니티 맵 게시가 제한됩니다.
-                </p>
               </div>
             </div>
           )}
@@ -405,10 +651,10 @@ export function AppShell({
           {unreadWarnings.slice(0, 2).map((w) => (
             <div
               key={w.id}
-              className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#FFBE3B]/50 bg-[#FFBE3B]/12 px-4 py-3 text-xs text-[#FFE08A]"
+              className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--bv-gold)]/50 bg-[var(--bv-gold)]/12 px-4 py-3 text-xs text-[#FDE68A]"
             >
               <div className="flex items-start gap-2.5">
-                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#FFBE3B]" />
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[var(--bv-gold)]" />
                 <div>
                   <span className="font-bold text-white">관리자 경고가 접수되었습니다</span>{' '}
                   <span className="text-white/75">({w.issuedByName})</span>
@@ -423,42 +669,54 @@ export function AppShell({
         </div>
       )}
 
-      {/* Main Content */}
-      <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 pb-24 sm:px-6 sm:py-8 md:pb-12">
+      {/* Main Content Container */}
+      <main className="relative z-10 mx-auto w-full max-w-[1440px] flex-1 px-4 py-6 pb-24 sm:px-6 sm:py-7 md:pb-12">
         {children}
       </main>
 
-      {/* Subtle Footer */}
-      <footer className="border-t border-[var(--bv-border)] py-5 pb-24 text-center text-[11px] text-[var(--bv-text-subtle)] md:pb-6">
-        <div className="mx-auto flex max-w-7xl flex-col items-center justify-between gap-2 px-6 sm:flex-row">
+      {/* Minimal Launcher Footer */}
+      <footer className="relative z-10 border-t border-white/[0.06] py-5 pb-28 text-center text-[11px] text-[var(--bv-text-subtle)] md:pb-6">
+        <div className="mx-auto flex max-w-[1440px] flex-col items-center justify-between gap-2 px-6 sm:flex-row">
           <div className="flex items-center gap-2">
-            <span className="font-display tracking-wider text-[var(--bv-text-muted)]">
-              BEATVERSE
-            </span>
-            <span className="rounded bg-[#00D9FF]/12 px-1.5 py-0.5 font-display text-[9px] font-bold text-[#00D9FF]">
-              OPEN BETA · {APP_BETA_VERSION}
+            <span className="font-display font-bold tracking-wider text-white/70">BEATVERSE</span>
+            <span className="rounded-md bg-white/[0.06] px-1.5 py-0.5 font-display text-[9px] font-bold text-[var(--bv-primary)]">
+              {APP_BETA_VERSION}
             </span>
           </div>
-          <div className="flex flex-wrap items-center justify-center gap-3 sm:pr-28">
+          <div className="flex flex-wrap items-center justify-center gap-4">
             <button
               type="button"
               onClick={onOpenBetaNotice}
-              className="text-[var(--bv-text-muted)] transition hover:text-[var(--bv-text)] hover:underline"
+              className="text-white/55 transition hover:text-white"
             >
               베타 안내
             </button>
             <button
               type="button"
               onClick={onOpenBugReport}
-              className="text-[#FFBE3B] transition hover:underline"
+              className="text-[var(--bv-gold)] transition hover:underline"
             >
               버그 제보
+            </button>
+            <button
+              type="button"
+              onClick={() => handleNavClick('community')}
+              className="text-white/55 transition hover:text-white"
+            >
+              커뮤니티
+            </button>
+            <button
+              type="button"
+              onClick={() => handleNavClick('ranking')}
+              className="text-white/55 transition hover:text-white"
+            >
+              랭킹
             </button>
             {isVerifiedAdmin && (
               <button
                 type="button"
-                onClick={() => onNavigate('admin')}
-                className="inline-flex items-center gap-1 text-[#00D9FF] transition hover:underline"
+                onClick={() => handleNavClick('admin')}
+                className="inline-flex items-center gap-1 text-[var(--bv-primary)] hover:underline"
               >
                 <Shield className="h-3 w-3" /> Admin
               </button>
@@ -467,46 +725,51 @@ export function AppShell({
         </div>
       </footer>
 
-      {/* Always-accessible Floating Bug Report Pill (lifted above mobile bottom nav) */}
-      <button
-        type="button"
-        onClick={onOpenBugReport}
-        aria-label="버그 제보 열기"
-        className="bv-glass fixed bottom-20 right-4 z-40 inline-flex items-center gap-2 rounded-full border border-[var(--bv-warning)]/40 px-3 py-2 text-xs font-semibold text-[var(--bv-text)] shadow-xl transition hover:border-[var(--bv-warning)] md:bottom-5 md:right-5"
-      >
-        <Bug className="h-4 w-4 text-[var(--bv-warning)]" />
-        <span className="hidden sm:inline">버그 제보</span>
-      </button>
+      {/* Always-accessible Floating Bug Report Pill (hidden in Studio editor where bottom-right zoom sits; Bell menu & Footer always have it) */}
+      {route !== 'studio' && (
+        <motion.button
+          type="button"
+          whileHover={{ scale: 1.06, y: -2 }}
+          whileTap={{ scale: 0.94 }}
+          transition={SPRING_SNAPPY}
+          onClick={onOpenBugReport}
+          aria-label="버그 제보 열기"
+          className="fixed bottom-[4.6rem] right-3.5 z-30 inline-flex items-center gap-2 rounded-full border border-[var(--bv-gold)]/40 bg-[#0E1526]/95 px-3.5 py-2 text-xs font-semibold text-white shadow-xl backdrop-blur-xl md:bottom-5 md:right-5 md:z-40"
+        >
+          <Bug className="h-3.5 w-3.5 text-[var(--bv-gold)]" />
+          <span className="hidden sm:inline">버그 제보</span>
+        </motion.button>
+      )}
 
-      {/* Mobile Bottom Navigation Bar (360px ~ 767px) */}
+      {/* Mobile Bottom Navigation Bar (5 Primary Hubs with sliding spring indicator) */}
       <nav
         aria-label="모바일 하단 메뉴"
-        className="bv-glass fixed inset-x-0 bottom-0 z-40 grid grid-cols-5 border-t border-[var(--bv-border)] px-1 py-1.5 pb-[max(0.375rem,env(safe-area-inset-bottom))] md:hidden"
+        className="bv-glass fixed inset-x-0 bottom-0 z-40 grid grid-cols-5 border-t border-white/10 px-1.5 py-1.5 pb-[max(0.4rem,env(safe-area-inset-bottom))] md:hidden"
       >
-        {(
-          [
-            { id: 'home' as AppRoute, label: '홈', icon: Home },
-            { id: 'play' as AppRoute, label: '탐색·검색', icon: Search },
-            { id: 'studio' as AppRoute, label: '스튜디오', icon: Sliders },
-            { id: 'pvp' as AppRoute, label: '아레나', icon: Swords },
-            { id: 'profile' as AppRoute, label: '프로필', icon: User },
-          ] as const
-        ).map((item) => {
-          const Icon = item.icon;
-          const isActive = activeNav === item.id;
+        {PRIMARY_HUBS.map((hub) => {
+          const Icon = hub.icon;
+          const isActive = activeHub === hub.id;
           return (
-            <button
-              key={item.id}
+            <motion.button
+              key={hub.id}
               type="button"
-              onClick={() => handleNavClick(item.id)}
+              whileTap={{ scale: 0.9 }}
+              onClick={() => handleNavClick(hub.targetRoute)}
               className={cn(
-                'flex flex-col items-center justify-center gap-0.5 rounded-xl py-1 text-[10px] font-semibold transition',
-                isActive ? 'text-[var(--bv-primary)]' : 'text-[var(--bv-text-muted)]'
+                'relative flex flex-col items-center justify-center gap-0.5 rounded-xl py-1 text-[10px] font-bold transition',
+                isActive ? 'text-white' : 'text-white/55'
               )}
             >
-              <Icon className="h-4 w-4" />
-              <span className="truncate">{item.label}</span>
-            </button>
+              {isActive && (
+                <motion.span
+                  layoutId="mobile-bottom-hub-pill"
+                  transition={SPRING_CHEWY}
+                  className="absolute inset-x-1.5 inset-y-0.5 rounded-xl bg-white/12"
+                />
+              )}
+              <Icon className={cn('relative z-10 h-4 w-4', isActive && 'text-[var(--bv-primary)]')} />
+              <span className="relative z-10 truncate">{hub.label}</span>
+            </motion.button>
           );
         })}
       </nav>

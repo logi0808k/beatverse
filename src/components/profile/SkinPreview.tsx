@@ -94,7 +94,7 @@ export function SkinPreview({ skinId, height = 132 }: { skinId: string; height?:
       const pulse = (Math.sin(t * 4) + 1) / 2;
       ctx.save();
       ctx.globalAlpha = 0.5 + pulse * 0.5;
-      ctx.font = '800 12px "Orbitron", sans-serif';
+      ctx.font = '800 12px "Plus Jakarta Sans", "Inter", sans-serif';
       ctx.textAlign = 'center';
       ctx.fillStyle = skin.colors.perfect;
       ctx.fillText('PERFECT', w / 2, height * 0.36);

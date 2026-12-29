@@ -2,73 +2,74 @@
 
 :root,
 [data-theme="dark"] {
-  /* BEATVERSE V4 Refined Dark Studio Palette */
-  --bv-bg: #090a0d;
-  --bv-bg-secondary: #111318;
-  --bv-bg-elevated: #191c23;
-  --bv-panel: #14171e;
-  --bv-surface: #20242d;
-  --bv-panel-hover: #282d38;
-  --bv-border: rgba(255, 255, 255, 0.07);
-  --bv-border-strong: rgba(139, 155, 255, 0.3);
+  /* DJMAX RESPECT V x Rhythm Plus V2 x Apple Dark Glass Palette */
+  --bv-bg: #07090f;
+  --bv-bg-secondary: rgba(17, 21, 32, 0.76);
+  --bv-bg-elevated: rgba(25, 30, 44, 0.84);
+  --bv-panel: rgba(19, 23, 35, 0.74);
+  --bv-surface: rgba(29, 35, 52, 0.86);
+  --bv-panel-hover: rgba(38, 45, 66, 0.9);
+  --bv-border: rgba(255, 255, 255, 0.085);
+  --bv-border-strong: rgba(125, 211, 252, 0.34);
 
-  /* Brand & Semantic Accents (Restrained High-Contrast) */
-  --bv-primary: #8b9bff;
-  --bv-primary-soft: rgba(139, 155, 255, 0.14);
-  --bv-secondary: #a78bfa;
-  --bv-secondary-soft: rgba(167, 139, 250, 0.14);
-  --bv-cyan: #58d5f7;
-  --bv-text: #f5f6f8;
-  --bv-text-muted: #a3a9b5;
-  --bv-text-subtle: #727987;
-  --bv-success: #56d6a0;
-  --bv-warning: #f2bc68;
-  --bv-danger: #f07878;
+  /* Signature Rhythm Accents: Electric Cyan, DJMAX Amber-Gold, Neon Rose-Violet */
+  --bv-primary: #38bdf8;
+  --bv-primary-soft: rgba(56, 189, 248, 0.15);
+  --bv-secondary: #c084fc;
+  --bv-secondary-soft: rgba(192, 132, 252, 0.15);
+  --bv-gold: #fbbf24;
+  --bv-gold-soft: rgba(251, 191, 36, 0.16);
+  --bv-cyan: #22d3ee;
+  --bv-text: #f8fafc;
+  --bv-text-muted: #9fb0c7;
+  --bv-text-subtle: #68778f;
+  --bv-success: #34d399;
+  --bv-warning: #fbbf24;
+  --bv-danger: #fb7185;
 
-  /* Restrained Elevation & Glass */
-  --bv-glow-primary: 0 8px 24px -6px rgba(139, 155, 255, 0.28);
-  --bv-glow-secondary: 0 8px 22px -6px rgba(167, 139, 250, 0.24);
-  --bv-glass: rgba(17, 19, 24, 0.82);
-  --bv-glass-border: rgba(255, 255, 255, 0.08);
+  --bv-glow-primary: 0 10px 28px -6px rgba(56, 189, 248, 0.36);
+  --bv-glow-secondary: 0 10px 26px -6px rgba(192, 132, 252, 0.32);
+  --bv-glow-gold: 0 10px 30px -6px rgba(251, 191, 36, 0.38);
+  --bv-glass: rgba(15, 19, 30, 0.76);
+  --bv-glass-border: rgba(255, 255, 255, 0.11);
 
-  /* Standardized V4 Motion Tokens */
   --bv-dur-micro: 120ms;
   --bv-dur-btn: 165ms;
   --bv-dur-small: 210ms;
   --bv-dur-panel: 280ms;
-  --bv-dur-page: 340ms;
-  --bv-dur-modal: 240ms;
   --bv-ease-standard: cubic-bezier(0.2, 0.8, 0.2, 1);
   --bv-ease-smooth: cubic-bezier(0.22, 1, 0.36, 1);
-  --bv-ease-snappy: cubic-bezier(0.2, 0, 0, 1);
 
   color-scheme: dark;
 }
 
 [data-theme="light"] {
-  --bv-bg: #f5f6fa;
-  --bv-bg-secondary: #eef0f6;
-  --bv-bg-elevated: #e6e9f2;
-  --bv-panel: #ffffff;
-  --bv-surface: #f2f4fa;
-  --bv-panel-hover: #eaeef7;
-  --bv-border: rgba(15, 20, 35, 0.09);
-  --bv-border-strong: rgba(88, 101, 242, 0.35);
-  --bv-primary: #5263eb;
-  --bv-primary-soft: rgba(82, 99, 235, 0.11);
-  --bv-secondary: #6d4de6;
-  --bv-secondary-soft: rgba(109, 77, 230, 0.11);
-  --bv-cyan: #0b8db8;
-  --bv-text: #11131a;
-  --bv-text-muted: #4e5565;
-  --bv-text-subtle: #767e91;
-  --bv-success: #139a67;
-  --bv-warning: #c07d08;
-  --bv-danger: #d63c4a;
-  --bv-glow-primary: 0 6px 20px -4px rgba(82, 99, 235, 0.2);
-  --bv-glow-secondary: 0 6px 18px -4px rgba(109, 77, 230, 0.16);
-  --bv-glass: rgba(255, 255, 255, 0.86);
-  --bv-glass-border: rgba(15, 20, 35, 0.08);
+  --bv-bg: #f3f6fb;
+  --bv-bg-secondary: rgba(255, 255, 255, 0.85);
+  --bv-bg-elevated: rgba(241, 245, 252, 0.92);
+  --bv-panel: rgba(255, 255, 255, 0.88);
+  --bv-surface: #eef2f9;
+  --bv-panel-hover: #e5ebf6;
+  --bv-border: rgba(15, 23, 42, 0.09);
+  --bv-border-strong: rgba(14, 165, 233, 0.38);
+  --bv-primary: #0284c7;
+  --bv-primary-soft: rgba(2, 132, 199, 0.12);
+  --bv-secondary: #7c3aed;
+  --bv-secondary-soft: rgba(124, 58, 237, 0.12);
+  --bv-gold: #d97706;
+  --bv-gold-soft: rgba(217, 119, 6, 0.14);
+  --bv-cyan: #0891b2;
+  --bv-text: #0f172a;
+  --bv-text-muted: #475569;
+  --bv-text-subtle: #64748b;
+  --bv-success: #059669;
+  --bv-warning: #d97706;
+  --bv-danger: #e11d48;
+  --bv-glow-primary: 0 8px 22px -4px rgba(2, 132, 199, 0.22);
+  --bv-glow-secondary: 0 8px 20px -4px rgba(124, 58, 237, 0.18);
+  --bv-glow-gold: 0 8px 22px -4px rgba(217, 119, 6, 0.22);
+  --bv-glass: rgba(255, 255, 255, 0.84);
+  --bv-glass-border: rgba(15, 23, 42, 0.09);
   color-scheme: light;
 }
 
@@ -94,33 +95,21 @@
       BlinkMacSystemFont,
       system-ui,
       sans-serif;
-    letter-spacing: -0.011em;
+    letter-spacing: -0.012em;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     overflow-x: hidden;
   }
 
-  body {
-    background-image:
-      radial-gradient(ellipse 68% 36% at 18% -8%, rgba(139, 155, 255, 0.09), transparent 64%),
-      radial-gradient(ellipse 52% 32% at 86% 0%, rgba(167, 139, 250, 0.06), transparent 62%);
-    background-attachment: fixed;
-  }
-
-  [data-theme="light"] body {
-    background-image:
-      radial-gradient(ellipse 60% 35% at 15% -6%, rgba(82, 99, 235, 0.06), transparent 60%),
-      radial-gradient(ellipse 48% 30% at 86% 0%, rgba(109, 77, 230, 0.05), transparent 60%);
-  }
-
   button,
   a {
     cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
   }
 
   button:disabled {
     cursor: not-allowed;
-    opacity: 0.5;
+    opacity: 0.48;
   }
 
   :focus-visible {
@@ -129,46 +118,137 @@
   }
 
   ::-webkit-scrollbar {
-    width: 7px;
-    height: 7px;
+    width: 6px;
+    height: 6px;
   }
   ::-webkit-scrollbar-track {
     background: transparent;
   }
   ::-webkit-scrollbar-thumb {
-    background: rgba(255, 255, 255, 0.14);
+    background: rgba(148, 163, 184, 0.22);
     border-radius: 9999px;
   }
   ::-webkit-scrollbar-thumb:hover {
-    background: rgba(255, 255, 255, 0.26);
+    background: rgba(148, 163, 184, 0.4);
   }
 }
 
 .font-display {
-  font-family: 'Inter', 'Orbitron', 'Pretendard Variable', sans-serif;
+  font-family:
+    'Plus Jakarta Sans',
+    'Inter',
+    'Pretendard Variable',
+    Pretendard,
+    -apple-system,
+    BlinkMacSystemFont,
+    sans-serif;
   font-variant-numeric: tabular-nums;
-  letter-spacing: -0.01em;
+  letter-spacing: -0.015em;
 }
 
 .bv-tabular {
   font-variant-numeric: tabular-nums;
 }
 
+/* Frosted Launcher Panel with subtle top specular rim */
 .bv-panel {
   background: var(--bv-panel);
+  backdrop-filter: blur(20px) saturate(145%);
+  -webkit-backdrop-filter: blur(20px) saturate(145%);
   border: 1px solid var(--bv-border);
-  border-radius: 1rem;
-  box-shadow: 0 8px 24px -16px rgba(0, 0, 0, 0.6);
-  transition:
-    border-color var(--bv-dur-small) var(--bv-ease-standard),
-    box-shadow var(--bv-dur-small) var(--bv-ease-standard),
-    background-color var(--bv-dur-small) var(--bv-ease-standard);
+  box-shadow:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.07),
+    0 14px 34px -16px rgba(0, 0, 0, 0.65);
+  border-radius: 1.125rem;
 }
 
 .bv-surface {
   background: var(--bv-surface);
   border: 1px solid var(--bv-border);
-  border-radius: 0.875rem;
+  border-radius: 0.95rem;
+}
+
+.bv-glass {
+  background: var(--bv-glass);
+  backdrop-filter: blur(22px) saturate(155%);
+  -webkit-backdrop-filter: blur(22px) saturate(155%);
+  border: 1px solid var(--bv-glass-border);
+  box-shadow:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.09),
+    0 18px 42px -14px rgba(0, 0, 0, 0.72);
+}
+
+/* Cursor-tracking Apple/Console Spotlight surface */
+.bv-spotlight {
+  position: relative;
+}
+.bv-spotlight::before {
+  content: '';
+  pointer-events: none;
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  opacity: 0;
+  transition: opacity 220ms ease;
+  background: radial-gradient(
+    360px circle at var(--spot-x, 50%) var(--spot-y, 50%),
+    rgba(255, 255, 255, 0.09),
+    transparent 65%
+  );
+}
+.bv-spotlight:hover::before {
+  opacity: 1;
+}
+
+/* Signature DJMAX RESPECT V Warm Gold -> Coral -> Violet Active Track Highlight */
+.bv-djmax-bar {
+  background: linear-gradient(
+    92deg,
+    rgba(251, 191, 36, 0.95) 0%,
+    rgba(244, 114, 182, 0.92) 56%,
+    rgba(168, 85, 247, 0.95) 100%
+  );
+  box-shadow:
+    0 8px 28px -6px rgba(244, 114, 182, 0.55),
+    inset 0 1px 0 rgba(255, 255, 255, 0.45);
+}
+
+/* Signature Rhythm Plus V2 Coral -> Violet -> Mint-Cyan PLAY! Trigger */
+.bv-play-trigger {
+  background: linear-gradient(96deg, #ff719a 0%, #a875ff 48%, #22e3c4 100%);
+  box-shadow:
+    0 8px 26px -4px rgba(34, 227, 196, 0.45),
+    0 4px 18px -4px rgba(255, 113, 154, 0.42),
+    inset 0 1px 0 rgba(255, 255, 255, 0.45);
+}
+
+.bv-gradient-text {
+  background: linear-gradient(110deg, #7dd3fc 0%, #c084fc 52%, #fbbf24 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.bv-gradient-bg {
+  background: linear-gradient(130deg, #38bdf8 0%, #818cf8 50%, #c084fc 100%);
+}
+
+/* Arcade Keyboard Keycap Badge */
+.bv-keycap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.45rem;
+  height: 1.3rem;
+  padding: 0 0.38rem;
+  border-radius: 0.35rem;
+  background: rgba(255, 255, 255, 0.11);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  box-shadow: 0 2px 0 rgba(0, 0, 0, 0.45);
+  font-family: 'Inter', monospace;
+  font-size: 10px;
+  font-weight: 700;
+  color: #f1f5f9;
 }
 
 @keyframes bv-eq-bounce {
@@ -194,24 +274,6 @@
   transform-origin: bottom;
 }
 
-.bv-glass {
-  background: var(--bv-glass);
-  backdrop-filter: blur(18px) saturate(140%);
-  -webkit-backdrop-filter: blur(18px) saturate(140%);
-  border: 1px solid var(--bv-glass-border);
-}
-
-.bv-gradient-text {
-  background: linear-gradient(112deg, #c4cdff 0%, var(--bv-primary) 52%, var(--bv-secondary) 100%);
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-}
-
-.bv-gradient-bg {
-  background: linear-gradient(135deg, #6e7ff5 0%, #7f6bf2 55%, #5691f5 100%);
-}
-
 @keyframes bv-shimmer {
   0% {
     background-position: -200% 0;
@@ -225,11 +287,11 @@
   background: linear-gradient(
     90deg,
     rgba(255, 255, 255, 0.04) 25%,
-    rgba(255, 255, 255, 0.09) 50%,
+    rgba(255, 255, 255, 0.1) 50%,
     rgba(255, 255, 255, 0.04) 75%
   );
   background-size: 200% 100%;
-  animation: bv-shimmer 1.6s ease-in-out infinite;
+  animation: bv-shimmer 1.5s ease-in-out infinite;
 }
 
 @keyframes bv-danger-pulse {

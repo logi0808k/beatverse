@@ -1304,6 +1304,39 @@ export function GamePlayView({
             );
           })()}
 
+          {/* DJMAX-Style In-Lane Live PvP Score Delta Readout (+19354 / -19349 right above Judgement Zone) */}
+          {pvpConfig && !paused && (() => {
+            const delta = hud.score - pvpConfig.opponentProgress.score;
+            if (hud.score === 0 && pvpConfig.opponentProgress.score === 0) return null;
+            return (
+              <div
+                className="pointer-events-none absolute inset-x-0 z-20 flex justify-center"
+                style={{
+                  bottom:
+                    settings.scrollDirection === 'down'
+                      ? `${Math.round((1 - settings.judgeLinePos) * 100 + 13)}%`
+                      : undefined,
+                  top:
+                    settings.scrollDirection === 'up'
+                      ? `${Math.round((1 - settings.judgeLinePos) * 100 + 13)}%`
+                      : undefined,
+                }}
+              >
+                <span
+                  className={`font-display text-sm font-black tracking-wider tabular-nums drop-shadow-[0_2px_10px_rgba(0,0,0,0.9)] ${
+                    delta > 0
+                      ? 'text-[#FDE68A]'
+                      : delta < 0
+                        ? 'text-[#FB7185]'
+                        : 'text-white/75'
+                  }`}
+                >
+                  {delta > 0 ? `+${formatNumber(delta)}` : delta < 0 ? formatNumber(delta) : '±0'}
+                </span>
+              </div>
+            );
+          })()}
+
           {/* Bottom-Left Minimal Telemetry Stack (FPS · Accuracy % · Rolling Score) */}
           {!paused && (
             <div className="pointer-events-none absolute bottom-5 left-5 z-20 flex flex-col items-start leading-tight drop-shadow-[0_2px_10px_rgba(0,0,0,0.75)]">

@@ -5,6 +5,7 @@ import { PreviewPlayerProvider } from './contexts/PreviewPlayerContext';
 import { useSettings } from './contexts/SettingsContext';
 import { useToast } from './contexts/ToastContext';
 import { sharedAudioEngine } from './lib/audioSynth';
+import { SPRING_FLUID } from './lib/motion';
 import {
   appendPvpHistory,
   hasSeenBetaNotice,
@@ -58,7 +59,10 @@ import { AuthModal } from './components/ui/AuthModal';
 import { BetaNoticeModal } from './components/beta/BetaNoticeModal';
 import { BugReportModal } from './components/beta/BugReportModal';
 import { HomePage } from './pages/HomePage';
-import { PlayPage } from './pages/PlayPage';
+
+const PlayPage = lazy(() =>
+  import('./pages/PlayPage').then((m) => ({ default: m.PlayPage }))
+);
 
 const GamePlayView = lazy(() =>
   import('./components/game/GamePlayView').then((m) => ({ default: m.GamePlayView }))
@@ -200,6 +204,7 @@ export default function App() {
   const [recentRecords, setRecentRecords] = useState<PlayResult[]>(() => loadLocalRecords());
 
   const [selectedChart, setSelectedChart] = useState<Chart | null>(null);
+  const [ambientChart, setAmbientChart] = useState<Chart | null>(null);
   const [studioInitialChart, setStudioInitialChart] = useState<Chart | null>(null);
   const [playSearchIntent, setPlaySearchIntent] = useState<PlaySearchIntent | null>(null);
 
@@ -764,6 +769,7 @@ export default function App() {
     >
       <AppShell
         route={route}
+        ambientChart={ambientChart ?? selectedChart ?? charts[0] ?? null}
         ladderLp={ladderLp}
         pvpQueued={pvpQueued}
         pvpQueueElapsedSec={pvpQueueElapsedSec}
@@ -780,10 +786,10 @@ export default function App() {
           <AnimatePresence mode="wait">
             <motion.div
               key={`${route}:${viewingCreatorId ?? ''}`}
-              initial={{ opacity: 0, y: 8 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -6 }}
-              transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+              initial={{ opacity: 0, y: 10, scale: 0.992 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: -6, scale: 0.996 }}
+              transition={SPRING_FLUID}
             >
               <Suspense
                 fallback={
@@ -800,6 +806,7 @@ export default function App() {
                   likedIds={likedIds}
                   favoriteIds={favoriteIds}
                   ladderLp={ladderLp}
+                  onActiveChartChange={setAmbientChart}
                   onSelectChart={handleOpenSongDetail}
                   onQuickPlay={(c) => handleStartPlay(c)}
                   onNavigate={(r) => navigate(r)}
@@ -814,6 +821,7 @@ export default function App() {
                   favoriteIds={favoriteIds}
                   recentRecords={recentRecords}
                   searchIntent={playSearchIntent}
+                  onActiveChartChange={setAmbientChart}
                   onToggleLike={handleToggleLike}
                   onToggleFavorite={handleToggleFavorite}
                   onSelectChart={handleOpenSongDetail}
@@ -945,6 +953,7 @@ export default function App() {
                     navigate('profile');
                   }}
                   onSelectChart={handleOpenSongDetail}
+                  onNavigate={(r) => navigate(r)}
                 />
               )}
 

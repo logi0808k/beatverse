@@ -787,7 +787,7 @@ function drawCalibrationCanvas(
     ctx.fill();
 
     ctx.fillStyle = 'rgba(255,255,255,0.75)';
-    ctx.font = '700 12px Orbitron, Inter, sans-serif';
+    ctx.font = '700 12px "Plus Jakarta Sans", Inter, sans-serif';
     ctx.textAlign = 'center';
     ctx.fillText('120 BPM · BEAT PULSE', cx, stageH - 12);
     ctx.restore();
@@ -860,10 +860,10 @@ function drawCalibrationCanvas(
               : '#FF4F7D';
       ctx.globalAlpha = 1 - age * 0.85;
       ctx.fillStyle = color;
-      ctx.font = '900 18px Orbitron, Inter, sans-serif';
+      ctx.font = '900 18px "Plus Jakarta Sans", Inter, sans-serif';
       ctx.textAlign = 'center';
       ctx.fillText(j, w / 2, judgeY - 38 - age * 12);
-      ctx.font = '700 11px Orbitron, Inter, sans-serif';
+      ctx.font = '700 11px "Plus Jakarta Sans", Inter, sans-serif';
       ctx.fillStyle = '#FFFFFF';
       ctx.fillText(`${formatSigned(opts.previewHit.deltaMs)} ms`, w / 2, judgeY - 22 - age * 12);
       ctx.globalAlpha = 1;
@@ -895,7 +895,7 @@ function drawCalibrationCanvas(
   ctx.fillRect(centerX - 1, barY - 9, 2, 18);
 
   // Labels
-  ctx.font = '600 10px Orbitron, Inter, sans-serif';
+  ctx.font = '600 10px "Plus Jakarta Sans", Inter, sans-serif';
   ctx.fillStyle = 'rgba(0, 217, 255, 0.85)';
   ctx.textAlign = 'left';
   ctx.fillText('FAST (-ms)', barX, barY - 12);
@@ -923,7 +923,7 @@ function drawCalibrationCanvas(
     ctx.fill();
 
     if (isLatest) {
-      ctx.font = '700 10px Orbitron, Inter, sans-serif';
+      ctx.font = '700 10px "Plus Jakarta Sans", Inter, sans-serif';
       ctx.textAlign = 'center';
       ctx.fillStyle = '#FFFFFF';
       ctx.fillText(`${formatSigned(m.deltaMs)}ms`, mx, barY + 17);

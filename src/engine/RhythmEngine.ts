@@ -969,7 +969,7 @@ export class RhythmEngine {
           ctx.fill();
         }
         ctx.fillStyle = pressed ? '#FFFFFF' : 'rgba(245,245,250,0.82)';
-        ctx.font = '700 11px "Orbitron", "Inter", sans-serif';
+        ctx.font = '700 11px "Plus Jakarta Sans", "Inter", sans-serif';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         const label = formatKeyCode(this.cfg.keyBindings[i] || `K${i + 1}`);
@@ -1009,20 +1009,20 @@ export class RhythmEngine {
         ctx.shadowColor = this.comboSkin.colors.comboGlow;
         ctx.shadowBlur = this.combo >= 100 ? 28 : 16;
       }
-      ctx.font = `900 ${this.combo >= 100 ? 58 : 50}px "Orbitron", "Inter", sans-serif`;
+      ctx.font = `900 ${this.combo >= 100 ? 58 : 50}px "Plus Jakarta Sans", "Inter", sans-serif`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillStyle = this.comboSkin.colors.comboPrimary;
       ctx.fillText(String(this.combo), 0, 0);
 
       ctx.shadowBlur = 0;
-      ctx.font = '700 12px "Orbitron", "Inter", sans-serif';
+      ctx.font = '700 12px "Plus Jakarta Sans", "Inter", sans-serif';
       ctx.fillStyle = 'rgba(245,245,250,0.72)';
       ctx.fillText(this.cfg.autoPlay ? 'AUTO DJ COMBO' : 'COMBO', 0, 34);
 
       if (feverTier >= 2) {
         const feverLabel = feverTier >= 5 ? 'MAX FEVER x5' : `FEVER x${feverTier}`;
-        ctx.font = '800 11px "Orbitron", "Inter", sans-serif';
+        ctx.font = '800 11px "Plus Jakarta Sans", "Inter", sans-serif';
         ctx.fillStyle = feverTier >= 5 ? '#FFE066' : feverTier === 4 ? '#FF6F95' : '#00D9FF';
         ctx.fillText(feverLabel, 0, -38);
       }
@@ -1034,7 +1034,7 @@ export class RhythmEngine {
       const alpha = p < 0.2 ? p / 0.2 : 1 - (p - 0.2) / 0.8;
       ctx.save();
       ctx.globalAlpha = Math.max(0, alpha);
-      ctx.font = '800 22px "Orbitron", sans-serif';
+      ctx.font = '800 22px "Plus Jakarta Sans", "Inter", sans-serif';
       ctx.textAlign = 'center';
       ctx.fillStyle = this.comboSkin.colors.judgeLine;
       ctx.shadowColor = this.comboSkin.colors.comboGlow;
@@ -1054,7 +1054,7 @@ export class RhythmEngine {
         ctx.translate(W / 2, jy);
         ctx.scale(scale, scale);
         ctx.globalAlpha = Math.max(0, alpha);
-        ctx.font = '900 28px "Orbitron", "Inter", sans-serif';
+        ctx.font = '900 28px "Plus Jakarta Sans", "Inter", sans-serif';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.fillStyle = this.floatingJudge.color;
@@ -1066,7 +1066,7 @@ export class RhythmEngine {
 
         if (this.floatingJudge.deltaLabel) {
           ctx.shadowBlur = 0;
-          ctx.font = '700 11px "Orbitron", "Inter", sans-serif';
+          ctx.font = '700 11px "Plus Jakarta Sans", "Inter", sans-serif';
           ctx.fillStyle = this.floatingJudge.deltaLabel.startsWith('FAST') ? '#00D9FF' : '#FFBE3B';
           ctx.fillText(this.floatingJudge.deltaLabel, 0, 22);
         }
@@ -1120,7 +1120,7 @@ export class RhythmEngine {
 
       ctx.save();
       // Subtle label row right above the bottom bar
-      ctx.font = '700 9px "Orbitron", sans-serif';
+      ctx.font = '700 9px "Plus Jakarta Sans", "Inter", sans-serif';
       ctx.textBaseline = 'bottom';
       ctx.textAlign = 'left';
       ctx.fillStyle = isDanger ? '#FF6B8B' : isWarn ? '#FFBE3B' : 'rgba(245, 245, 250, 0.55)';
