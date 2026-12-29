@@ -28,6 +28,10 @@ export interface PvpPlayerProgress {
   maxCombo: number;
   progressRatio: number;
   lastJudgement: string | null;
+  judgementSeq?: number;
+  health?: number;
+  activeLanes?: number[];
+  lastHitLanes?: number[];
   counts?: JudgementCounts;
   fullComboAlive?: boolean;
 }

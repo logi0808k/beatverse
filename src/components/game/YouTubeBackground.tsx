@@ -277,14 +277,12 @@ export const YouTubeBackground = forwardRef<
     }
   }, [muted, volume]);
 
-  if (!visible) return null;
-
   return (
-    <div className="absolute inset-0 overflow-hidden bg-[#0B0B12]">
+    <div className="absolute inset-0 overflow-hidden bg-[#07090F]">
       {/* Visible compliant YouTube player scaled/positioned inside background viewport */}
       <div
         className={`absolute inset-0 flex items-center justify-center transition-transform duration-200 ${
-          interactive ? 'pointer-events-auto' : 'pointer-events-none'
+          interactive && visible ? 'pointer-events-auto' : 'pointer-events-none'
         }`}
         style={{
           transform: `translateY(${offsetY}%) scale(${scale})`,
@@ -293,11 +291,13 @@ export const YouTubeBackground = forwardRef<
         <div ref={containerRef} className="aspect-video h-full w-full max-w-none" />
       </div>
 
-      {/* Adjustable dimming layer */}
+      {/* Adjustable dimming layer (opaque dark stage cover when video display is toggled OFF so audio still loads & plays!) */}
       <div
         className="pointer-events-none absolute inset-0 transition-opacity duration-200"
         style={{
-          background: `radial-gradient(circle at 50% 45%, rgba(11,11,18,${Math.max(0.18, dim * 0.72)}) 0%, rgba(11,11,18,${Math.min(0.95, dim)}) 100%)`,
+          background: !visible
+            ? '#07090F'
+            : `radial-gradient(circle at 50% 45%, rgba(11,11,18,${Math.max(0.18, dim * 0.72)}) 0%, rgba(11,11,18,${Math.min(0.95, dim)}) 100%)`,
         }}
       />
 

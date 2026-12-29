@@ -27,6 +27,8 @@ export interface HudSnapshot {
   visibleNotes: number;
   totalNotes: number;
   activeHoldCount: number;
+  pressedLanes?: number[];
+  lastJudgementLane?: number | null;
 }
 
 export interface EngineRunConfig {

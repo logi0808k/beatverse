@@ -402,15 +402,37 @@ export default function App() {
           rouletteWinner: ev.rouletteWinner,
           allLoaded: false,
         });
-        const found =
-          chartsRef.current.find((c) => c.id === ev.chart.chartId) ??
-          (await fetchChartWithNotes(ev.chart.chartId)) ??
-          buildFallbackChartFromPvpSummary(ev.chart);
+        let found = chartsRef.current.find((c) => c.id === ev.chart.chartId) ?? null;
+        if (!found || found.notes.length === 0) {
+          const fetched = await fetchChartWithNotes(ev.chart.chartId);
+          if (fetched && fetched.notes.length > 0) {
+            found = fetched;
+          } else if (ev.chart.notesSnapshot && ev.chart.notesSnapshot.length > 0) {
+            found = found
+              ? {
+                  ...found,
+                  notes: ev.chart.notesSnapshot,
+                  noteCount: ev.chart.notesSnapshot.length,
+                }
+              : buildFallbackChartFromPvpSummary(ev.chart);
+          }
+        }
         if (found && found.notes.length > 0) {
           setPvpPlayingChart(found);
         } else {
-          pushToast('error', '대전 곡을 불러오지 못했습니다', '공식 곡 또는 공개된 맵을 선택해 주세요.');
+          pvpClientRef.current?.abortMatchLoad(
+            '선택한 맵의 노트 데이터를 불러오지 못해 대기실로 복귀했습니다.'
+          );
+          pushToast(
+            'error',
+            '대전 곡을 불러오지 못했습니다',
+            '대기실로 돌아왔습니다. 공식 곡 또는 다른 공개 맵을 선택해 주세요.'
+          );
         }
+      } else if (ev.type === 'match_aborted') {
+        setPvpPlayingChart(null);
+        setPvpWaitingResult(false);
+        pushToast('warning', '대전 시작 취소', ev.reason);
       } else if (ev.type === 'match_go') {
         setPvpMatchMeta((prev) => ({ ...prev, allLoaded: true }));
       } else if (ev.type === 'opponent_progress') {
@@ -862,7 +884,7 @@ export default function App() {
                   onAddAiBot={(tier) => pvpClientRef.current?.addAiBot(tier)}
                   onRemoveAiBot={() => pvpClientRef.current?.removeAiBot()}
                   onToggleReady={() => pvpClientRef.current?.toggleReady()}
-                  onStartMatch={() => pvpClientRef.current?.startMatch()}
+                  onStartMatch={(opts) => pvpClientRef.current?.startMatch(opts)}
                   onRefreshRooms={() => pvpClientRef.current?.listRooms()}
                   onSendChat={(text) => pvpClientRef.current?.sendChat(text)}
                   onSendEmote={(emoteId) => pvpClientRef.current?.sendEmote(emoteId)}

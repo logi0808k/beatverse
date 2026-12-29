@@ -289,7 +289,10 @@ export class PvpRoomManager {
         this.handleToggleReady(ws, meta);
         break;
       case 'start_match':
-        this.handleStartMatch(ws, meta);
+        this.handleStartMatch(ws, meta, msg);
+        break;
+      case 'abort_match_load':
+        this.handleAbortMatchLoad(ws, meta, msg);
         break;
       case 'match_loaded':
         this.handleMatchLoaded(ws, meta);
@@ -884,7 +887,7 @@ export class PvpRoomManager {
     this.broadcastRoom(room);
   }
 
-  handleStartMatch(ws, meta) {
+  handleStartMatch(ws, meta, msg = {}) {
     const room = this.getRoomForClient(meta);
     if (!room) return;
     if (room.hostId !== meta.clientId) {
@@ -892,13 +895,30 @@ export class PvpRoomManager {
       return;
     }
     if (room.status !== 'lobby') return;
+
+    // Allow solo host in an Open Room to click "AI 라이벌과 바로 시작" atomically in 1 click
+    if (room.players.length < 2 && msg?.autoAddBot) {
+      const botTier = AI_BOT_CONFIGS[msg.botTier]
+        ? msg.botTier
+        : this.pickBotTierForLp(room.players[0]?.lp || 1050);
+      this.attachAiBotToRoom(room, botTier);
+    }
+
     if (room.players.length < 2) {
       this.sendError(ws, 'NEED_OPPONENT', '대전하려면 상대 플레이어가 입장하거나 AI 라이벌을 소환해야 합니다.');
       return;
     }
-    if (!room.players.every((p) => p.ready)) {
-      this.sendError(ws, 'NOT_ALL_READY', '두 플레이어 모두 준비 완료(READY) 상태여야 합니다.');
+
+    // Host clicking MATCH START implicitly readies the Host; only non-host challengers must be READY
+    const challengersReady = room.players.every(
+      (p) => p.clientId === room.hostId || p.ready || p.isBot
+    );
+    if (!challengersReady) {
+      this.sendError(ws, 'NOT_ALL_READY', '상대 플레이어가 준비 완료(READY) 상태여야 시작할 수 있습니다.');
       return;
+    }
+    for (const p of room.players) {
+      if (p.clientId === room.hostId) p.ready = true;
     }
 
     // DJMAX Open Match Roulette: if pickMode === 'roulette' and guestChart is set, spin 50/50!
@@ -913,6 +933,35 @@ export class PvpRoomManager {
     }
 
     this.beginMatchExecution(room);
+  }
+
+  handleAbortMatchLoad(_ws, meta, msg = {}) {
+    const room = this.getRoomForClient(meta);
+    if (!room || room.status !== 'playing') return;
+    this.clearRoomTimers(room);
+    room.status = 'lobby';
+    room.allLoaded = false;
+    room.startAtEpochMs = null;
+    for (const p of room.players) {
+      p.loaded = Boolean(p.isBot);
+      p.finished = false;
+      p.forfeited = false;
+      p.progress = this.emptyProgress();
+    }
+    const reason = sanitizeSensitiveText(msg?.reason || '선택한 곡의 노트 데이터를 불러올 수 없어 대기실로 돌아왔습니다.').slice(0, 140);
+    room.chat.push({
+      id: `sys_${Date.now()}`,
+      sender: 'SYSTEM',
+      text: `⚠️ ${reason}`,
+      at: new Date().toISOString(),
+    });
+    this.broadcastRoom(room);
+    this.broadcastToRoom(room, {
+      type: 'match_aborted',
+      roomId: room.id,
+      reason,
+    });
+    this.broadcastPublicLobbyList();
   }
 
   beginMatchExecution(room) {
@@ -990,13 +1039,22 @@ export class PvpRoomManager {
   startBotSimulation(room, bot) {
     if (room.botSimTimer) clearInterval(room.botSimTimer);
     const cfg = AI_BOT_CONFIGS[bot.botTier] || AI_BOT_CONFIGS.gold;
-    const totalNotes = Math.max(20, Number(room.chart.noteCount) || 160);
+    const totalNotes = Math.max(
+      20,
+      Array.isArray(room.chart.notesSnapshot) && room.chart.notesSnapshot.length > 0
+        ? room.chart.notesSnapshot.length
+        : Number(room.chart.noteCount) || 160
+    );
+    const keyCount = Math.max(4, Math.min(8, Number(room.chart.keyCount) || 4));
+    const snapshotNotes = Array.isArray(room.chart.notesSnapshot) ? room.chart.notesSnapshot : null;
     const durationMs = Math.max(15000, (Number(room.chart.durationSec) || 75) * 1000);
     const gameplayStartEpoch = (room.startAtEpochMs || Date.now()) + 2250; // after 3-2-1 countdown
 
     let resolvedNotes = 0;
     let combo = 0;
     let maxCombo = 0;
+    let health = 100;
+    let judgementSeq = 0;
     const counts = { PERFECT: 0, GOOD: 0, OFFBEAT: 0, MISS: 0 };
 
     room.botSimTimer = setInterval(() => {
@@ -1010,31 +1068,58 @@ export class PvpRoomManager {
       if (elapsed < 0) return;
 
       const ratio = Math.max(0, Math.min(1, elapsed / durationMs));
-      const targetNotes = Math.min(totalNotes, Math.floor(ratio * totalNotes));
+      const targetNotes = snapshotNotes
+        ? snapshotNotes.filter((n) => n.timeMs <= elapsed).length
+        : Math.min(totalNotes, Math.floor(ratio * totalNotes));
 
       let lastJ = bot.progress.lastJudgement;
+      const hitLanes = [];
       while (resolvedNotes < targetNotes) {
+        const noteLane = snapshotNotes?.[resolvedNotes]
+          ? snapshotNotes[resolvedNotes].lane % keyCount
+          : resolvedNotes % keyCount;
         resolvedNotes += 1;
+        judgementSeq += 1;
         const r = Math.random();
         if (r < cfg.weights.PERFECT) {
           counts.PERFECT += 1;
           combo += 1;
+          health = Math.min(100, health + 1.4);
           lastJ = 'PERFECT';
+          hitLanes.push(noteLane);
         } else if (r < cfg.weights.PERFECT + cfg.weights.GOOD) {
           counts.GOOD += 1;
           combo += 1;
+          health = Math.min(100, health + 0.6);
           lastJ = 'GOOD';
+          hitLanes.push(noteLane);
         } else if (r < cfg.weights.PERFECT + cfg.weights.GOOD + cfg.weights.OFFBEAT) {
           counts.OFFBEAT += 1;
           combo = 0;
+          health = Math.max(8, health - 3.5);
           lastJ = 'OFFBEAT';
+          hitLanes.push(noteLane);
         } else {
           counts.MISS += 1;
           combo = 0;
+          health = Math.max(8, health - 7);
           lastJ = 'MISS';
         }
         if (combo > maxCombo) maxCombo = combo;
       }
+
+      const activeHoldLanes = snapshotNotes
+        ? snapshotNotes
+            .filter(
+              (n) =>
+                n.type === 'hold' &&
+                n.durationMs > 0 &&
+                n.timeMs <= elapsed &&
+                n.timeMs + n.durationMs >= elapsed
+            )
+            .map((n) => n.lane % keyCount)
+            .slice(0, 4)
+        : [];
 
       const liveCanonical = computeCanonicalScore(counts, maxCombo);
       const weightedSoFar = counts.PERFECT * 1.0 + counts.GOOD * 0.7 + counts.OFFBEAT * 0.3;
@@ -1053,6 +1138,10 @@ export class PvpRoomManager {
         maxCombo,
         progressRatio: Math.round(ratio * 1000) / 1000,
         lastJudgement: lastJ,
+        judgementSeq,
+        health: Math.round(health),
+        activeLanes: Array.from(new Set([...activeHoldLanes, ...hitLanes.slice(-2)])),
+        lastHitLanes: hitLanes.slice(-4),
         fullComboAlive: counts.MISS === 0 && counts.OFFBEAT === 0,
       };
 
@@ -1106,6 +1195,14 @@ export class PvpRoomManager {
       };
     }
 
+    const sanitizeLaneList = (arr) =>
+      Array.isArray(arr)
+        ? arr
+            .map((v) => Math.floor(Number(v)))
+            .filter((v) => Number.isFinite(v) && v >= 0 && v <= 7)
+            .slice(0, 8)
+        : undefined;
+
     player.progress = {
       score,
       accuracy,
@@ -1113,6 +1210,14 @@ export class PvpRoomManager {
       maxCombo,
       progressRatio,
       lastJudgement: typeof msg.lastJudgement === 'string' ? msg.lastJudgement.slice(0, 12) : null,
+      judgementSeq: Number.isFinite(Number(msg.judgementSeq))
+        ? Math.max(0, Math.floor(Number(msg.judgementSeq)))
+        : undefined,
+      health: Number.isFinite(Number(msg.health))
+        ? Math.max(0, Math.min(100, Math.round(Number(msg.health))))
+        : undefined,
+      activeLanes: sanitizeLaneList(msg.activeLanes),
+      lastHitLanes: sanitizeLaneList(msg.lastHitLanes),
       fullComboAlive:
         typeof msg.fullComboAlive === 'boolean' ? msg.fullComboAlive : undefined,
     };
@@ -1503,7 +1608,9 @@ export class PvpRoomManager {
       difficulty: ['easy', 'normal', 'hard', 'expert'].includes(c.difficulty) ? c.difficulty : 'normal',
       keyCount: [4, 6, 7, 8].includes(Number(c.keyCount)) ? Number(c.keyCount) : 4,
       bpm: Math.max(40, Math.min(300, Number(c.bpm) || 128)),
-      noteCount: Math.max(1, Math.min(20000, Number(c.noteCount) || 179)),
+      noteCount: notesSnapshot
+        ? notesSnapshot.length
+        : Math.max(1, Math.min(20000, Number(c.noteCount) || 179)),
       durationSec: Math.max(12, Math.min(900, Math.round(endTimeSec - startTimeSec))),
       thumbnailUrl: typeof c.thumbnailUrl === 'string' ? c.thumbnailUrl.slice(0, 500) : '',
       youtubeId: typeof c.youtubeId === 'string' ? c.youtubeId.slice(0, 32) : undefined,

@@ -62,6 +62,11 @@ export type PvpServerEvent =
       roomId: string;
       startAtEpochMs: number;
     }
+  | {
+      type: 'match_aborted';
+      roomId: string;
+      reason: string;
+    }
   | { type: 'opponent_progress'; clientId: string; progress: PvpPlayerProgress }
   | { type: 'match_result'; result: PvpMatchResult }
   | { type: 'emote_burst'; clientId: string; username: string; emoteId: string }
@@ -324,8 +329,12 @@ export class PvpSocketClient {
     this.send({ type: 'toggle_ready' });
   }
 
-  startMatch() {
-    this.send({ type: 'start_match' });
+  startMatch(opts?: { autoAddBot?: boolean; botTier?: string }) {
+    this.send({ type: 'start_match', ...(opts ?? {}) });
+  }
+
+  abortMatchLoad(reason?: string) {
+    this.send({ type: 'abort_match_load', reason });
   }
 
   notifyMatchLoaded() {

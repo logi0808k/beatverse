@@ -55,6 +55,7 @@ export class RhythmEngine {
   private maxCombo = 0;
   private lastJudgement: JudgementType | null = null;
   private lastJudgementSeq = 0;
+  private lastJudgementLane: number | null = null;
   private activeMilestone: number | null = null;
   private milestoneStartAt = -9999;
 
@@ -466,6 +467,7 @@ export class RhythmEngine {
         : undefined;
 
     this.floatingJudge = { text: j, color, startAt: now, deltaLabel };
+    this.lastJudgementLane = lane;
 
     if (this.cfg.effectsEnabled && j !== 'MISS') {
       this.bursts.push({ lane, color, startAt: now, judgement: j });
@@ -658,6 +660,10 @@ export class RhythmEngine {
       visibleNotes: this.visibleNoteCount,
       totalNotes: this.notes.length,
       activeHoldCount,
+      pressedLanes: this.keyPressed
+        .map((pressed, idx) => (pressed ? idx : -1))
+        .filter((idx) => idx >= 0),
+      lastJudgementLane: this.lastJudgementLane,
     };
   }
 

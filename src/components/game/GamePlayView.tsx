@@ -54,6 +54,7 @@ import type {
   PvpRoomMode,
 } from '../../types/pvp';
 import { Button } from '../ui/Button';
+import { PvpOpponentStageCanvas } from '../pvp/PvpOpponentStageCanvas';
 import { PvpVsIntroOverlay } from '../pvp/PvpVsIntroOverlay';
 import { AutoCalibrationModal } from './AutoCalibrationModal';
 import { YouTubeBackground, type YouTubePlayerHandle } from './YouTubeBackground';
@@ -202,10 +203,22 @@ export function GamePlayView({
 
   const [effectorSeed] = useState(() => Date.now());
   const lastPvpPushAtRef = useRef(0);
+  const recentHitLanesRef = useRef<number[]>([]);
+  const lastTrackedJudgeSeqRef = useRef(0);
   const pvpPushRef = useRef(pvpConfig?.onProgressPush);
   pvpPushRef.current = pvpConfig?.onProgressPush;
   const pvpAutoStartedRef = useRef(false);
   const pvpLoadedNotifiedRef = useRef(false);
+
+  // Safety watchdog so a stalled YouTube IFrame never blocks Solo or PvP match start forever
+  useEffect(() => {
+    if (!hasYouTube || ytReady) return;
+    const timer = window.setTimeout(() => {
+      setYtError((prev) => prev || 'YouTube 플레이어 응답 지연 — 내장 타임라인 싱크로 진행합니다.');
+      setYtReady(true);
+    }, 5500);
+    return () => window.clearTimeout(timer);
+  }, [hasYouTube, ytReady]);
 
   const activeEffector: LaneEffector = settings.laneEffector ?? 'none';
   const activeGauge: GaugeMode = missionBanner?.gaugeMode ?? settings.gaugeMode ?? 'standard';
@@ -445,6 +458,8 @@ export function GamePlayView({
       const isSlowPractice = rate < 1.0;
       const enableFail = !pvpConfig && !useAuto && !isSlowPractice && activeGauge !== 'no_fail';
       const hardGauge = !pvpConfig && activeGauge === 'hard';
+      recentHitLanesRef.current = [];
+      lastTrackedJudgeSeqRef.current = 0;
 
       const engine = new RhythmEngine(canvasRef.current, {
         chart: effectiveChart,
@@ -472,10 +487,24 @@ export function GamePlayView({
               ytMs: Math.round(monoClockRef.current.lastYtTrackMs),
             });
           }
+          const hasNewJudgement = snap.lastJudgementSeq !== lastTrackedJudgeSeqRef.current;
+          if (hasNewJudgement) {
+            lastTrackedJudgeSeqRef.current = snap.lastJudgementSeq;
+            if (
+              typeof snap.lastJudgementLane === 'number' &&
+              snap.lastJudgementLane >= 0 &&
+              !recentHitLanesRef.current.includes(snap.lastJudgementLane)
+            ) {
+              recentHitLanesRef.current.push(snap.lastJudgementLane);
+            }
+          }
           if (pvpPushRef.current && !snap.ended) {
             const now = performance.now();
-            if (now - lastPvpPushAtRef.current >= 110) {
+            const minInterval = hasNewJudgement ? 65 : 110;
+            if (now - lastPvpPushAtRef.current >= minInterval) {
               lastPvpPushAtRef.current = now;
+              const flushedHitLanes = recentHitLanesRef.current.slice(0, 8);
+              recentHitLanesRef.current = [];
               pvpPushRef.current({
                 score: snap.score,
                 accuracy: snap.accuracy,
@@ -483,6 +512,10 @@ export function GamePlayView({
                 maxCombo: snap.maxCombo,
                 progressRatio: snap.progressRatio,
                 lastJudgement: snap.lastJudgement,
+                judgementSeq: snap.lastJudgementSeq,
+                health: Math.round(snap.health),
+                activeLanes: snap.pressedLanes ?? [],
+                lastHitLanes: flushedHitLanes,
                 counts: snap.counts,
                 fullComboAlive: snap.counts.MISS === 0 && snap.counts.OFFBEAT === 0,
               });
@@ -1107,8 +1140,14 @@ export function GamePlayView({
         />
       )}
 
-      {/* Layer 1: Full-Viewport Canvas Highway (top-to-bottom 0..H) */}
-      <div className="absolute inset-0 z-10 overflow-hidden">
+      {/* Layer 1: Full-Viewport Canvas Highway (shifted right on md+ during 1:1 PvP so DJMAX Left Opponent Stage & Player Stage run side-by-side) */}
+      <div
+        className={
+          pvpConfig
+            ? 'absolute inset-y-0 left-0 right-0 z-10 overflow-hidden md:left-[232px] lg:left-[274px] xl:left-[318px]'
+            : 'absolute inset-0 z-10 overflow-hidden'
+        }
+      >
         <canvas ref={canvasRef} className="block h-full w-full" />
 
         {/* Mobile touch pads */}
@@ -1133,6 +1172,49 @@ export function GamePlayView({
           </div>
         )}
       </div>
+
+      {/* DJMAX RESPECT V-Style Left Live Opponent Gameplay Stage (1:1 PvP) */}
+      {pvpConfig && started && (
+        <>
+          <div className="pointer-events-none absolute bottom-4 left-3.5 top-[60px] z-20 hidden w-[212px] md:block lg:left-5 lg:w-[246px] xl:left-8 xl:w-[278px]">
+            <PvpOpponentStageCanvas
+              chart={effectiveChart}
+              noteSpeed={settings.noteSpeed}
+              scrollDirection={settings.scrollDirection}
+              judgeLinePos={settings.judgeLinePos}
+              opponentName={pvpConfig.opponentName}
+              opponentState={pvpConfig.opponentState}
+              opponentProgress={pvpConfig.opponentProgress}
+              myScore={hud.score}
+              opponentConnected={pvpConfig.opponentConnected}
+              opponentFinished={pvpConfig.opponentFinished}
+              started={started}
+              countdown={countdown}
+              getExternalTimeMs={getActiveTimeMs}
+            />
+          </div>
+
+          {/* Compact Mobile Portrait Rival Live Pill so touch lanes stay 100% width */}
+          {!paused && (
+            <div className="pointer-events-none absolute left-3.5 top-16 z-20 flex items-center gap-2 rounded-xl border border-[#38BDF8]/30 bg-[#070B15]/85 px-2.5 py-1.5 text-[11px] backdrop-blur-md md:hidden">
+              {pvpConfig.opponentState?.isBot && <Bot className="h-3.5 w-3.5 text-[#38BDF8]" />}
+              <span className="max-w-[84px] truncate font-bold text-white">
+                {pvpConfig.opponentName}
+              </span>
+              <span className="font-display font-black text-[#38BDF8] bv-tabular">
+                {pvpConfig.opponentProgress.combo}C
+              </span>
+              {pvpConfig.opponentProgress.lastJudgement && (
+                <span className="rounded bg-white/10 px-1.5 py-0.5 font-display text-[9px] font-black text-[#FDE68A]">
+                  {pvpConfig.opponentProgress.lastJudgement === 'PERFECT'
+                    ? 'MAX'
+                    : pvpConfig.opponentProgress.lastJudgement}
+                </span>
+              )}
+            </div>
+          )}
+        </>
+      )}
 
       {/* Low-HP Red Danger Edge Vignette (ONLY when HP drops below threshold) */}
       {hpDangerRatio > 0 && !pvpConfig && (
@@ -1246,7 +1328,7 @@ export function GamePlayView({
             const myFc = hud.counts.MISS === 0 && hud.counts.OFFBEAT === 0;
             const oppFc = pvpConfig.opponentProgress.fullComboAlive !== false;
             return (
-              <div className="pointer-events-none absolute inset-x-0 top-3.5 z-[25] mx-auto w-full max-w-2xl px-14 sm:px-4">
+              <div className="pointer-events-none absolute inset-x-0 top-3.5 z-[25] mx-auto w-full max-w-xl pl-28 pr-3.5 md:px-4 lg:max-w-2xl">
                 <div className="bv-glass rounded-2xl border border-[#00D9FF]/35 px-4 py-2 text-xs shadow-xl">
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
@@ -1310,7 +1392,7 @@ export function GamePlayView({
             if (hud.score === 0 && pvpConfig.opponentProgress.score === 0) return null;
             return (
               <div
-                className="pointer-events-none absolute inset-x-0 z-20 flex justify-center"
+                className="pointer-events-none absolute left-0 right-0 z-20 flex justify-center md:left-[232px] lg:left-[274px] xl:left-[318px]"
                 style={{
                   bottom:
                     settings.scrollDirection === 'down'
@@ -1337,9 +1419,15 @@ export function GamePlayView({
             );
           })()}
 
-          {/* Bottom-Left Minimal Telemetry Stack (FPS · Accuracy % · Rolling Score) */}
+          {/* Minimal Telemetry Stack (FPS · Accuracy % · Rolling Score; moved bottom-right on md+ during PvP to clear Left Opponent Stage) */}
           {!paused && (
-            <div className="pointer-events-none absolute bottom-5 left-5 z-20 flex flex-col items-start leading-tight drop-shadow-[0_2px_10px_rgba(0,0,0,0.75)]">
+            <div
+              className={`pointer-events-none absolute bottom-5 z-20 flex flex-col leading-tight drop-shadow-[0_2px_10px_rgba(0,0,0,0.75)] ${
+                pvpConfig
+                  ? 'left-5 items-start md:left-auto md:right-6 md:items-end md:text-right'
+                  : 'left-5 items-start'
+              }`}
+            >
               <span className="text-xs font-light tracking-wider text-white/60 tabular-nums sm:text-sm">
                 {hud.fps} FPS
               </span>
@@ -1815,7 +1903,11 @@ export function GamePlayView({
             animate={{ opacity: 1, scale: 1 }}
             exit={{ opacity: 0, scale: 1.35 }}
             transition={{ duration: 0.28, ease: 'easeOut' }}
-            className="pointer-events-none absolute inset-0 z-40 flex items-center justify-center"
+            className={`pointer-events-none absolute inset-y-0 z-40 flex items-center justify-center ${
+              pvpConfig
+                ? 'left-0 right-0 md:left-[232px] lg:left-[274px] xl:left-[318px]'
+                : 'inset-x-0'
+            }`}
           >
             <div className="relative flex items-center justify-center">
               <span className="absolute h-28 w-28 rounded-full border border-[#00D9FF]/45 bg-[#00D9FF]/10 blur-[1px]" />
@@ -1991,8 +2083,8 @@ export function GamePlayView({
       {/* Real-time Sync & Performance Debug Panel (F3) */}
       {showSyncDebug && (
         <div
-          className={`bv-glass absolute left-4 z-30 w-64 space-y-2 rounded-2xl border border-[#00D9FF]/35 p-3 font-mono text-[11px] text-white/90 shadow-xl ${
-            pvpConfig ? 'top-24' : 'top-16'
+          className={`bv-glass absolute z-30 w-64 space-y-2 rounded-2xl border border-[#00D9FF]/35 p-3 font-mono text-[11px] text-white/90 shadow-xl ${
+            pvpConfig ? 'right-4 top-20' : 'left-4 top-16'
           }`}
         >
           <div className="flex items-center justify-between border-b border-white/10 pb-1.5">

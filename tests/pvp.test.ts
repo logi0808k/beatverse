@@ -264,4 +264,114 @@ describe('Real-time 1:1 PvP RoomManager', () => {
     expect(reboundWelcome.clientId).toBe(hostId);
     expect(reboundWelcome.reboundRoom).toBe(true);
   });
+
+  it('allows Open Room host to start immediately when guest/bot is ready without redundant host READY, supports 1-click solo autoAddBot start, relays live lane telemetry, and recovers via abort_match_load', () => {
+    const mgr = new PvpRoomManager();
+    const hostWs = createMockSocket();
+    const guestWs = createMockSocket();
+    mgr.registerClient(hostWs);
+    mgr.registerClient(guestWs);
+
+    // Case A: Open Room with human guest — Host does NOT need to toggle_ready once Guest is ready
+    mgr.handleMessage(hostWs, {
+      type: 'create_room',
+      roomName: '오픈 대기실 테스트',
+      isPublic: true,
+      username: 'OpenHost',
+      chart: {
+        chartId: 'chart_neon-horizon_4k_normal',
+        title: 'Neon Horizon',
+        difficulty: 'normal',
+        keyCount: 4,
+        bpm: 128,
+        noteCount: 2,
+        notesSnapshot: [
+          { id: 'n1', lane: 0, timeMs: 600, durationMs: 0, type: 'tap' },
+          { id: 'n2', lane: 2, timeMs: 900, durationMs: 250, type: 'hold' },
+        ],
+      },
+    });
+    const code = (hostWs.lastOf('room_state') as { room: { code: string } }).room.code;
+    mgr.handleMessage(guestWs, { type: 'join_room', code, username: 'OpenGuest' });
+
+    // Guest has NOT clicked READY yet -> rejected with NOT_ALL_READY
+    mgr.handleMessage(hostWs, { type: 'start_match' });
+    expect(hostWs.lastOf('error')?.code).toBe('NOT_ALL_READY');
+
+    // Guest clicks READY -> Host clicks MATCH START directly (without Host clicking READY) -> starts!
+    mgr.handleMessage(guestWs, { type: 'toggle_ready' });
+    mgr.handleMessage(hostWs, { type: 'start_match' });
+    expect(hostWs.lastOf('match_start')).not.toBeNull();
+    expect(guestWs.lastOf('match_start')).not.toBeNull();
+
+    // Relay live DJMAX opponent stage telemetry (judgementSeq, health, activeLanes, lastHitLanes)
+    mgr.handleMessage(hostWs, {
+      type: 'progress_update',
+      score: 125400,
+      accuracy: 99.12,
+      combo: 28,
+      maxCombo: 28,
+      progressRatio: 0.32,
+      lastJudgement: 'PERFECT',
+      judgementSeq: 28,
+      health: 94,
+      activeLanes: [1, 3, 99], // out-of-range lane 99 must be filtered out
+      lastHitLanes: [0, 2, -1],
+      fullComboAlive: true,
+    });
+    const oppTelemetry = guestWs.lastOf('opponent_progress') as {
+      progress: {
+        judgementSeq: number;
+        health: number;
+        activeLanes: number[];
+        lastHitLanes: number[];
+      };
+    };
+    expect(oppTelemetry.progress.judgementSeq).toBe(28);
+    expect(oppTelemetry.progress.health).toBe(94);
+    expect(oppTelemetry.progress.activeLanes).toEqual([1, 3]);
+    expect(oppTelemetry.progress.lastHitLanes).toEqual([0, 2]);
+
+    // Abort broken chart load -> cleanly resets room to 'lobby' and emits match_aborted
+    mgr.handleMessage(hostWs, {
+      type: 'abort_match_load',
+      reason: '선택된 채보 노트를 불러올 수 없습니다.',
+    });
+    expect(hostWs.lastOf('match_aborted')).not.toBeNull();
+    expect(guestWs.lastOf('match_aborted')).not.toBeNull();
+    expect((hostWs.lastOf('room_state') as { room: { status: string } }).room.status).toBe('lobby');
+
+    // Case B: Guest leaves -> Solo Host uses 1-click autoAddBot start in Open Room
+    mgr.handleMessage(guestWs, { type: 'leave_room' });
+    const soloHostWs = createMockSocket();
+    mgr.registerClient(soloHostWs);
+    mgr.handleMessage(soloHostWs, {
+      type: 'create_room',
+      roomName: '1인 즉시 시작 테스트',
+      isPublic: true,
+      username: 'SoloOpenHost',
+    });
+    mgr.handleMessage(soloHostWs, {
+      type: 'start_match',
+      autoAddBot: true,
+      botTier: 'gold',
+    });
+    const soloStart = soloHostWs.lastOf('match_start') as {
+      roomId: string;
+      mode: string;
+    };
+    const soloRoomState = soloHostWs.lastOf('room_state') as {
+      room: { status: string; players: { isBot: boolean }[] };
+    };
+    expect(soloStart).not.toBeNull();
+    expect(soloStart.mode).toBe('open');
+    expect(soloRoomState.room.status).toBe('playing');
+    expect(soloRoomState.room.players).toHaveLength(2);
+    expect(soloRoomState.room.players.some((p) => p.isBot)).toBe(true);
+
+    // Host finishes loading -> bot is pre-loaded -> match_go fires immediately!
+    mgr.handleMessage(soloHostWs, { type: 'match_loaded' });
+    expect(soloHostWs.lastOf('match_go')).not.toBeNull();
+    mgr.handleMessage(soloHostWs, { type: 'leave_room' });
+  });
 });

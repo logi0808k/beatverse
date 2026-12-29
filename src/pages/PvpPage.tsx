@@ -41,6 +41,7 @@ import {
   type AiRivalTierKey,
 } from '../lib/pvpLadder';
 import { formatNumber, formatRelativeDate } from '../lib/utils';
+import { fetchChartWithNotes } from '../services/repository';
 import type { Chart, KeyCount } from '../types/game';
 import type {
   PvpChartSummary,
@@ -171,7 +172,7 @@ export function PvpPage({
   onAddAiBot: (botTier: AiRivalTierKey) => void;
   onRemoveAiBot: () => void;
   onToggleReady: () => void;
-  onStartMatch: () => void;
+  onStartMatch: (opts?: { autoAddBot?: boolean; botTier?: AiRivalTierKey }) => void;
   onRefreshRooms: () => void;
   onSendChat: (text: string) => void;
   onSendEmote: (emoteId: string) => void;
@@ -207,6 +208,15 @@ export function PvpPage({
   const [chatText, setChatText] = useState('');
   const [chartSearch, setChartSearch] = useState('');
   const [roomKeyFilter, setRoomKeyFilter] = useState<KeyCount | 'all'>('all');
+  const [creatingRoom, setCreatingRoom] = useState(false);
+
+  const buildSummaryWithNotes = async (target: Chart): Promise<PvpChartSummary> => {
+    if (target.notes && target.notes.length > 0) {
+      return toPvpChartSummary(target, true);
+    }
+    const loaded = await fetchChartWithNotes(target.id).catch(() => null);
+    return toPvpChartSummary(loaded && loaded.notes.length > 0 ? loaded : target, true);
+  };
 
   const myTitleLabel = useMemo(() => {
     const found = DJ_TITLES.find((t) => t.id === settings.djTitleId);
@@ -302,23 +312,30 @@ export function PvpPage({
     });
   };
 
-  const handleCreate = (e: FormEvent) => {
+  const handleCreate = async (e: FormEvent) => {
     e.preventDefault();
+    if (creatingRoom) return;
     const chosen = pvpEligibleCharts.find((c) => c.id === selectedChartId) ?? defaultChart;
     if (!chosen) return;
+    setCreatingRoom(true);
     sharedAudioEngine.playClickSfx(true);
-    onCreateRoom({
-      roomName: roomName.trim() || `${effectiveName}의 오픈 매치`,
-      isPublic,
-      pickMode: createPickMode,
-      judgeMode: createJudgeMode,
-      username: effectiveName,
-      level: profile.level,
-      lp: ladderLp,
-      title: myTitleLabel,
-      plateId: myPlateId,
-      chart: toPvpChartSummary(chosen, true),
-    });
+    try {
+      const summary = await buildSummaryWithNotes(chosen);
+      onCreateRoom({
+        roomName: roomName.trim() || `${effectiveName}의 오픈 매치`,
+        isPublic,
+        pickMode: createPickMode,
+        judgeMode: createJudgeMode,
+        username: effectiveName,
+        level: profile.level,
+        lp: ladderLp,
+        title: myTitleLabel,
+        plateId: myPlateId,
+        chart: summary,
+      });
+    } finally {
+      setCreatingRoom(false);
+    }
   };
 
   const handleJoinByCode = (e: FormEvent) => {
@@ -359,7 +376,10 @@ export function PvpPage({
   if (room && myClientId) {
     const isHost = room.hostId === myClientId;
     const me = room.players.find((p) => p.clientId === myClientId);
-    const bothReady = room.players.length === 2 && room.players.every((p) => p.ready);
+    const challenger = room.players.find((p) => p.clientId !== room.hostId);
+    const challengersReady =
+      room.players.length === 2 &&
+      room.players.every((p) => p.clientId === room.hostId || p.ready || p.isBot);
     const hasBot = room.players.some((p) => p.isBot);
 
     return (
@@ -478,12 +498,16 @@ export function PvpPage({
                 className="relative flex min-h-[184px] flex-col justify-between overflow-hidden rounded-3xl border-2 p-5 transition"
                 style={{
                   background: player ? plate.gradient : 'var(--bv-panel)',
-                  borderColor: player?.ready
-                    ? '#2DE0A0'
-                    : player
-                      ? plate.borderColor
-                      : 'var(--bv-border)',
-                  boxShadow: player?.ready ? '0 0 28px rgba(45,224,160,0.22)' : undefined,
+                  borderColor:
+                    player && (player.ready || player.clientId === room.hostId)
+                      ? '#2DE0A0'
+                      : player
+                        ? plate.borderColor
+                        : 'var(--bv-border)',
+                  boxShadow:
+                    player && (player.ready || player.clientId === room.hostId)
+                      ? '0 0 28px rgba(45,224,160,0.22)'
+                      : undefined,
                 }}
               >
                 {/* Floating DJ Emote Stamp Bubble */}
@@ -574,12 +598,16 @@ export function PvpPage({
 
                     <div
                       className={`shrink-0 rounded-2xl px-4 py-2 font-display text-xs font-black tracking-wider ${
-                        player.ready
+                        player.ready || player.clientId === room.hostId
                           ? 'bg-[#2DE0A0] text-[#071510] shadow-[0_0_20px_rgba(45,224,160,0.45)]'
                           : 'border border-white/15 bg-black/35 text-white/55'
                       }`}
                     >
-                      {player.ready ? 'READY!' : 'STANDBY'}
+                      {player.clientId === room.hostId
+                        ? 'HOST READY'
+                        : player.ready
+                          ? 'READY!'
+                          : 'STANDBY'}
                     </div>
                   </div>
                 ) : (
@@ -675,28 +703,65 @@ export function PvpPage({
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
-                <Button
-                  size="lg"
-                  variant={me?.ready ? 'secondary' : 'outline'}
-                  icon={<CheckCircle2 className="h-4 w-4" />}
-                  onClick={() => {
-                    sharedAudioEngine.playClickSfx(!me?.ready);
-                    onToggleReady();
-                  }}
-                >
-                  {me?.ready ? '준비 해제' : 'READY!'}
-                </Button>
-                {isHost && (
+                {!isHost ? (
                   <Button
                     size="lg"
-                    disabled={!bothReady}
+                    variant={me?.ready ? 'secondary' : 'play'}
+                    icon={<CheckCircle2 className="h-4 w-4" />}
+                    onClick={() => {
+                      sharedAudioEngine.playClickSfx(!me?.ready);
+                      onToggleReady();
+                    }}
+                  >
+                    {me?.ready ? '준비 해제' : 'READY!'}
+                  </Button>
+                ) : room.players.length < 2 ? (
+                  <>
+                    <Button
+                      size="lg"
+                      variant="play"
+                      icon={<Bot className="h-4 w-4" />}
+                      onClick={() => {
+                        sharedAudioEngine.playMatchFoundSfx();
+                        onStartMatch({ autoAddBot: true, botTier: selectedBotTier });
+                      }}
+                    >
+                      AI 라이벌과 바로 시작
+                    </Button>
+                    <Button
+                      size="lg"
+                      variant="secondary"
+                      icon={<Play className="h-4 w-4 fill-current" />}
+                      onClick={() => {
+                        pushToast(
+                          'info',
+                          '상대 플레이어 대기 중입니다',
+                          '친구가 초대 코드로 입장한 뒤 시작하거나, [AI 라이벌과 바로 시작]을 눌러 즉시 대결할 수 있습니다!'
+                        );
+                      }}
+                    >
+                      2인 대기 중
+                    </Button>
+                  </>
+                ) : (
+                  <Button
+                    size="lg"
+                    variant={challengersReady ? 'play' : 'secondary'}
                     icon={<Play className="h-4 w-4 fill-current" />}
                     onClick={() => {
+                      if (!challengersReady) {
+                        pushToast(
+                          'warning',
+                          '상대방 준비 대기 중',
+                          `${challenger?.username || '챌린저'}님이 READY 버튼을 누르면 즉시 시작됩니다!`
+                        );
+                        return;
+                      }
                       sharedAudioEngine.playMatchFoundSfx();
                       onStartMatch();
                     }}
                   >
-                    MATCH START
+                    {challengersReady ? 'MATCH START' : '상대 READY 대기'}
                   </Button>
                 )}
               </div>
@@ -774,9 +839,9 @@ export function PvpPage({
                     <button
                       key={c.id}
                       type="button"
-                      onClick={() => {
+                      onClick={async () => {
                         sharedAudioEngine.playClickSfx(false);
-                        const summary = toPvpChartSummary(c, true);
+                        const summary = await buildSummaryWithNotes(c);
                         if (isHost) onSelectChart(summary);
                         else onSuggestChart(summary);
                       }}
@@ -1285,7 +1350,8 @@ export function PvpPage({
 
                 <Button
                   type="submit"
-                  disabled={!connected}
+                  loading={creatingRoom}
+                  disabled={!connected || creatingRoom}
                   className="w-full"
                   icon={<Plus className="h-4 w-4" />}
                 >
