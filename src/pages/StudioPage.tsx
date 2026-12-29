@@ -3,6 +3,7 @@ import {
   Copy,
   Download,
   Eraser,
+  FileJson,
   FolderOpen,
   Hand,
   MousePointer2,
@@ -33,6 +34,7 @@ import { publishChartToSupabase } from '../services/repository';
 import { formatTimeMs, generateCoverDataUrl, uid } from '../lib/utils';
 import type { Chart, ChartNote, DifficultyKey, Visibility } from '../types/game';
 import { AiGeneratorPanel } from '../components/studio/AiGeneratorPanel';
+import { JsonImportModal } from '../components/studio/JsonImportModal';
 import { PublishModal } from '../components/studio/PublishModal';
 import { TimelineCanvas, type EditorTool } from '../components/studio/TimelineCanvas';
 import { Button } from '../components/ui/Button';
@@ -105,6 +107,9 @@ export function StudioPage({
   const [previewPlaying, setPreviewPlaying] = useState(false);
   const [hasTestPlayed, setHasTestPlayed] = useState(false);
   const [publishOpen, setPublishOpen] = useState(false);
+  const [jsonImportOpen, setJsonImportOpen] = useState(false);
+  const [droppedJsonFile, setDroppedJsonFile] = useState<File | null>(null);
+  const [studioDragOver, setStudioDragOver] = useState(false);
   const [tagsInput, setTagsInput] = useState((chart.tags ?? []).join(', '));
   const [autoSaveStatus, setAutoSaveStatus] = useState<string>('');
 
@@ -418,18 +423,27 @@ export function StudioPage({
     URL.revokeObjectURL(url);
   };
 
-  const handleImportJson = async (file: File | null) => {
-    if (!file) return;
-    try {
-      const parsed = JSON.parse(await file.text()) as Chart;
-      if (!Array.isArray(parsed.notes)) throw new Error('올바른 BEATVERSE JSON 형식이 아닙니다.');
-      setChart({ ...parsed, id: uid('draft') });
-      setTagsInput((parsed.tags ?? []).join(', '));
-      pushToast('success', 'JSON 채보 불러오기 완료', `${parsed.notes.length}개 노트`);
-    } catch (err) {
-      pushToast('error', 'JSON 불러오기 실패', err instanceof Error ? err.message : undefined);
-    }
-  };
+  const applyImportedChart = useCallback(
+    (imported: Chart) => {
+      stopPreview();
+      const savedList = saveDraftChart(imported);
+      setDrafts(savedList);
+      setChart(imported);
+      setCustomBuffer(null);
+      setTagsInput((imported.tags ?? []).join(', '));
+      setUndoStack([]);
+      setRedoStack([]);
+      setSelectedIds([]);
+      setPlayheadMs(0);
+      setTab('editor');
+      pushToast(
+        'success',
+        'JSON 채보를 스튜디오로 불러왔습니다',
+        `${imported.title} · ${imported.keyCount}K · 노트 ${imported.notes.length}개`
+      );
+    },
+    [pushToast, stopPreview]
+  );
 
   const handleAutoRepair = () => {
     const res = validateAndRepairChart(
@@ -470,13 +484,42 @@ export function StudioPage({
   };
 
   return (
-    <div className="space-y-6">
+    <div
+      className="relative space-y-6"
+      onDragOver={(e) => {
+        if (Array.from(e.dataTransfer.items || []).some((it) => it.kind === 'file')) {
+          e.preventDefault();
+          setStudioDragOver(true);
+        }
+      }}
+      onDragLeave={(e) => {
+        if (e.currentTarget === e.target) setStudioDragOver(false);
+      }}
+      onDrop={(e) => {
+        setStudioDragOver(false);
+        const file = e.dataTransfer.files?.[0] ?? null;
+        if (file && (file.name.toLowerCase().endsWith('.json') || file.type.includes('json'))) {
+          e.preventDefault();
+          setDroppedJsonFile(file);
+          setJsonImportOpen(true);
+        }
+      }}
+    >
+      {studioDragOver && !jsonImportOpen && (
+        <div className="pointer-events-none fixed inset-4 z-40 flex items-center justify-center rounded-3xl border-2 border-dashed border-[var(--bv-primary)] bg-[#090A0D]/80 backdrop-blur-sm">
+          <div className="flex items-center gap-3 rounded-2xl border border-[var(--bv-border-strong)] bg-[var(--bv-surface)] px-6 py-4 text-sm font-bold text-[var(--bv-text)] shadow-2xl">
+            <FileJson className="h-6 w-6 text-[var(--bv-primary)]" />
+            <span>여기에 .json 채보 파일을 놓아 스튜디오로 바로 불러오기</span>
+          </div>
+        </div>
+      )}
+
       {/* Header, Tabs & Quick Studio Actions */}
       <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
         <div>
           <h1 className="text-2xl font-extrabold text-[var(--bv-text)]">맵 제작 스튜디오</h1>
           <p className="mt-1 text-sm text-[var(--bv-text-muted)]">
-            YouTube 링크만으로 AI 채보를 자동 생성하거나, 타임라인 편집기로 세밀하게 다듬어 바로 게시하세요.
+            YouTube 링크로 AI 채보를 생성하거나, JSON 채보 파일을 업로드하고 타임라인 편집기로 다듬어 게시하세요.
           </p>
         </div>
 
@@ -496,7 +539,7 @@ export function StudioPage({
                 }}
                 className={`flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold transition ${
                   tab === t.id
-                    ? 'bg-[var(--bv-primary)] text-white shadow-sm'
+                    ? 'bg-[var(--bv-primary)] text-[#090A0D] shadow-sm'
                     : 'text-[var(--bv-text-muted)] hover:text-[var(--bv-text)]'
                 }`}
               >
@@ -505,6 +548,18 @@ export function StudioPage({
               </button>
             ))}
           </div>
+
+          <Button
+            size="sm"
+            variant="secondary"
+            icon={<FileJson className="h-3.5 w-3.5 text-[var(--bv-primary)]" />}
+            onClick={() => {
+              setDroppedJsonFile(null);
+              setJsonImportOpen(true);
+            }}
+          >
+            JSON 불러오기
+          </Button>
 
           {tab === 'editor' && (
             <div className="flex flex-wrap items-center gap-1.5">
@@ -607,15 +662,17 @@ export function StudioPage({
       {tab === 'drafts' && (
         <div className="space-y-4">
           <div className="flex justify-end gap-2">
-            <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-[var(--bv-border)] bg-[var(--bv-panel)] px-3.5 py-2 text-xs font-semibold text-[var(--bv-text)] hover:border-[var(--bv-border-strong)]">
-              <Upload className="h-3.5 w-3.5" /> JSON 불러오기
-              <input
-                type="file"
-                accept="application/json"
-                className="hidden"
-                onChange={(e) => handleImportJson(e.target.files?.[0] ?? null)}
-              />
-            </label>
+            <Button
+              size="sm"
+              variant="secondary"
+              icon={<FileJson className="h-3.5 w-3.5 text-[var(--bv-primary)]" />}
+              onClick={() => {
+                setDroppedJsonFile(null);
+                setJsonImportOpen(true);
+              }}
+            >
+              JSON 파일 업로드
+            </Button>
             <Button
               size="sm"
               onClick={() => {
@@ -923,13 +980,24 @@ export function StudioPage({
             </div>
 
             <div className="grid grid-cols-2 gap-2 pt-1">
-              <Button size="sm" variant="secondary" icon={<Save className="h-3.5 w-3.5" />} onClick={handleSaveDraft}>
-                임시 저장
+              <Button
+                size="sm"
+                variant="secondary"
+                icon={<FileJson className="h-3.5 w-3.5 text-[var(--bv-primary)]" />}
+                onClick={() => {
+                  setDroppedJsonFile(null);
+                  setJsonImportOpen(true);
+                }}
+              >
+                JSON 업로드
               </Button>
               <Button size="sm" variant="secondary" icon={<Download className="h-3.5 w-3.5" />} onClick={handleExportJson}>
-                JSON 저장
+                JSON 내보내기
               </Button>
             </div>
+            <Button size="sm" variant="secondary" className="w-full" icon={<Save className="h-3.5 w-3.5" />} onClick={handleSaveDraft}>
+              로컬 임시 저장
+            </Button>
             <Button
               size="md"
               className="w-full"
@@ -1083,6 +1151,24 @@ export function StudioPage({
         chart={chart}
         hasTestPlayed={hasTestPlayed}
         onPublish={handlePublish}
+      />
+
+      <JsonImportModal
+        open={jsonImportOpen}
+        initialFile={droppedJsonFile}
+        hasExistingNotes={chart.notes.length > 0}
+        creatorId={user?.id ?? 'local-guest'}
+        creatorName={profile.username}
+        onClose={() => {
+          setJsonImportOpen(false);
+          setDroppedJsonFile(null);
+        }}
+        onConfirmImport={applyImportedChart}
+        onQuickTestPlay={(imported) => {
+          applyImportedChart(imported);
+          setHasTestPlayed(true);
+          onTestPlay(imported, null);
+        }}
       />
     </div>
   );
