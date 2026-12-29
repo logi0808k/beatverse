@@ -415,6 +415,8 @@ const YouTubeAiRequestSchema = z.object({
   youtubeUrl: z.string().min(8).max(400),
   youtubeId: z.string().min(6).max(32).optional(),
   durationSec: z.number().min(15).max(600),
+  durationKnown: z.boolean().optional(),
+  firstBeatOffsetMs: z.number().min(-5000).max(5000).optional(),
   bpm: z.number().min(55).max(240).optional(),
   keyCount: z.union([z.literal(4), z.literal(6), z.literal(7), z.literal(8)]),
   difficulty: z.enum(['easy', 'normal', 'hard', 'expert']),

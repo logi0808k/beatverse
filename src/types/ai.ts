@@ -55,14 +55,24 @@ export interface YouTubeAiChartGenerationRequest {
   youtubeUrl: string;
   youtubeId?: string;
   durationSec: number;
+  durationKnown?: boolean;
+  firstBeatOffsetMs?: number;
   bpm?: number;
   keyCount: KeyCount;
   difficulty: DifficultyKey;
 }
 
+export type AiListeningMode = 'youtube_direct_audio' | 'inline_audio_dsp' | 'metadata_fallback';
+
 export interface AiChartGenerationResponse {
   provider: 'gemini' | 'dsp';
   model?: string;
+  listeningMode?: AiListeningMode;
+  firstBeatSec?: number;
+  musicEndSec?: number;
+  energyEnvelope?: number[];
+  sections?: AudioSection[];
+  keyMomentsCount?: number;
   metadata: {
     title: string;
     artist: string;

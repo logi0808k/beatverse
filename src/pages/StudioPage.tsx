@@ -258,6 +258,31 @@ export function StudioPage({
     );
   }, [chart.keyCount, chart.notes, commitNotes, pushToast, selectedIds]);
 
+  const shiftNotesTiming = useCallback(
+    (deltaMs: number) => {
+      if (chart.notes.length === 0 || deltaMs === 0) return;
+      sharedAudioEngine.playClickSfx(false);
+      const selSet = new Set(selectedIds);
+      const targetSelectionOnly = selSet.size > 0;
+      const maxEndMs = Math.max(500, durationMs - 60);
+      const next = chart.notes
+        .map((n) => {
+          if (targetSelectionOnly && !selSet.has(n.id)) return n;
+          const shifted = Math.max(0, Math.min(maxEndMs - 20, Math.round(n.timeMs + deltaMs)));
+          if (n.type === 'hold' && n.durationMs > 0) {
+            const clippedDur = Math.min(n.durationMs, maxEndMs - shifted);
+            return clippedDur >= 160
+              ? { ...n, timeMs: shifted, durationMs: Math.round(clippedDur) }
+              : { ...n, timeMs: shifted, durationMs: 0, type: 'tap' as const };
+          }
+          return { ...n, timeMs: shifted };
+        })
+        .sort((a, b) => a.timeMs - b.timeMs || a.lane - b.lane);
+      commitNotes(next);
+    },
+    [chart.notes, commitNotes, durationMs, selectedIds]
+  );
+
   // Debounced automatic draft protection
   useEffect(() => {
     if (tab !== 'editor' || chart.notes.length === 0) return;
@@ -1343,6 +1368,29 @@ export function StudioPage({
                     <RotateCcw className="h-3.5 w-3.5" />
                     <span>전체 비우기</span>
                   </motion.button>
+                </div>
+
+                {/* Quick Sync Timing Nudge inside Studio Inspector */}
+                <div className="space-y-1.5 rounded-2xl border border-white/[0.08] bg-black/35 p-2.5 text-[11px]">
+                  <div className="flex items-center justify-between text-white/65">
+                    <span className="font-bold text-white/85">싱크 일괄 이동</span>
+                    <span>
+                      {selectedIds.length > 0 ? `선택 ${selectedIds.length}개` : '전체 노트'}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-4 gap-1.5 bv-tabular">
+                    {[-50, -15, 15, 50].map((ms) => (
+                      <button
+                        key={ms}
+                        type="button"
+                        disabled={chart.notes.length === 0}
+                        onClick={() => shiftNotesTiming(ms)}
+                        className="rounded-lg border border-white/10 bg-white/[0.05] py-1 font-display text-[10px] font-bold text-white/85 transition hover:border-white/25 hover:bg-white/[0.12] disabled:opacity-40"
+                      >
+                        {ms > 0 ? `+${ms}` : ms}ms
+                      </button>
+                    ))}
+                  </div>
                 </div>
               </Card>
 

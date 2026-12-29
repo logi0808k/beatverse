@@ -2,11 +2,13 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { validateAndRepairChart } from '../server/chartValidator.js';
 import { extractYouTubeId } from '../server/youtubeService.js';
 import {
+  buildSyntheticAnalysisFromBlueprint,
   ensureFullSongCoverage,
   extractSuggestedModelFromError,
   generateChartFromYouTubeWithGemini,
   generateChartWithGemini,
   normalizeAudioMimeType,
+  normalizeYouTubeWatchUri,
   planSongChunks,
   resetCachedGeminiModel,
   verifyGeminiKeyAndModel,
@@ -852,5 +854,305 @@ describe('server shared modules', () => {
     expect(
       resolveSupabaseServerUrl('https://beatverse-beta.onrender.com', 'https://abcdefg.supabase.co/')
     ).toBe('https://abcdefg.supabase.co');
+  });
+
+  it('normalizes YouTube URLs to canonical watch?v= URI and passes fileData for direct audio listening', async () => {
+    expect(normalizeYouTubeWatchUri('https://youtu.be/2ips2mM7Zqw?si=SPG3W3suR4amAhRz&t=15')).toBe(
+      'https://www.youtube.com/watch?v=2ips2mM7Zqw'
+    );
+    expect(normalizeYouTubeWatchUri('https://www.youtube.com/shorts/abcDEF12345')).toBe(
+      'https://www.youtube.com/watch?v=abcDEF12345'
+    );
+    expect(normalizeYouTubeWatchUri('not-a-youtube-link')).toBeNull();
+
+    const capturedBodies: Array<Record<string, unknown>> = [];
+    let callIdx = 0;
+    const mockFetch = async (_url: string, init?: RequestInit) => {
+      callIdx += 1;
+      const parsedBody = JSON.parse(String(init?.body || '{}'));
+      capturedBodies.push(parsedBody);
+
+      if (callIdx === 1) {
+        return new Response(
+          JSON.stringify({
+            candidates: [
+              {
+                content: {
+                  parts: [
+                    {
+                      text: JSON.stringify({
+                        bpm: 136,
+                        bpmConfidence: 0.94,
+                        detectedDurationSec: 120,
+                        firstBeatSec: 7.5,
+                        musicEndSec: 114,
+                        timeSignature: '4/4',
+                        mood: '폭발적인 댄스 팝',
+                        drumCharacter: '묵직한 킥과 트랩 스네어',
+                        melodyShiftSummary: '7.5초 MV 인트로 이후 본 비트 진입',
+                        styleSummary: 'YouTube 직접 청취 풀트랙 채보',
+                        sections: [
+                          {
+                            name: 'intro',
+                            startSec: 7.5,
+                            endSec: 24,
+                            energy: 0.48,
+                            rhythmDensity: 'sparse',
+                            mood: '인트로',
+                          },
+                          {
+                            name: 'climax',
+                            startSec: 24,
+                            endSec: 84,
+                            energy: 0.94,
+                            rhythmDensity: 'explosive',
+                            mood: '드랍 & 코러스',
+                          },
+                          {
+                            name: 'outro',
+                            startSec: 84,
+                            endSec: 114,
+                            energy: 0.52,
+                            rhythmDensity: 'steady',
+                            mood: '아웃트로',
+                          },
+                        ],
+                        keyMoments: [
+                          { timeSec: 23.2, kind: 'drum_fill', intensity: 0.9 },
+                          { timeSec: 24.0, kind: 'drop', intensity: 1.0 },
+                          { timeSec: 60.0, kind: 'break_stop', intensity: 0.85 },
+                        ],
+                      }),
+                    },
+                  ],
+                },
+              },
+            ],
+          }),
+          { status: 200 }
+        );
+      }
+
+      const chunkPayload =
+        callIdx === 2
+          ? {
+              metadata: {
+                title: 'Bang Bang Bang',
+                artist: 'BigBang',
+                bpm: 136,
+                durationSec: 120,
+                difficulty: 'normal',
+                timeSignature: '4/4',
+                styleSummary: 'Direct Audio AI Chart',
+              },
+              musicalAnalysis: {
+                mood: 'high energy',
+                drumCharacter: 'kick/snare',
+                melodyShiftSummary: 'drop at 24s',
+                climaxRangeMs: [24000, 84000],
+              },
+              notes: [
+                { lane: 0, timeMs: 7500, durationMs: 0, type: 'tap' },
+                { lane: 2, timeMs: 7941, durationMs: 0, type: 'tap' },
+              ],
+            }
+          : { notes: [] };
+
+      return new Response(
+        JSON.stringify({
+          candidates: [{ content: { parts: [{ text: JSON.stringify(chunkPayload) }] } }],
+        }),
+        { status: 200 }
+      );
+    };
+
+    const res = await generateChartFromYouTubeWithGemini(
+      {
+        mode: 'youtube_url',
+        title: 'Bang Bang Bang',
+        artist: 'BigBang',
+        youtubeUrl: 'https://youtu.be/2ips2mM7Zqw?si=SPG3W3suR4amAhRz',
+        durationSec: 180,
+        durationKnown: false, // Allows Gemini's detectedDurationSec (120s) to take effect
+        keyCount: 4,
+        difficulty: 'normal',
+      },
+      { geminiApiKey: 'test-key', geminiModel: 'gemini-3.5-flash-lite' },
+      mockFetch as unknown as typeof fetch
+    );
+
+    // Stage 1 call MUST send canonical fileData.fileUri without tracking params
+    const stage1Parts = (
+      capturedBodies[0]?.contents as Array<{ parts: Array<Record<string, unknown>> }>
+    )[0].parts;
+    expect(stage1Parts[0]).toEqual({
+      fileData: {
+        mimeType: 'video/mp4',
+        fileUri: 'https://www.youtube.com/watch?v=2ips2mM7Zqw',
+      },
+    });
+
+    expect(res.listeningMode).toBe('youtube_direct_audio');
+    expect(res.metadata.durationSec).toBe(120);
+    expect(res.firstBeatSec).toBe(7.5);
+    expect(res.musicEndSec).toBe(114);
+    expect(res.keyMomentsCount).toBe(3);
+    expect(Array.isArray(res.energyEnvelope)).toBe(true);
+    expect(res.energyEnvelope?.length).toBe(60);
+    // Zero phantom notes during the 0~7.5s silent MV intro!
+    expect(res.notes[0].timeMs).toBeGreaterThanOrEqual(7200);
+    expect(res.notes[res.notes.length - 1].timeMs).toBeLessThanOrEqual(114500);
+
+    // Direct helper check for keyMoments drum_fill boost & break_stop suppression
+    const synth = buildSyntheticAnalysisFromBlueprint({
+      title: 'Test',
+      durationSec: 60,
+      bpm: 120,
+      firstBeatSec: 5,
+      musicEndSec: 55,
+      timeSignature: '4/4',
+      sections: [],
+      keyMoments: [{ timeSec: 20, kind: 'drum_fill', intensity: 0.95 }],
+      directAudioListened: true,
+    });
+    expect(synth.musicStartMs).toBe(5000);
+    expect(synth.musicEndMs).toBe(55000);
+    expect(synth.bpmConfidence).toBe(0.9);
+  });
+
+  it('gracefully falls back to metadata blueprint when a YouTube video is unlisted/restricted, while rejecting invalid API keys immediately', async () => {
+    let attempts = 0;
+    const restrictedVideoFetch = async (_url: string, init?: RequestInit) => {
+      attempts += 1;
+      const body = JSON.parse(String(init?.body || '{}'));
+      const firstPart = body?.contents?.[0]?.parts?.[0];
+
+      // Simulate YouTube video being unlisted/private when fileData is present
+      if (firstPart?.fileData) {
+        return new Response(
+          JSON.stringify({
+            error: {
+              code: 400,
+              message: 'Unable to access private or unlisted YouTube video.',
+            },
+          }),
+          { status: 400 }
+        );
+      }
+
+      if (attempts === 2) {
+        return new Response(
+          JSON.stringify({
+            candidates: [
+              {
+                content: {
+                  parts: [
+                    {
+                      text: JSON.stringify({
+                        bpm: 128,
+                        firstBeatSec: 1.0,
+                        musicEndSec: 58,
+                        timeSignature: '4/4',
+                        mood: '신스 팝',
+                        drumCharacter: '정박 킥',
+                        melodyShiftSummary: '안정적 전개',
+                        styleSummary: '폴백 생성',
+                        sections: [
+                          { name: 'intro', startSec: 0, endSec: 15, energy: 0.45, mood: '도입' },
+                          { name: 'climax', startSec: 15, endSec: 58, energy: 0.88, mood: '후렴' },
+                        ],
+                      }),
+                    },
+                  ],
+                },
+              },
+            ],
+          }),
+          { status: 200 }
+        );
+      }
+
+      return new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  {
+                    text: JSON.stringify({
+                      metadata: {
+                        title: 'Unlisted Song',
+                        artist: 'Indie',
+                        bpm: 128,
+                        durationSec: 60,
+                        difficulty: 'easy',
+                        timeSignature: '4/4',
+                        styleSummary: 'Fallback',
+                      },
+                      musicalAnalysis: {
+                        mood: 'calm',
+                        drumCharacter: 'kick',
+                        melodyShiftSummary: 'steady',
+                        climaxRangeMs: [15000, 58000],
+                      },
+                      notes: [{ lane: 1, timeMs: 1200, durationMs: 0, type: 'tap' }],
+                    }),
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+        { status: 200 }
+      );
+    };
+
+    const fallbackRes = await generateChartFromYouTubeWithGemini(
+      {
+        mode: 'youtube_url',
+        title: 'Unlisted Song',
+        artist: 'Indie',
+        youtubeUrl: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+        durationSec: 60,
+        durationKnown: true,
+        keyCount: 4,
+        difficulty: 'easy',
+      },
+      { geminiApiKey: 'valid-key', geminiModel: 'gemini-3.5-flash-lite' },
+      restrictedVideoFetch as unknown as typeof fetch
+    );
+
+    expect(fallbackRes.listeningMode).toBe('metadata_fallback');
+    expect(fallbackRes.notes.length).toBeGreaterThan(20);
+    expect(fallbackRes.warnings.some((w: string) => w.includes('추정 모드'))).toBe(true);
+
+    // Invalid API key must NOT silently swallow 400 API_KEY_INVALID into metadata fallback
+    let badKeyCalls = 0;
+    const badKeyFetch = async () => {
+      badKeyCalls += 1;
+      return new Response(
+        JSON.stringify({
+          error: { code: 400, status: 'INVALID_ARGUMENT', message: 'API key not valid. API_KEY_INVALID' },
+        }),
+        { status: 400 }
+      );
+    };
+
+    await expect(
+      generateChartFromYouTubeWithGemini(
+        {
+          mode: 'youtube_url',
+          title: 'Song',
+          artist: 'Artist',
+          youtubeUrl: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+          durationSec: 60,
+          keyCount: 4,
+          difficulty: 'normal',
+        },
+        { geminiApiKey: 'bad-key', geminiModel: 'gemini-3.5-flash-lite' },
+        badKeyFetch as unknown as typeof fetch
+      )
+    ).rejects.toThrow(/API key not valid/);
+    expect(badKeyCalls).toBe(1);
   });
 });
