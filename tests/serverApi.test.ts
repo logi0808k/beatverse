@@ -25,7 +25,7 @@ import {
   validateAvatarPayload,
   validateProfilePatch,
 } from '../server/profileService.js';
-import { deleteChartAuthorized } from '../server/chartService.js';
+import { deleteChartAuthorized, updateChartAuthorized } from '../server/chartService.js';
 import {
   isBanActive,
   resolveCommentReportAction,
@@ -441,6 +441,150 @@ describe('server shared modules', () => {
       );
       expect(adminRes).toEqual({ deleted: true, chartId, byAdmin: true });
       expect(deleteCalls).toBe(2);
+    } finally {
+      if (prevUrl === undefined) delete process.env.SUPABASE_URL;
+      else process.env.SUPABASE_URL = prevUrl;
+      if (prevKey === undefined) delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+      else process.env.SUPABASE_SERVICE_ROLE_KEY = prevKey;
+    }
+  });
+
+  it('authorizes chart updates via service_role (avoiding RLS recursion), strips counters, and increments versions safely', async () => {
+    const prevUrl = process.env.SUPABASE_URL;
+    const prevKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+    process.env.SUPABASE_URL = 'https://example.supabase.co';
+    process.env.SUPABASE_SERVICE_ROLE_KEY = 'service-role-secret';
+
+    const chartId = '11111111-2222-4333-8444-555555555555';
+    const ownerId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    const otherUserId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+    const adminUserId = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+
+    const patchBodies: Record<string, unknown>[] = [];
+    const insertedVersions: Record<string, unknown>[] = [];
+    let noteDeleteCount = 0;
+    let noteInsertBatches = 0;
+
+    const makeMockFetch =
+      (actingUserId: string, isAdmin: boolean) => async (url: string, init?: RequestInit) => {
+        const method = init?.method || 'GET';
+        if (url.endsWith('/auth/v1/user')) {
+          return new Response(JSON.stringify({ id: actingUserId, email: 'u@test.com' }), { status: 200 });
+        }
+        if (method === 'GET' && url.includes('/rest/v1/charts?')) {
+          return new Response(
+            JSON.stringify([
+              {
+                id: chartId,
+                creator_id: ownerId,
+                version: 2,
+                key_count: 4,
+                bpm: 128,
+                start_time_sec: 0,
+                end_time_sec: 90,
+                note_count: 100,
+              },
+            ]),
+            { status: 200 }
+          );
+        }
+        if (method === 'GET' && url.includes('/rest/v1/profiles?')) {
+          return new Response(JSON.stringify([{ id: actingUserId, is_admin: isAdmin }]), { status: 200 });
+        }
+        if (method === 'GET' && url.includes('/rest/v1/chart_versions?')) {
+          return new Response(JSON.stringify([{ version: 3 }]), { status: 200 });
+        }
+        if (method === 'PATCH' && url.includes('/rest/v1/charts?')) {
+          patchBodies.push(JSON.parse(String(init?.body || '{}')));
+          return new Response(null, { status: 204 });
+        }
+        if (method === 'DELETE' && url.includes('/rest/v1/chart_notes?')) {
+          noteDeleteCount += 1;
+          return new Response(null, { status: 204 });
+        }
+        if (method === 'POST' && url.endsWith('/rest/v1/chart_notes')) {
+          noteInsertBatches += 1;
+          return new Response(null, { status: 204 });
+        }
+        if (method === 'POST' && url.endsWith('/rest/v1/chart_versions')) {
+          insertedVersions.push(JSON.parse(String(init?.body || '{}')));
+          return new Response(null, { status: 204 });
+        }
+        return new Response('Not found', { status: 404 });
+      };
+
+    try {
+      // 1. Non-owner non-admin -> 403 UPDATE_FORBIDDEN
+      await expect(
+        updateChartAuthorized(
+          { headers: { authorization: 'Bearer other-jwt' } },
+          chartId,
+          { title: 'Hacked' },
+          makeMockFetch(otherUserId, false) as unknown as typeof fetch
+        )
+      ).rejects.toMatchObject({ status: 403, code: 'UPDATE_FORBIDDEN' });
+      expect(patchBodies.length).toBe(0);
+
+      // 2. Owner full notes + metadata update strips spoofed counters and bumps version above max stored (3 -> 4)
+      const ownerRes = await updateChartAuthorized(
+        { headers: { authorization: 'Bearer owner-jwt' } },
+        chartId,
+        {
+          title: 'Updated Track',
+          description: 'Better sync',
+          difficulty: 'hard',
+          levelRating: 13,
+          play_count: 999999,
+          featured: true,
+          notes: [
+            { lane: 0, timeMs: 1000, durationMs: 0, type: 'tap' },
+            { lane: 3, timeMs: 1500, durationMs: 400, type: 'hold', accent: true },
+          ],
+          versionSummary: '싱크 개선',
+        },
+        makeMockFetch(ownerId, false) as unknown as typeof fetch
+      );
+
+      expect(ownerRes).toEqual({
+        updated: true,
+        chartId,
+        version: 4,
+        noteCount: 2,
+        byAdmin: false,
+      });
+      expect(patchBodies[0]).toMatchObject({
+        title: 'Updated Track',
+        difficulty: 'hard',
+        level_rating: 13,
+        note_count: 2,
+        version: 4,
+      });
+      expect(patchBodies[0]).not.toHaveProperty('play_count');
+      expect(patchBodies[0]).not.toHaveProperty('featured');
+      expect(noteDeleteCount).toBe(1);
+      expect(noteInsertBatches).toBe(1);
+      expect(insertedVersions[0]).toMatchObject({
+        chart_id: chartId,
+        version: 4,
+        summary: '싱크 개선',
+        note_count: 2,
+      });
+
+      // 3. Verified admin metadata-only update succeeds without wiping notes
+      const adminRes = await updateChartAuthorized(
+        { headers: { authorization: 'Bearer admin-jwt' } },
+        chartId,
+        { title: 'Admin Edited Title', visibility: 'public' },
+        makeMockFetch(adminUserId, true) as unknown as typeof fetch
+      );
+      expect(adminRes).toEqual({
+        updated: true,
+        chartId,
+        version: 2,
+        noteCount: 100,
+        byAdmin: true,
+      });
+      expect(noteDeleteCount).toBe(1);
     } finally {
       if (prevUrl === undefined) delete process.env.SUPABASE_URL;
       else process.env.SUPABASE_URL = prevUrl;

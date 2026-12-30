@@ -18,7 +18,7 @@ import {
   toggleLocalLike,
 } from '../lib/localStore';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
-import { deleteServerChart } from './apiClient';
+import { deleteServerChart, updateServerChart } from './apiClient';
 import {
   calculateAccuracy,
   calculateGrade,
@@ -191,25 +191,56 @@ export async function updatePublishedChartMetadata(
     ? resolveThumbnailUrl(patch.thumbnailUrl) || patch.thumbnailUrl
     : undefined;
 
-  const updateBody: Record<string, unknown> = {
-    title: patch.title.trim(),
-    description: patch.description.trim(),
-    difficulty: patch.difficulty,
-    level_rating: Math.max(1, Math.min(20, Math.round(patch.levelRating || 5))),
-    visibility: patch.visibility,
-    tags: patch.tags,
-    updated_at: new Date().toISOString(),
-  };
-  if (patch.keyCount) updateBody.key_count = patch.keyCount;
-  if (normalizedThumb !== undefined) updateBody.thumbnail_url = normalizedThumb || null;
+  // Primary path: server-verified JWT + owner/admin check (immune to PostgREST RLS recursion on public.charts)
+  const token = await supabase.auth.getSession().then((r) => r.data.session?.access_token ?? null);
+  let updatedViaServer = false;
+  if (token) {
+    try {
+      await updateServerChart(
+        chartId,
+        {
+          title: patch.title.trim(),
+          description: patch.description.trim(),
+          difficulty: patch.difficulty,
+          levelRating: Math.max(1, Math.min(20, Math.round(patch.levelRating || 5))),
+          keyCount: patch.keyCount,
+          visibility: patch.visibility,
+          thumbnailUrl: normalizedThumb !== undefined ? normalizedThumb || null : undefined,
+          tags: patch.tags,
+        },
+        token
+      );
+      updatedViaServer = true;
+    } catch (err) {
+      const status = (err as { status?: number })?.status;
+      const code = (err as { code?: string })?.code;
+      if (status && status !== 503 && status !== 404 && code !== 'SUPABASE_SERVER_UNCONFIGURED') {
+        throw err;
+      }
+    }
+  }
 
-  const { error } = await supabase
-    .from('charts')
-    .update(updateBody)
-    .eq('id', chartId)
-    .eq('creator_id', userId);
+  if (!updatedViaServer) {
+    const updateBody: Record<string, unknown> = {
+      title: patch.title.trim(),
+      description: patch.description.trim(),
+      difficulty: patch.difficulty,
+      level_rating: Math.max(1, Math.min(20, Math.round(patch.levelRating || 5))),
+      visibility: patch.visibility,
+      tags: patch.tags,
+      updated_at: new Date().toISOString(),
+    };
+    if (patch.keyCount) updateBody.key_count = patch.keyCount;
+    if (normalizedThumb !== undefined) updateBody.thumbnail_url = normalizedThumb || null;
 
-  if (error) throw new Error(`게시물 정보 수정 실패: ${error.message}`);
+    const { error } = await supabase
+      .from('charts')
+      .update(updateBody)
+      .eq('id', chartId)
+      .eq('creator_id', userId);
+
+    if (error) throw new Error(`게시물 정보 수정 실패: ${error.message}`);
+  }
 
   const refreshed = await fetchChartWithNotes(chartId);
   if (!refreshed) throw new Error('수정된 게시물을 다시 불러오지 못했습니다.');
@@ -263,53 +294,92 @@ export async function publishChartToSupabase(
 
   // Update existing published UUID chart with version snapshot
   if (UUID_RE.test(chart.id)) {
-    const nextVersion = (chart.version || 1) + 1;
-    const { error: uErr } = await supabase
-      .from('charts')
-      .update({
-        title: chart.title,
-        description: chart.description,
-        difficulty: chart.difficulty,
-        level_rating: chart.levelRating,
-        key_count: chart.keyCount,
-        bpm: chart.bpm,
-        start_time_sec: chart.startTimeSec,
-        end_time_sec: chart.endTimeSec,
-        visibility: chart.visibility,
-        thumbnail_url: normalizedThumbnail,
-        youtube_url: chart.youtubeUrl ?? null,
-        youtube_id: chart.youtubeId ?? null,
-        tags: chart.tags,
-        note_count: chart.notes.length,
-        version: nextVersion,
-        updated_at: new Date().toISOString(),
-      })
-      .eq('id', chart.id)
-      .eq('creator_id', userId);
-    if (uErr) throw new Error(`맵 수정 실패: ${uErr.message}`);
+    const token = await supabase.auth.getSession().then((r) => r.data.session?.access_token ?? null);
+    let updatedViaServer = false;
 
-    await supabase.from('chart_notes').delete().eq('chart_id', chart.id);
-    if (chart.notes.length > 0) {
-      const notePayload = chart.notes.map((n) => ({
-        chart_id: chart.id,
-        lane: n.lane,
-        time_ms: Math.round(n.timeMs),
-        duration_ms: Math.round(n.durationMs),
-        note_type: n.type,
-        accent: Boolean(n.accent),
-      }));
-      const { error: nErr } = await supabase.from('chart_notes').insert(notePayload);
-      if (nErr) throw new Error(`노트 저장 실패: ${nErr.message}`);
+    // Primary path: server-verified PATCH /api/charts/:id (bypasses recursive RLS WITH CHECK safely)
+    if (token) {
+      try {
+        await updateServerChart(
+          chart.id,
+          {
+            title: chart.title,
+            description: chart.description,
+            difficulty: chart.difficulty,
+            levelRating: chart.levelRating,
+            keyCount: chart.keyCount,
+            bpm: chart.bpm,
+            startTimeSec: chart.startTimeSec,
+            endTimeSec: chart.endTimeSec,
+            visibility: chart.visibility,
+            thumbnailUrl: normalizedThumbnail,
+            youtubeUrl: chart.youtubeUrl ?? null,
+            youtubeId: chart.youtubeId ?? null,
+            tags: chart.tags,
+            notes: chart.notes,
+            versionSummary,
+          },
+          token
+        );
+        updatedViaServer = true;
+      } catch (err) {
+        const status = (err as { status?: number })?.status;
+        const code = (err as { code?: string })?.code;
+        if (status && status !== 503 && status !== 404 && code !== 'SUPABASE_SERVER_UNCONFIGURED') {
+          throw err;
+        }
+      }
     }
 
-    await supabase.from('chart_versions').insert({
-      chart_id: chart.id,
-      version: nextVersion,
-      summary: versionSummary,
-      notes_snapshot: chart.notes,
-      note_count: chart.notes.length,
-      created_by: userId,
-    });
+    if (!updatedViaServer) {
+      const nextVersion = (chart.version || 1) + 1;
+      const { error: uErr } = await supabase
+        .from('charts')
+        .update({
+          title: chart.title,
+          description: chart.description,
+          difficulty: chart.difficulty,
+          level_rating: chart.levelRating,
+          key_count: chart.keyCount,
+          bpm: chart.bpm,
+          start_time_sec: chart.startTimeSec,
+          end_time_sec: chart.endTimeSec,
+          visibility: chart.visibility,
+          thumbnail_url: normalizedThumbnail,
+          youtube_url: chart.youtubeUrl ?? null,
+          youtube_id: chart.youtubeId ?? null,
+          tags: chart.tags,
+          note_count: chart.notes.length,
+          version: nextVersion,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', chart.id)
+        .eq('creator_id', userId);
+      if (uErr) throw new Error(`맵 수정 실패: ${uErr.message}`);
+
+      await supabase.from('chart_notes').delete().eq('chart_id', chart.id);
+      if (chart.notes.length > 0) {
+        const notePayload = chart.notes.map((n) => ({
+          chart_id: chart.id,
+          lane: n.lane,
+          time_ms: Math.round(n.timeMs),
+          duration_ms: Math.round(n.durationMs),
+          note_type: n.type,
+          accent: Boolean(n.accent),
+        }));
+        const { error: nErr } = await supabase.from('chart_notes').insert(notePayload);
+        if (nErr) throw new Error(`노트 저장 실패: ${nErr.message}`);
+      }
+
+      await supabase.from('chart_versions').insert({
+        chart_id: chart.id,
+        version: nextVersion,
+        summary: versionSummary,
+        notes_snapshot: chart.notes,
+        note_count: chart.notes.length,
+        created_by: userId,
+      });
+    }
 
     const refreshed = await fetchChartWithNotes(chart.id);
     if (!refreshed) throw new Error('수정된 맵을 다시 불러오지 못했습니다.');

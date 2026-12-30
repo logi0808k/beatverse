@@ -24,7 +24,7 @@ import {
   uploadAuthenticatedAvatar,
   verifySupabaseUserFromRequest,
 } from './profileService.js';
-import { deleteChartAuthorized } from './chartService.js';
+import { deleteChartAuthorized, updateChartAuthorized } from './chartService.js';
 import {
   acknowledgeOwnWarning,
   adminForceDeleteComment,
@@ -344,6 +344,17 @@ app.patch('/api/profile/me', async (req, res, next) => {
 app.post('/api/profile/avatar', async (req, res, next) => {
   try {
     const result = await uploadAuthenticatedAvatar(req, req.body);
+    return res.json(result);
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Server-verified chart update (ONLY chart owner OR verified admin may edit; avoids PostgREST RLS recursion)
+app.patch('/api/charts/:id', async (req, res, next) => {
+  try {
+    const result = await updateChartAuthorized(req, req.params.id, req.body);
+    invalidateSearchCatalogCache();
     return res.json(result);
   } catch (err) {
     next(err);

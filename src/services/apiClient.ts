@@ -489,6 +489,65 @@ export async function uploadServerProfileAvatar(
   return data as { avatarUrl: string; profile: RawProfileRow };
 }
 
+export interface ServerChartUpdatePayload {
+  title?: string;
+  description?: string;
+  difficulty?: 'easy' | 'normal' | 'hard' | 'expert';
+  levelRating?: number;
+  keyCount?: 4 | 6 | 7 | 8;
+  bpm?: number;
+  startTimeSec?: number;
+  endTimeSec?: number;
+  visibility?: 'public' | 'unlisted' | 'private';
+  thumbnailUrl?: string | null;
+  youtubeUrl?: string | null;
+  youtubeId?: string | null;
+  tags?: string[];
+  notes?: Array<{
+    id?: string;
+    lane: number;
+    timeMs: number;
+    durationMs: number;
+    type: 'tap' | 'hold';
+    accent?: boolean;
+  }>;
+  versionSummary?: string;
+}
+
+export async function updateServerChart(
+  chartId: string,
+  payload: ServerChartUpdatePayload,
+  accessToken: string
+): Promise<{ updated: boolean; chartId: string; version: number; noteCount: number; byAdmin: boolean }> {
+  const res = await fetchWithTimeout(
+    `${API_BASE}/api/charts/${encodeURIComponent(chartId)}`,
+    {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${accessToken}`,
+      },
+      body: JSON.stringify(payload),
+    },
+    30000
+  );
+  const data = await res.json().catch(() => null);
+  if (!res.ok) {
+    throw buildFriendlyApiError(
+      res.status,
+      data,
+      '맵 수정 중 오류가 발생했습니다. 제작자 본인 또는 관리자 권한을 확인해 주세요.'
+    );
+  }
+  return data as {
+    updated: boolean;
+    chartId: string;
+    version: number;
+    noteCount: number;
+    byAdmin: boolean;
+  };
+}
+
 export async function deleteServerChart(
   chartId: string,
   accessToken: string
