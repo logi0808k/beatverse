@@ -19,6 +19,7 @@ import { useSettings } from '../../contexts/SettingsContext';
 import { useToast } from '../../contexts/ToastContext';
 import { ACHIEVEMENTS } from '../../lib/achievements';
 import { computePostPlayOffsetSuggestion } from '../../lib/calibration';
+import { useDeviceMode } from '../../lib/device';
 import { loadDismissedChartIds } from '../../lib/localStore';
 import { getLevelStateFromTotalXp } from '../../lib/progression';
 import { getPostPlayRecommendations } from '../../lib/recommendations';
@@ -50,6 +51,7 @@ export function ResultView({
   const { settings, updateSettings, persistToRemote } = useSettings();
   const { user } = useAuth();
   const { pushToast } = useToast();
+  const { isMobileUi } = useDeviceMode();
   const [displayScore, setDisplayScore] = useState(0);
   const [displayAcc, setDisplayAcc] = useState(0);
   const [offsetApplied, setOffsetApplied] = useState(false);
@@ -145,7 +147,11 @@ export function ResultView({
 
   return (
     <div
-      className="fixed inset-0 z-50 h-[100dvh] overflow-y-auto px-3 py-5 pb-[max(2rem,env(safe-area-inset-bottom))] backdrop-blur-xl sm:px-4 sm:py-8"
+      className={
+        isMobileUi
+          ? 'fixed inset-0 z-50 h-[100dvh] overflow-y-auto px-3 py-5 pb-[max(2rem,env(safe-area-inset-bottom))] backdrop-blur-xl'
+          : 'fixed inset-0 z-50 overflow-y-auto px-4 py-8 backdrop-blur-xl'
+      }
       style={{
         background: isStageOut
           ? 'radial-gradient(ellipse at top, rgba(255, 24, 68, 0.24) 0%, rgba(11, 11, 18, 0.97) 58%)'

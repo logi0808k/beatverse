@@ -9,6 +9,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { formatKeyCode } from '../../data/keyLayouts';
+import { useDeviceMode } from '../../lib/device';
 import { snapTimeMs } from '../../lib/studioEditor';
 import { formatTimeMs, uid } from '../../lib/utils';
 import type { ChartNote, KeyCount } from '../../types/game';
@@ -107,6 +108,7 @@ export function TimelineCanvas({
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const minimapRef = useRef<HTMLCanvasElement | null>(null);
+  const { isMobileUi } = useDeviceMode();
 
   const [dragHold, setDragHold] = useState<{
     lane: number;
@@ -886,7 +888,9 @@ export function TimelineCanvas({
       <div
         ref={scrollRef}
         onScroll={() => setScrollTick((t) => (t + 1) % 10000)}
-        className="relative h-[360px] flex-1 overflow-auto rounded-2xl border border-white/[0.08] bg-[#06080E] shadow-inner sm:h-[470px] 2xl:h-[560px]"
+        className={`relative flex-1 overflow-auto rounded-2xl border border-white/[0.08] bg-[#06080E] shadow-inner ${
+          isMobileUi ? 'h-[360px]' : 'h-[470px] 2xl:h-[560px]'
+        }`}
       >
         <div className="flex min-w-full justify-center">
           <canvas
@@ -905,18 +909,20 @@ export function TimelineCanvas({
         </div>
       </div>
 
-      {/* Song Overview Minimap Strip (Click/Drag to Jump Instantly) */}
-      <div className="hidden w-7 shrink-0 overflow-hidden rounded-xl border border-white/[0.08] bg-[#080B13] sm:block">
-        <canvas
-          ref={minimapRef}
-          title="곡 전체 미니맵 (클릭하여 이동)"
-          onMouseDown={handleMinimapInteract}
-          onMouseMove={(e) => {
-            if (e.buttons === 1) handleMinimapInteract(e);
-          }}
-          className="h-[470px] w-7 cursor-pointer 2xl:h-[560px]"
-        />
-      </div>
+      {/* Song Overview Minimap Strip (Desktop PC only) */}
+      {!isMobileUi && (
+        <div className="w-7 shrink-0 overflow-hidden rounded-xl border border-white/[0.08] bg-[#080B13]">
+          <canvas
+            ref={minimapRef}
+            title="곡 전체 미니맵 (클릭하여 이동)"
+            onMouseDown={handleMinimapInteract}
+            onMouseMove={(e) => {
+              if (e.buttons === 1) handleMinimapInteract(e);
+            }}
+            className="h-[470px] w-7 cursor-pointer 2xl:h-[560px]"
+          />
+        </div>
+      )}
 
       {/* Right-Click Context Menu (Rhythm Plus V2 style) */}
       {contextMenu && (

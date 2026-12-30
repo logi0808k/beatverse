@@ -50,6 +50,7 @@ import { useToast } from '../contexts/ToastContext';
 import { DIFFICULTY_META, KEY_COUNT_OPTIONS } from '../data/keyLayouts';
 import { analyzeAudioFile } from '../lib/audioAnalyzer';
 import { BeatverseAudioEngine, sharedAudioEngine, unlockGlobalMobileAudio } from '../lib/audioSynth';
+import { useDeviceMode } from '../lib/device';
 import { validateAndRepairChart } from '../lib/chartValidator';
 import { deleteDraftChart, loadDraftCharts, saveDraftChart } from '../lib/localStore';
 import { SPRING_CHEWY, SPRING_SNAPPY } from '../lib/motion';
@@ -140,6 +141,7 @@ export function StudioPage({
   const { user, profile } = useAuth();
   const { settings } = useSettings();
   const { pushToast } = useToast();
+  const { isMobileUi } = useDeviceMode();
   const {
     generating: aiGenerating,
     genProgress: aiGenProgress,
@@ -1200,7 +1202,14 @@ export function StudioPage({
             <span className="text-sm font-extrabold tracking-tight text-white">스튜디오</span>
           </div>
 
-          <div className="no-scrollbar flex max-w-full items-center gap-1 overflow-x-auto rounded-full border border-white/10 bg-black/40 p-1">
+          <div
+            className={cn(
+              'items-center gap-1 rounded-full border border-white/10 bg-black/40 p-1',
+              isMobileUi
+                ? 'no-scrollbar flex max-w-full overflow-x-auto'
+                : 'inline-flex flex-wrap'
+            )}
+          >
             {(
               [
                 { id: 'manage', label: '내 작품', icon: Layers },

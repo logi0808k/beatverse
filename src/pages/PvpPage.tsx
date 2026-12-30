@@ -28,6 +28,7 @@ import { useSettings } from '../contexts/SettingsContext';
 import { useToast } from '../contexts/ToastContext';
 import { KEY_COUNT_OPTIONS } from '../data/keyLayouts';
 import { sharedAudioEngine, unlockGlobalMobileAudio } from '../lib/audioSynth';
+import { useDeviceMode } from '../lib/device';
 import {
   AI_RIVAL_PRESETS,
   DJ_TITLES,
@@ -177,6 +178,7 @@ export function PvpPage({
   const { profile, user } = useAuth();
   const { settings } = useSettings();
   const { pushToast } = useToast();
+  const { isMobileUi } = useDeviceMode();
 
   const pvpEligibleCharts = useMemo(
     () => charts.filter((c) => !c.id.startsWith('draft_')),
@@ -949,7 +951,13 @@ export function PvpPage({
           </div>
 
           {/* Arena Mode Tabs */}
-          <div className="no-scrollbar mt-4 flex max-w-full items-center gap-1.5 overflow-x-auto rounded-xl border border-white/10 bg-black/35 p-1 sm:mt-5 sm:inline-flex sm:self-start">
+          <div
+            className={
+              isMobileUi
+                ? 'no-scrollbar mt-4 flex max-w-full items-center gap-1.5 overflow-x-auto rounded-xl border border-white/10 bg-black/35 p-1'
+                : 'mt-5 inline-flex flex-wrap gap-1.5 self-start rounded-xl border border-white/10 bg-black/35 p-1'
+            }
+          >
             {(
               [
                 { id: 'open', label: '오픈 대기실', icon: Users },

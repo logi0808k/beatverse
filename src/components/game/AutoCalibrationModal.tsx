@@ -23,6 +23,7 @@ import {
   type AutoCalibrationResult,
 } from '../../lib/calibration';
 import type { JudgementType } from '../../types/game';
+import { useDeviceMode } from '../../lib/device';
 import { Button } from '../ui/Button';
 import { Modal } from '../ui/Modal';
 
@@ -80,6 +81,7 @@ export function AutoCalibrationModal({
   const { settings, updateSettings, persistToRemote } = useSettings();
   const { user } = useAuth();
   const { pushToast } = useToast();
+  const { isMobileUi } = useDeviceMode();
 
   const [mode, setMode] = useState<'quick' | 'two_step'>('quick');
   const [stage, setStage] = useState<WizardStage>('intro');
@@ -678,16 +680,18 @@ export function AutoCalibrationModal({
             </div>
             <div className="relative overflow-hidden rounded-2xl border border-[var(--bv-border-strong)] bg-[#090910]">
               <canvas ref={canvasRef} className="block h-[200px] w-full" />
-              <button
-                type="button"
-                onPointerDown={(e) => {
-                  e.preventDefault();
-                  handleTapInput('TAP');
-                }}
-                className=" absolute bottom-2.5 right-2.5 rounded-lg border border-white/15 bg-black/65 px-2.5 py-1 text-[10px] font-bold text-white/80 sm:hidden"
-              >
-                터치 테스트
-              </button>
+              {isMobileUi && (
+                <button
+                  type="button"
+                  onPointerDown={(e) => {
+                    e.preventDefault();
+                    handleTapInput('TAP');
+                  }}
+                  className="absolute bottom-2.5 right-2.5 rounded-lg border border-white/15 bg-black/65 px-2.5 py-1 text-[10px] font-bold text-white/80"
+                >
+                  터치 테스트
+                </button>
+              )}
             </div>
           </div>
 

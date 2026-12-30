@@ -7,9 +7,11 @@ import { SettingsProvider } from './contexts/SettingsContext';
 import { ToastProvider } from './contexts/ToastContext';
 import { ErrorBoundary } from './components/ui/ErrorBoundary';
 import { installGlobalAudioUnlockListeners } from './lib/audioSynth';
+import { syncDocumentDeviceAttr } from './lib/device';
 import App from './App';
 import './styles/index.css';
 
+syncDocumentDeviceAttr();
 installGlobalAudioUnlockListeners();
 
 createRoot(document.getElementById('root')!).render(

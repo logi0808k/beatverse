@@ -29,6 +29,7 @@ import { useAiGeneration } from '../../contexts/AiGenerationContext';
 import { useAuth } from '../../contexts/AuthContext';
 import { useSettings } from '../../contexts/SettingsContext';
 import { sharedAudioEngine } from '../../lib/audioSynth';
+import { useDeviceMode } from '../../lib/device';
 import { SPRING_CHEWY, SPRING_SNAPPY } from '../../lib/motion';
 import { getPlateById, getTierByLp } from '../../lib/pvpLadder';
 import { acknowledgeOwnWarningApi, fetchOwnModerationNotice } from '../../services/apiClient';
@@ -111,6 +112,7 @@ export function AppShell({
 
   const { profile, user, session, isConfigured, setAuthModalOpen } = useAuth();
   const { settings, updateSettings } = useSettings();
+  const { isMobileUi } = useDeviceMode();
   const {
     generating: aiGenerating,
     genProgress: aiGenProgress,
@@ -220,10 +222,15 @@ export function AppShell({
       {/* Dynamic Living Aurora & Selected Song Album-Art Backdrop */}
       <AmbientBackdrop activeChart={ambientChart} />
 
-      {/* Sleek Translucent Game Launcher Top Bar (Rhythm Plus V2 x DJMAX V) */}
+      {/* Top Bar: Dedicated Desktop Launcher Bar vs Compact Mobile Header */}
       <header className="sticky top-0 z-40 border-b border-white/[0.07] bg-[#080B13]/72 backdrop-blur-2xl">
-        <div className="mx-auto flex h-14 max-w-[1440px] items-center justify-between gap-2 px-3 sm:px-6 md:h-16 md:gap-3">
-          {/* Left: Brand Logo + 5 Primary Launcher Hubs */}
+        <div
+          className={cn(
+            'mx-auto flex max-w-[1440px] items-center justify-between',
+            isMobileUi ? 'h-14 gap-2 px-3' : 'h-16 gap-3 px-6'
+          )}
+        >
+          {/* Left: Brand Logo + Desktop Primary Launcher Hubs */}
           <div className="flex items-center gap-4 lg:gap-7">
             <motion.button
               type="button"
@@ -240,13 +247,16 @@ export function AppShell({
                   <span className="bv-eq-bar-3 h-2 w-[2px] rounded-full bg-white/80" />
                 </div>
               </div>
-              <span className="hidden font-display text-sm font-black tracking-wider text-white sm:inline">
-                BEATVERSE
-              </span>
+              {!isMobileUi && (
+                <span className="font-display text-sm font-black tracking-wider text-white">
+                  BEATVERSE
+                </span>
+              )}
             </motion.button>
 
-            {/* 5 Clean Primary Launcher Pills */}
-            <nav className="hidden items-center gap-1 md:flex" aria-label="메인 런처 메뉴">
+            {/* Desktop PC-ONLY Primary Launcher Pills */}
+            {!isMobileUi && (
+              <nav className="flex items-center gap-1" aria-label="메인 런처 메뉴">
               {PRIMARY_HUBS.map((hub) => {
                 const Icon = hub.icon;
                 const isActive = activeHub === hub.id;
@@ -300,7 +310,8 @@ export function AppShell({
                   <span className="relative z-10">Admin</span>
                 </motion.button>
               )}
-            </nav>
+              </nav>
+            )}
           </div>
 
           {/* Right: Launcher Utility Icon Dock + DJMAX Player Plate Pill */}
@@ -400,7 +411,10 @@ export function AppShell({
                   animate={{ opacity: 1, y: 0, scale: 1 }}
                   exit={{ opacity: 0, y: 6, scale: 0.95 }}
                   transition={SPRING_CHEWY}
-                  className="absolute right-0 top-12 z-50 w-[min(16rem,calc(100vw-1.5rem))] space-y-3 rounded-2xl border border-white/18 bg-[#0E1526] p-4 text-xs shadow-[0_24px_60px_rgba(0,0,0,0.9)] sm:right-14"
+                  className={cn(
+                    'absolute top-12 z-50 space-y-3 rounded-2xl border border-white/18 bg-[#0E1526] p-4 text-xs shadow-[0_24px_60px_rgba(0,0,0,0.9)]',
+                    isMobileUi ? 'right-0 w-[min(16rem,calc(100vw-1.5rem))]' : 'right-14 w-64'
+                  )}
                 >
                   <div className="flex items-center justify-between font-bold text-white">
                     <span>사운드 믹서</span>
@@ -713,12 +727,22 @@ export function AppShell({
       )}
 
       {/* Main Content Container */}
-      <main className="relative z-10 mx-auto w-full max-w-[1440px] flex-1 px-4 py-6 pb-24 sm:px-6 sm:py-7 md:pb-12">
+      <main
+        className={cn(
+          'relative z-10 mx-auto w-full max-w-[1440px] flex-1',
+          isMobileUi ? 'px-3.5 py-5 pb-24' : 'px-6 py-7 pb-12'
+        )}
+      >
         {children}
       </main>
 
       {/* Minimal Launcher Footer */}
-      <footer className="relative z-10 border-t border-white/[0.06] py-5 pb-28 text-center text-[11px] text-[var(--bv-text-subtle)] md:pb-6">
+      <footer
+        className={cn(
+          'relative z-10 border-t border-white/[0.06] py-5 text-center text-[11px] text-[var(--bv-text-subtle)]',
+          isMobileUi ? 'pb-28' : 'pb-6'
+        )}
+      >
         <div className="mx-auto flex max-w-[1440px] flex-col items-center justify-between gap-2 px-6 sm:flex-row">
           <div className="flex items-center gap-2">
             <span className="font-display font-bold tracking-wider text-white/70">BEATVERSE</span>
@@ -777,45 +801,50 @@ export function AppShell({
           transition={SPRING_SNAPPY}
           onClick={onOpenBugReport}
           aria-label="버그 제보 열기"
-          className="fixed bottom-[4.6rem] right-3.5 z-30 inline-flex items-center gap-1.5 rounded-full border border-white/12 bg-[#11151E]/90 px-3 py-1.5 text-[11px] font-medium text-white/70 shadow-lg backdrop-blur-xl transition hover:border-white/25 hover:text-white md:bottom-5 md:right-5 md:z-40"
+          className={cn(
+            'fixed inline-flex items-center gap-1.5 rounded-full border border-white/12 bg-[#11151E]/90 px-3 py-1.5 text-[11px] font-medium text-white/70 shadow-lg backdrop-blur-xl transition hover:border-white/25 hover:text-white',
+            isMobileUi ? 'bottom-[4.6rem] right-3.5 z-30' : 'bottom-5 right-5 z-40'
+          )}
         >
           <Bug className="h-3.5 w-3.5 text-white/60" />
-          <span className="hidden sm:inline">버그 제보</span>
+          {!isMobileUi && <span>버그 제보</span>}
         </motion.button>
       )}
 
-      {/* Mobile Bottom Navigation Bar (5 Primary Hubs with sliding spring indicator) */}
-      <nav
-        aria-label="모바일 하단 메뉴"
-        className="bv-glass fixed inset-x-0 bottom-0 z-40 grid grid-cols-5 border-t border-white/10 px-1.5 py-1.5 pb-[max(0.4rem,env(safe-area-inset-bottom))] md:hidden"
-      >
-        {PRIMARY_HUBS.map((hub) => {
-          const Icon = hub.icon;
-          const isActive = activeHub === hub.id;
-          return (
-            <motion.button
-              key={hub.id}
-              type="button"
-              whileTap={{ scale: 0.9 }}
-              onClick={() => handleNavClick(hub.targetRoute)}
-              className={cn(
-                'relative flex flex-col items-center justify-center gap-0.5 rounded-xl py-1 text-[10px] font-bold transition',
-                isActive ? 'text-white' : 'text-white/55'
-              )}
-            >
-              {isActive && (
-                <motion.span
-                  layoutId="mobile-bottom-hub-pill"
-                  transition={SPRING_CHEWY}
-                  className="absolute inset-x-1.5 inset-y-0.5 rounded-xl bg-white/12"
-                />
-              )}
-              <Icon className={cn('relative z-10 h-4 w-4', isActive && 'text-[var(--bv-primary)]')} />
-              <span className="relative z-10 truncate">{hub.label}</span>
-            </motion.button>
-          );
-        })}
-      </nav>
+      {/* Mobile-ONLY Bottom Navigation Bar (NEVER rendered on Desktop PC) */}
+      {isMobileUi && (
+        <nav
+          aria-label="모바일 하단 메뉴"
+          className="bv-glass fixed inset-x-0 bottom-0 z-40 grid grid-cols-5 border-t border-white/10 px-1.5 py-1.5 pb-[max(0.4rem,env(safe-area-inset-bottom))]"
+        >
+          {PRIMARY_HUBS.map((hub) => {
+            const Icon = hub.icon;
+            const isActive = activeHub === hub.id;
+            return (
+              <motion.button
+                key={hub.id}
+                type="button"
+                whileTap={{ scale: 0.9 }}
+                onClick={() => handleNavClick(hub.targetRoute)}
+                className={cn(
+                  'relative flex flex-col items-center justify-center gap-0.5 rounded-xl py-1 text-[10px] font-bold transition',
+                  isActive ? 'text-white' : 'text-white/55'
+                )}
+              >
+                {isActive && (
+                  <motion.span
+                    layoutId="mobile-bottom-hub-pill"
+                    transition={SPRING_CHEWY}
+                    className="absolute inset-x-1.5 inset-y-0.5 rounded-xl bg-white/12"
+                  />
+                )}
+                <Icon className={cn('relative z-10 h-4 w-4', isActive && 'text-[var(--bv-primary)]')} />
+                <span className="relative z-10 truncate">{hub.label}</span>
+              </motion.button>
+            );
+          })}
+        </nav>
+      )}
     </div>
   );
 }

@@ -99,13 +99,22 @@
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     overflow-x: hidden;
-    overscroll-behavior-y: none;
   }
 
   button,
   a {
     cursor: pointer;
     -webkit-tap-highlight-color: transparent;
+  }
+
+  /* Mobile-only touch behavior (never alters native Desktop PC scrolling/clicking) */
+  [data-device="mobile"],
+  [data-device="mobile"] body {
+    overscroll-behavior-y: none;
+  }
+
+  [data-device="mobile"] button,
+  [data-device="mobile"] a {
     touch-action: manipulation;
   }
 

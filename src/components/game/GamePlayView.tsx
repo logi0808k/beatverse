@@ -48,6 +48,7 @@ import {
   sharedAudioEngine,
   unlockGlobalMobileAudio,
 } from '../../lib/audioSynth';
+import { useDeviceMode } from '../../lib/device';
 import { applyLaneEffector, getEffectiveJudgementWindows } from '../../lib/effectors';
 import { computeHighwayGeometry, RhythmEngine } from '../../engine/RhythmEngine';
 import {
@@ -139,6 +140,9 @@ export function GamePlayView({
   const ytBufferTimerRef = useRef<number | null>(null);
   const audioWatchdogTimerRef = useRef<number | null>(null);
 
+  // Strict PC (desktop) vs Mobile UI mode separation
+  const { isMobileUi } = useDeviceMode();
+
   // Mobile multi-touch lane tracking (pointerId -> laneIdx) + per-lane press refcount
   const activePointersRef = useRef<Map<number, number>>(new Map());
   const laneTouchCountsRef = useRef<number[]>([]);
@@ -147,14 +151,6 @@ export function GamePlayView({
     w: typeof window !== 'undefined' ? window.innerWidth : 1280,
     h: typeof window !== 'undefined' ? window.innerHeight : 720,
   }));
-  const [isTouchLayout, setIsTouchLayout] = useState(() => {
-    if (typeof window === 'undefined') return false;
-    return (
-      window.matchMedia?.('(pointer: coarse)').matches ||
-      navigator.maxTouchPoints > 0 ||
-      window.innerWidth < 768
-    );
-  });
 
   // Mobile autoplay rescue state (covers iOS Safari / Android Chrome / PvP async start)
   const [audioBlockedRescue, setAudioBlockedRescue] = useState(false);
@@ -165,13 +161,6 @@ export function GamePlayView({
   useEffect(() => {
     const onResize = () => {
       setViewportSize({ w: window.innerWidth, h: window.innerHeight });
-      setIsTouchLayout(
-        Boolean(
-          window.matchMedia?.('(pointer: coarse)').matches ||
-            navigator.maxTouchPoints > 0 ||
-            window.innerWidth < 768
-        )
-      );
     };
     window.addEventListener('resize', onResize);
     return () => window.removeEventListener('resize', onResize);
@@ -1220,9 +1209,7 @@ export function GamePlayView({
 
   const handleTouchSurfacePointerDown = useCallback(
     (e: ReactPointerEvent<HTMLDivElement>) => {
-      if (!started || paused || autoPlayMode) return;
-      // Only handle touch/pen OR narrow mobile layout taps (avoid interfering with desktop mouse clicks)
-      if (e.pointerType === 'mouse' && !isTouchLayout) return;
+      if (!isMobileUi || !started || paused || autoPlayMode) return;
       e.preventDefault();
 
       // Auto-rescue blocked mobile audio on the very first lane tap!
@@ -1261,7 +1248,7 @@ export function GamePlayView({
       autoPlayMode,
       chart.keyCount,
       handleRescueMobileAudio,
-      isTouchLayout,
+      isMobileUi,
       paused,
       started,
       syncActiveTouchLaneState,
@@ -1284,7 +1271,11 @@ export function GamePlayView({
   );
 
   return (
-    <div className="fixed inset-0 z-50 h-[100dvh] overflow-hidden bg-[#08080F] select-none touch-none overscroll-none">
+    <div
+      className={`fixed inset-0 z-50 overflow-hidden bg-[#08080F] select-none ${
+        isMobileUi ? 'h-[100dvh] touch-none overscroll-none' : ''
+      }`}
+    >
       {/* Layer 0: Background Video / Cover Backdrop */}
       {hasYouTube && resolvedYoutubeId ? (
         <YouTubeBackground
@@ -1372,8 +1363,8 @@ export function GamePlayView({
       <div className="absolute inset-0 z-10 overflow-hidden">
         <canvas ref={canvasRef} className="block h-full w-full" />
 
-        {/* Pixel-accurate multi-touch surface (active on phones, landscape phones, and tablets) */}
-        {started && !paused && !autoPlayMode && (
+        {/* Mobile-ONLY Multi-Touch Surface & Pixel-Aligned Touch Pads (NEVER rendered on Desktop PC) */}
+        {isMobileUi && started && !paused && !autoPlayMode && (
           <div
             data-testid="mobile-touch-surface"
             aria-label="모바일 멀티터치 노트 입력 영역"
@@ -1384,49 +1375,50 @@ export function GamePlayView({
             onContextMenu={(e) => e.preventDefault()}
             className="absolute inset-x-0 bottom-0 top-[20%] z-20 touch-none select-none"
           >
-            {/* Subtle pixel-aligned tactile key indicators on touch devices */}
-            {isTouchLayout && (
-              <div
-                className="pointer-events-none absolute bottom-0 flex pb-[env(safe-area-inset-bottom)]"
-                style={{
-                  left: `${highwayGeom.boardX}px`,
-                  width: `${highwayGeom.boardWidth}px`,
-                  height: '18%',
-                }}
-              >
-                {Array.from({ length: chart.keyCount }).map((_, idx) => {
-                  const active = activeTouchLanes.includes(idx);
-                  return (
-                    <div
-                      key={idx}
-                      className={`flex flex-1 flex-col items-center justify-end border-t border-white/10 pb-2 transition-colors duration-75 ${
-                        idx > 0 ? 'border-l border-white/[0.06]' : ''
-                      } ${active ? 'bg-white/16' : 'bg-white/[0.02]'}`}
-                    >
-                      <span
-                        className={`h-1.5 w-7 rounded-full transition-all duration-75 ${
-                          active ? 'scale-x-110 bg-[#00E5FF] shadow-[0_0_12px_#00E5FF]' : 'bg-white/25'
-                        }`}
-                      />
-                    </div>
-                  );
-                })}
-              </div>
-            )}
+            <div
+              className="pointer-events-none absolute bottom-0 flex pb-[env(safe-area-inset-bottom)]"
+              style={{
+                left: `${highwayGeom.boardX}px`,
+                width: `${highwayGeom.boardWidth}px`,
+                height: '18%',
+              }}
+            >
+              {Array.from({ length: chart.keyCount }).map((_, idx) => {
+                const active = activeTouchLanes.includes(idx);
+                return (
+                  <div
+                    key={idx}
+                    className={`flex flex-1 flex-col items-center justify-end border-t border-white/10 pb-2 transition-colors duration-75 ${
+                      idx > 0 ? 'border-l border-white/[0.06]' : ''
+                    } ${active ? 'bg-white/16' : 'bg-white/[0.02]'}`}
+                  >
+                    <span
+                      className={`h-1.5 w-7 rounded-full transition-all duration-75 ${
+                        active ? 'scale-x-110 bg-[#00E5FF] shadow-[0_0_12px_#00E5FF]' : 'bg-white/25'
+                      }`}
+                    />
+                  </div>
+                );
+              })}
+            </div>
           </div>
         )}
       </div>
 
-      {/* Mobile Audio Autoplay One-Tap Rescue Banner (covers strict iOS/Android & async PvP start) */}
+      {/* Autoplay One-Tap/Click Audio Rescue Banner */}
       {audioBlockedRescue && started && !paused && countdown === null && (
-        <div className="pointer-events-none fixed inset-x-0 top-14 z-[45] flex justify-center px-3 sm:top-16">
+        <div
+          className={`pointer-events-none fixed inset-x-0 z-[45] flex justify-center px-3 ${
+            isMobileUi ? 'top-14' : 'top-16'
+          }`}
+        >
           <button
             type="button"
             onClick={handleRescueMobileAudio}
             className="pointer-events-auto inline-flex items-center gap-2 rounded-full border border-[#00D9FF]/65 bg-[#09121D]/92 px-4 py-2 text-xs font-extrabold text-[#00D9FF] shadow-[0_8px_28px_rgba(0,217,255,0.35)] backdrop-blur-md transition active:scale-95"
           >
             <Volume2 className="h-4 w-4 animate-pulse" />
-            터치하여 노래 켜기
+            {isMobileUi ? '터치하여 노래 켜기' : '클릭하여 노래 켜기'}
           </button>
         </div>
       )}
@@ -1543,22 +1535,42 @@ export function GamePlayView({
             const myFc = hud.counts.MISS === 0 && hud.counts.OFFBEAT === 0;
             const oppFc = pvpConfig.opponentProgress.fullComboAlive !== false;
             return (
-              <div className="pointer-events-none absolute inset-x-2.5 top-14 z-[25] mx-auto w-auto max-w-xl sm:inset-x-0 sm:top-3.5 sm:w-full sm:pl-28 sm:pr-3.5 md:px-4 lg:max-w-2xl">
-                <div className="bv-glass rounded-2xl border border-[#00D9FF]/35 px-3 py-1.5 text-xs shadow-xl sm:px-4 sm:py-2">
-                  <div className="flex items-center justify-between gap-1.5 sm:gap-2">
-                    <div className="flex min-w-0 items-center gap-1.5 sm:gap-2">
+              <div
+                className={
+                  isMobileUi
+                    ? 'pointer-events-none absolute inset-x-2.5 top-14 z-[25] mx-auto max-w-xl'
+                    : 'pointer-events-none absolute inset-x-0 top-3.5 z-[25] mx-auto w-full max-w-xl pl-28 pr-3.5 md:px-4 lg:max-w-2xl'
+                }
+              >
+                <div
+                  className={`bv-glass rounded-2xl border border-[#00D9FF]/35 text-xs shadow-xl ${
+                    isMobileUi ? 'px-3 py-1.5' : 'px-4 py-2'
+                  }`}
+                >
+                  <div className={`flex items-center justify-between ${isMobileUi ? 'gap-1.5' : 'gap-2'}`}>
+                    <div className={`flex min-w-0 items-center ${isMobileUi ? 'gap-1.5' : 'gap-2'}`}>
                       <span
-                        className={`inline-flex shrink-0 items-center gap-0.5 rounded px-1.5 py-0.5 font-display text-[9px] font-black sm:text-[10px] ${
+                        className={`inline-flex shrink-0 items-center gap-0.5 rounded px-1.5 py-0.5 font-display font-black ${
+                          isMobileUi ? 'text-[9px]' : 'text-[10px]'
+                        } ${
                           diff >= 0 ? 'bg-[#FFE066]/20 text-[#FFE066]' : 'bg-white/10 text-white/65'
                         }`}
                       >
                         {diff >= 0 && <Crown className="h-3 w-3" />}
                         {diff >= 0 ? '1ST' : '2ND'}
                       </span>
-                      <span className="max-w-[64px] truncate font-extrabold text-[#C1A3FF] sm:max-w-[130px]">
+                      <span
+                        className={`truncate font-extrabold text-[#C1A3FF] ${
+                          isMobileUi ? 'max-w-[64px]' : 'max-w-[140px]'
+                        }`}
+                      >
                         {pvpConfig.myName}
                       </span>
-                      <span className="font-display text-xs font-black text-white sm:text-sm">
+                      <span
+                        className={`font-display font-black text-white ${
+                          isMobileUi ? 'text-xs' : 'text-sm'
+                        }`}
+                      >
                         {formatNumber(myScore)}
                       </span>
                       {myFc && hud.combo >= 10 && (
@@ -1569,7 +1581,9 @@ export function GamePlayView({
                     </div>
 
                     <span
-                      className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 font-display text-[9px] font-black sm:px-2.5 sm:text-[10px] ${
+                      className={`inline-flex shrink-0 items-center gap-1 rounded-full font-display font-black ${
+                        isMobileUi ? 'px-2 py-0.5 text-[9px]' : 'px-2.5 py-0.5 text-[10px]'
+                      } ${
                         diff > 0
                           ? 'bg-[#2DE0A0]/20 text-[#2DE0A0]'
                           : diff < 0
@@ -1581,14 +1595,26 @@ export function GamePlayView({
                       {diff > 0 ? `+${formatNumber(diff)}` : diff < 0 ? formatNumber(diff) : 'EVEN'}
                     </span>
 
-                    <div className="flex min-w-0 items-center gap-1.5 text-right sm:gap-2">
+                    <div
+                      className={`flex min-w-0 items-center text-right ${
+                        isMobileUi ? 'gap-1.5' : 'gap-2'
+                      }`}
+                    >
                       {oppFc && pvpConfig.opponentProgress.combo >= 10 && (
                         <Flame className="h-3.5 w-3.5 text-[#FFE066]" />
                       )}
-                      <span className="font-display text-xs font-black text-[#00D9FF] sm:text-sm">
+                      <span
+                        className={`font-display font-black text-[#00D9FF] ${
+                          isMobileUi ? 'text-xs' : 'text-sm'
+                        }`}
+                      >
                         {formatNumber(oppScore)}
                       </span>
-                      <span className="max-w-[64px] truncate font-extrabold text-white/95 sm:max-w-[130px]">
+                      <span
+                        className={`truncate font-extrabold text-white/95 ${
+                          isMobileUi ? 'max-w-[64px]' : 'max-w-[140px]'
+                        }`}
+                      >
                         {pvpConfig.opponentName}
                       </span>
                     </div>
@@ -1638,9 +1664,9 @@ export function GamePlayView({
             );
           })()}
 
-          {/* Mobile Top-Right Compact Telemetry (unobstructed by thumbs during solo mobile play) */}
-          {!paused && !pvpConfig && (
-            <div className="pointer-events-none absolute right-3.5 top-3.5 z-20 flex flex-col items-end leading-tight drop-shadow-[0_2px_10px_rgba(0,0,0,0.8)] sm:hidden">
+          {/* Mobile-ONLY Top-Right Compact Telemetry (unobstructed by thumbs) */}
+          {isMobileUi && !paused && !pvpConfig && (
+            <div className="pointer-events-none absolute right-3.5 top-3.5 z-20 flex flex-col items-end leading-tight drop-shadow-[0_2px_10px_rgba(0,0,0,0.8)]">
               {isTestPlay ? (
                 <span className="rounded-md border border-white/15 bg-black/55 px-2 py-0.5 text-[10px] font-semibold text-white/80">
                   TEST PLAY
@@ -1656,13 +1682,13 @@ export function GamePlayView({
             </div>
           )}
 
-          {/* Desktop/Tablet Bottom-Left Minimal Telemetry Stack (FPS · Accuracy % · Score or Test Badge) */}
-          {!paused && (
-            <div className="pointer-events-none absolute bottom-5 left-5 z-20 hidden flex-col items-start leading-tight drop-shadow-[0_2px_10px_rgba(0,0,0,0.75)] sm:flex">
-              <span className="text-xs font-light tracking-wider text-white/60 tabular-nums sm:text-sm">
+          {/* Desktop PC-ONLY Bottom-Left Minimal Telemetry Stack (FPS · Accuracy % · Score) */}
+          {!isMobileUi && !paused && (
+            <div className="pointer-events-none absolute bottom-5 left-5 z-20 flex flex-col items-start leading-tight drop-shadow-[0_2px_10px_rgba(0,0,0,0.75)]">
+              <span className="text-sm font-light tracking-wider text-white/60 tabular-nums">
                 {hud.fps} FPS
               </span>
-              <span className="mt-0.5 text-base font-light tracking-wide text-white/85 tabular-nums sm:text-xl">
+              <span className="mt-0.5 text-xl font-light tracking-wide text-white/85 tabular-nums">
                 {hud.accuracy >= 99.995 ? '100%' : `${hud.accuracy.toFixed(2)}%`}
               </span>
               {isTestPlay ? (
@@ -1670,7 +1696,7 @@ export function GamePlayView({
                   TEST PLAY · 점수 미반영
                 </span>
               ) : (
-                <span className="mt-0.5 font-display text-3xl font-light tracking-tight text-white/95 tabular-nums sm:text-4xl">
+                <span className="mt-0.5 font-display text-4xl font-light tracking-tight text-white/95 tabular-nums">
                   {hud.score === 0 ? '0' : formatNumber(displayScore)}
                 </span>
               )}
@@ -1700,6 +1726,7 @@ export function GamePlayView({
           me={pvpConfig.meState}
           opponent={pvpConfig.opponentState}
           myLoaded={ytReady}
+          isMobileUi={isMobileUi}
           audioPrimed={pvpAudioPrimed}
           onUnlockAudio={handlePrimeAudioFromUserGesture}
         />
@@ -1829,7 +1856,11 @@ export function GamePlayView({
               initial={{ opacity: 0, y: 14 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ delay: 0.05 }}
-              className="pointer-events-auto absolute bottom-[calc(5.25rem+env(safe-area-inset-bottom))] left-4 right-4 z-20 space-y-2.5 sm:bottom-14 sm:left-10 sm:right-auto sm:space-y-3 lg:left-[9%] xl:left-[12%] md:max-w-[min(430px,calc(50vw-165px))]"
+              className={
+                isMobileUi
+                  ? 'pointer-events-auto absolute bottom-[calc(5.25rem+env(safe-area-inset-bottom))] left-4 right-4 z-20 space-y-2.5'
+                  : 'pointer-events-auto absolute bottom-14 left-10 z-20 space-y-3 lg:left-[9%] xl:left-[12%] md:max-w-[min(430px,calc(50vw-165px))]'
+              }
             >
               <div>
                 <div className="flex items-center gap-2">
@@ -1917,14 +1948,24 @@ export function GamePlayView({
             </div>
 
             {/* Bottom-Right: 3 Circular Action Buttons (1.0X · <> · ⚙) + Floating Popovers */}
-            <div className="pointer-events-auto absolute bottom-4 right-4 z-20 pb-[env(safe-area-inset-bottom)] sm:bottom-14 sm:right-10 lg:right-[9%] xl:right-[12%]">
+            <div
+              className={
+                isMobileUi
+                  ? 'pointer-events-auto absolute bottom-4 right-4 z-20 pb-[env(safe-area-inset-bottom)]'
+                  : 'pointer-events-auto absolute bottom-14 right-10 z-20 lg:right-[9%] xl:right-[12%]'
+              }
+            >
               <AnimatePresence>
                 {activePopover === 'speed' && (
                   <motion.div
                     initial={{ opacity: 0, y: 10, scale: 0.96 }}
                     animate={{ opacity: 1, y: 0, scale: 1 }}
                     exit={{ opacity: 0, y: 8, scale: 0.96 }}
-                    className="bv-glass absolute bottom-14 right-0 max-h-[60dvh] w-[min(18rem,calc(100vw-2rem))] space-y-3.5 overflow-y-auto rounded-2xl border border-white/15 p-4 text-xs shadow-2xl"
+                    className={`bv-glass absolute bottom-14 right-0 space-y-3.5 rounded-2xl border border-white/15 p-4 text-xs shadow-2xl ${
+                      isMobileUi
+                        ? 'max-h-[60dvh] w-[min(18rem,calc(100vw-2rem))] overflow-y-auto'
+                        : 'w-72'
+                    }`}
                   >
                     <div className="font-bold text-white">재생 배속 & 노트 속도</div>
                     <div className="space-y-1.5">
@@ -1985,7 +2026,11 @@ export function GamePlayView({
                     initial={{ opacity: 0, y: 10, scale: 0.96 }}
                     animate={{ opacity: 1, y: 0, scale: 1 }}
                     exit={{ opacity: 0, y: 8, scale: 0.96 }}
-                    className="bv-glass absolute bottom-14 right-0 max-h-[60dvh] w-[min(20rem,calc(100vw-2rem))] space-y-3.5 overflow-y-auto rounded-2xl border border-white/15 p-4 text-xs shadow-2xl"
+                    className={`bv-glass absolute bottom-14 right-0 space-y-3.5 rounded-2xl border border-white/15 p-4 text-xs shadow-2xl ${
+                      isMobileUi
+                        ? 'max-h-[60dvh] w-[min(20rem,calc(100vw-2rem))] overflow-y-auto'
+                        : 'w-80'
+                    }`}
                   >
                     <div className="flex items-center gap-1.5 font-bold text-white">
                       <Shuffle className="h-3.5 w-3.5 text-[#C1A3FF]" />
@@ -2072,7 +2117,11 @@ export function GamePlayView({
                     initial={{ opacity: 0, y: 10, scale: 0.96 }}
                     animate={{ opacity: 1, y: 0, scale: 1 }}
                     exit={{ opacity: 0, y: 8, scale: 0.96 }}
-                    className="bv-glass absolute bottom-14 right-0 max-h-[60dvh] w-[min(20rem,calc(100vw-2rem))] overflow-y-auto rounded-2xl border border-white/15 p-4 shadow-2xl"
+                    className={`bv-glass absolute bottom-14 right-0 rounded-2xl border border-white/15 p-4 shadow-2xl ${
+                      isMobileUi
+                        ? 'max-h-[60dvh] w-[min(20rem,calc(100vw-2rem))] overflow-y-auto'
+                        : 'w-80'
+                    }`}
                   >
                     {renderQuickOptionsContent()}
                   </motion.div>
