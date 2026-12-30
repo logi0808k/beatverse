@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { CheckCircle2, Globe, Lock, ShieldAlert, Upload } from 'lucide-react';
+import { CheckCircle2, Globe, Layers, Lock, ShieldAlert, Upload } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { validateAndRepairChart } from '../../lib/chartValidator';
 import { resolveThumbnailUrl } from '../../lib/youtube';
@@ -7,6 +7,8 @@ import type { Chart, Visibility } from '../../types/game';
 import { Button } from '../ui/Button';
 import { DifficultyBadge } from '../ui/Badge';
 import { Modal } from '../ui/Modal';
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export function PublishModal({
   open,
@@ -26,22 +28,30 @@ export function PublishModal({
     levelRating: number;
     thumbnailUrl: string;
     versionSummary: string;
+    publishAsNewDifficulty?: boolean;
   }) => Promise<void>;
 }) {
   const { isConfigured, user, profile, setAuthModalOpen } = useAuth();
+  const isExistingPublished = UUID_RE.test(chart.id);
+  const isAddingDifficultyToSong = !isExistingPublished && UUID_RE.test(chart.songId);
+
+  const [publishMode, setPublishMode] = useState<'update_version' | 'new_difficulty'>(
+    'update_version'
+  );
   const [title, setTitle] = useState(chart.title);
   const [description, setDescription] = useState(chart.description);
   const [visibility, setVisibility] = useState<Visibility>(chart.visibility);
   const [levelRating, setLevelRating] = useState(chart.levelRating);
   const [thumbnailUrl, setThumbnailUrl] = useState(chart.thumbnailUrl);
   const [versionSummary, setVersionSummary] = useState(
-    chart.version > 1 ? '패턴 및 싱크 개선' : '최초 게시'
+    isExistingPublished ? '패턴 및 싱크 개선' : '최초 게시'
   );
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!open) return;
+    setPublishMode('update_version');
     setTitle(chart.title);
     setDescription(chart.description);
     setVisibility(chart.visibility);
@@ -50,7 +60,7 @@ export function PublishModal({
       resolveThumbnailUrl(chart.thumbnailUrl, chart.youtubeId || chart.youtubeUrl) ||
         chart.thumbnailUrl
     );
-    setVersionSummary(chart.version > 1 ? '패턴 및 싱크 개선' : '최초 게시');
+    setVersionSummary(UUID_RE.test(chart.id) ? '패턴 및 싱크 개선' : '최초 게시');
     setError(null);
   }, [open, chart]);
 
@@ -90,6 +100,7 @@ export function PublishModal({
         levelRating,
         thumbnailUrl: resolvedPreviewUrl || thumbnailUrl.trim(),
         versionSummary: versionSummary.trim() || '업데이트',
+        publishAsNewDifficulty: isExistingPublished && publishMode === 'new_difficulty',
       });
       onClose();
     } catch (err) {
@@ -154,6 +165,58 @@ export function PublishModal({
         </div>
       ) : (
         <div className="space-y-4 text-xs">
+          {/* Publish Mode Selector for existing published charts / new difficulty */}
+          {isExistingPublished && (
+            <div className="space-y-1.5 rounded-xl border border-white/10 bg-black/30 p-3">
+              <div className="flex items-center gap-1.5 font-semibold text-white/85">
+                <Layers className="h-3.5 w-3.5 text-white/65" />
+                <span>게시 방식</span>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPublishMode('update_version');
+                    setVersionSummary('패턴 및 싱크 개선');
+                  }}
+                  className={`rounded-lg border px-3 py-2 text-left transition ${
+                    publishMode === 'update_version'
+                      ? 'border-white/30 bg-white/12 text-white'
+                      : 'border-white/10 bg-black/30 text-white/55 hover:text-white'
+                  }`}
+                >
+                  <div className="font-bold">v{chart.version + 1} 업데이트</div>
+                  <div className="text-[10px] text-white/55">기존 게시물에 새 버전 저장</div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPublishMode('new_difficulty');
+                    setVersionSummary('신규 난이도 추가');
+                  }}
+                  className={`rounded-lg border px-3 py-2 text-left transition ${
+                    publishMode === 'new_difficulty'
+                      ? 'border-white/30 bg-white/12 text-white'
+                      : 'border-white/10 bg-black/30 text-white/55 hover:text-white'
+                  }`}
+                >
+                  <div className="font-bold">새 난이도로 추가</div>
+                  <div className="text-[10px] text-white/55">같은 곡에 별도 시트(v1) 생성</div>
+                </button>
+              </div>
+            </div>
+          )}
+
+          {isAddingDifficultyToSong && (
+            <div className="flex items-center gap-2 rounded-xl border border-[#34D399]/30 bg-[#34D399]/10 px-3 py-2 text-[#A7F3D0]">
+              <Layers className="h-4 w-4 shrink-0 text-[#34D399]" />
+              <span>
+                기존 곡(<strong>{chart.song?.title || chart.title}</strong>)의 새 난이도 시트로
+                게시됩니다.
+              </span>
+            </div>
+          )}
+
           {/* Checklist */}
           <div className="grid gap-2 rounded-xl bg-black/30 p-3 sm:grid-cols-2">
             <div className="flex items-center gap-2">
@@ -281,7 +344,11 @@ export function PublishModal({
               취소
             </Button>
             <Button loading={submitting} icon={<Upload className="h-4 w-4" />} onClick={handleConfirm}>
-              게시하기
+              {isExistingPublished && publishMode === 'update_version'
+                ? `v${chart.version + 1} 업데이트 게시`
+                : isAddingDifficultyToSong || (isExistingPublished && publishMode === 'new_difficulty')
+                  ? '새 난이도 게시'
+                  : '게시하기'}
             </Button>
           </div>
         </div>

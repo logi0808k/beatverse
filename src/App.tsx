@@ -957,6 +957,8 @@ export default function App() {
                   aiTabNonce={openStudioAiNonce}
                   onConsumeInitialChart={handleConsumeStudioInitialChart}
                   onTestPlay={(c, buf) => handleStartPlay(c, buf)}
+                  onOpenSongDetail={handleOpenSongDetail}
+                  onCatalogChanged={() => void loadCatalog()}
                   onPublished={(published) => {
                     loadCatalog();
                     setSelectedChart(published);

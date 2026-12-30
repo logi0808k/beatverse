@@ -1,30 +1,43 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import {
+  AlertTriangle,
+  Bell,
+  BellOff,
   CheckCircle2,
   ClipboardPaste,
   Copy,
   Cpu,
   Download,
   Eraser,
+  Eye,
+  EyeOff,
   FileJson,
   FlipHorizontal2,
   FolderOpen,
+  Grid,
   Hand,
+  HelpCircle,
+  History,
+  Layers,
   Loader2,
   MousePointer2,
   Music2,
   Pause,
   Play,
   PlusSquare,
+  Radio,
   Redo2,
   RotateCcw,
   Save,
   ShieldCheck,
   SkipBack,
+  Sparkles,
   Trash2,
   Undo2,
   Upload,
+  Volume2,
+  VolumeX,
   Wrench,
   Youtube,
   ZoomIn,
@@ -40,17 +53,36 @@ import { BeatverseAudioEngine, sharedAudioEngine } from '../lib/audioSynth';
 import { validateAndRepairChart } from '../lib/chartValidator';
 import { deleteDraftChart, loadDraftCharts, saveDraftChart } from '../lib/localStore';
 import { SPRING_CHEWY, SPRING_SNAPPY } from '../lib/motion';
+import {
+  buildPlaytestChartFromPosition,
+  EDITOR_PLAYBACK_RATES,
+  EDITOR_SNAP_DIVISORS,
+  extractWaveformPeaks,
+  quantizeNotesToGrid,
+  snapTimeMs,
+} from '../lib/studioEditor';
 import { extractYouTubeId, fetchYouTubeMetadata, getYouTubeThumbnailUrl } from '../lib/youtube';
-import { publishChartToSupabase } from '../services/repository';
+import { fetchChartVersions, publishChartToSupabase } from '../services/repository';
 import { cn, formatTimeMs, generateCoverDataUrl, uid } from '../lib/utils';
+import type { ChartVersionItem } from '../types/database';
 import type { Chart, ChartNote, DifficultyKey, Visibility } from '../types/game';
+import { YouTubeBackground, type YouTubePlayerHandle } from '../components/game/YouTubeBackground';
 import { AiGeneratorPanel } from '../components/studio/AiGeneratorPanel';
+import { EditorShortcutsModal } from '../components/studio/EditorShortcutsModal';
 import { JsonImportModal } from '../components/studio/JsonImportModal';
 import { PublishModal } from '../components/studio/PublishModal';
-import { TimelineCanvas, type EditorTool } from '../components/studio/TimelineCanvas';
+import { StudioManagePanel } from '../components/studio/StudioManagePanel';
+import {
+  TimelineCanvas,
+  type EditorTool,
+  type TimelineContextAction,
+} from '../components/studio/TimelineCanvas';
 import { Button } from '../components/ui/Button';
 import { Card } from '../components/ui/Card';
 import { DifficultyBadge, SourceBadge } from '../components/ui/Badge';
+import { Modal } from '../components/ui/Modal';
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function createBlankChart(): Chart {
   const now = new Date().toISOString();
@@ -89,12 +121,16 @@ export function StudioPage({
   aiTabNonce = 0,
   onConsumeInitialChart,
   onTestPlay,
+  onOpenSongDetail,
+  onCatalogChanged,
   onPublished,
 }: {
   initialChart?: Chart | null;
   aiTabNonce?: number;
   onConsumeInitialChart?: () => void;
   onTestPlay: (chart: Chart, audioBuffer?: AudioBuffer | null) => void;
+  onOpenSongDetail?: (chart: Chart) => void;
+  onCatalogChanged?: () => void;
   onPublished: (chart: Chart) => void;
 }) {
   const { user, profile } = useAuth();
@@ -107,7 +143,10 @@ export function StudioPage({
     hasUnreadError: aiHasUnreadError,
   } = useAiGeneration();
 
-  const [tab, setTab] = useState<'ai' | 'editor' | 'drafts'>(initialChart ? 'editor' : 'ai');
+  const [tab, setTab] = useState<'manage' | 'ai' | 'editor' | 'drafts'>(
+    initialChart ? 'editor' : aiTabNonce > 0 ? 'ai' : 'manage'
+  );
+  const [manageRefreshSignal, setManageRefreshSignal] = useState(0);
   const [chart, setChart] = useState<Chart>(() =>
     initialChart ? structuredClone(initialChart) : createBlankChart()
   );
@@ -121,33 +160,79 @@ export function StudioPage({
   const [clipboard, setClipboard] = useState<ChartNote[]>([]);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
 
+  // Rhythm Plus V2 Editor Controls
   const [tool, setTool] = useState<EditorTool>('tap');
-  const [snapDiv, setSnapDiv] = useState(4);
+  const [snapDiv, setSnapDiv] = useState<number>(4);
+  const [gridOffsetMs, setGridOffsetMs] = useState<number>(0);
   const [zoomPxPerSec, setZoomPxPerSec] = useState(145);
   const [playheadMs, setPlayheadMs] = useState(0);
   const [previewPlaying, setPreviewPlaying] = useState(false);
+  const [playbackRate, setPlaybackRate] = useState<number>(1);
+  const [metronomeEnabled, setMetronomeEnabled] = useState<boolean>(false);
+  const [hitsoundEnabled, setHitsoundEnabled] = useState<boolean>(true);
+  const [ytVideoVisible, setYtVideoVisible] = useState<boolean>(true);
+
+  // Live Record Mode state
+  const [recordMode, setRecordMode] = useState<boolean>(false);
+  const [recordAutoSnap, setRecordAutoSnap] = useState<boolean>(true);
+  const [pressedLanes, setPressedLanes] = useState<number[]>([]);
+  const [recordingHolds, setRecordingHolds] = useState<{ lane: number; startMs: number }[]>([]);
+
+  // Modals & status
   const [hasTestPlayed, setHasTestPlayed] = useState(false);
   const [publishOpen, setPublishOpen] = useState(false);
   const [jsonImportOpen, setJsonImportOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [editorVersionsOpen, setEditorVersionsOpen] = useState(false);
+  const [editorVersions, setEditorVersions] = useState<ChartVersionItem[]>([]);
+  const [editorVersionsLoading, setEditorVersionsLoading] = useState(false);
   const [droppedJsonFile, setDroppedJsonFile] = useState<File | null>(null);
   const [studioDragOver, setStudioDragOver] = useState(false);
   const [tagsInput, setTagsInput] = useState((chart.tags ?? []).join(', '));
   const [autoSaveStatus, setAutoSaveStatus] = useState<string>('');
 
+  // Refs for jitter-free 60fps playback, YouTube sync & live recording
   const audioEngineRef = useRef<BeatverseAudioEngine | null>(null);
+  const ytPlayerRef = useRef<YouTubePlayerHandle | null>(null);
   const previewRafRef = useRef<number | null>(null);
+  const playheadMsRef = useRef<number>(0);
+  playheadMsRef.current = playheadMs;
+
+  const chartRef = useRef<Chart>(chart);
+  chartRef.current = chart;
+
+  const playbackRateRef = useRef<number>(playbackRate);
+  playbackRateRef.current = playbackRate;
+  const metronomeRef = useRef<boolean>(metronomeEnabled);
+  metronomeRef.current = metronomeEnabled;
+  const hitsoundRef = useRef<boolean>(hitsoundEnabled);
+  hitsoundRef.current = hitsoundEnabled;
+  const gridOffsetRef = useRef<number>(gridOffsetMs);
+  gridOffsetRef.current = gridOffsetMs;
+
+  const activeRecordHoldsRef = useRef<Map<number, number>>(new Map());
+  const recordUndoCapturedRef = useRef<boolean>(false);
+
+  const loadChartIntoEditor = useCallback((nextChart: Chart, audioBuf: AudioBuffer | null = null) => {
+    setChart(structuredClone(nextChart));
+    setCustomBuffer(audioBuf);
+    setTagsInput((nextChart.tags ?? []).join(', '));
+    setUndoStack([]);
+    setRedoStack([]);
+    setSelectedIds([]);
+    setPlayheadMs(0);
+    setGridOffsetMs(0);
+    setRecordMode(false);
+    setHasTestPlayed(false);
+    setTab('editor');
+  }, []);
 
   useEffect(() => {
     if (initialChart) {
-      setChart(structuredClone(initialChart));
-      setTagsInput((initialChart.tags ?? []).join(', '));
-      setUndoStack([]);
-      setRedoStack([]);
-      setSelectedIds([]);
-      setTab('editor');
+      loadChartIntoEditor(initialChart, null);
       onConsumeInitialChart?.();
     }
-  }, [initialChart, onConsumeInitialChart]);
+  }, [initialChart, loadChartIntoEditor, onConsumeInitialChart]);
 
   useEffect(() => {
     if (aiTabNonce > 0) {
@@ -156,6 +241,9 @@ export function StudioPage({
   }, [aiTabNonce]);
 
   const durationMs = Math.max(5000, (chart.endTimeSec - chart.startTimeSec) * 1000);
+  const waveformPeaks = useMemo(() => extractWaveformPeaks(customBuffer, 400), [customBuffer]);
+  const isEditingPublished = UUID_RE.test(chart.id);
+  const isAddingDifficultyToSong = !isEditingPublished && UUID_RE.test(chart.songId);
 
   const validation = useMemo(
     () =>
@@ -194,14 +282,13 @@ export function StudioPage({
     return chart.notes.find((n) => n.id === selectedIds[0]) ?? null;
   }, [chart.notes, selectedIds]);
 
-  const commitNotes = useCallback(
-    (next: ChartNote[]) => {
-      setUndoStack((prev) => [...prev.slice(-39), chart.notes]);
+  const commitNotes = useCallback((next: ChartNote[]) => {
+    setChart((prev) => {
+      setUndoStack((s) => [...s.slice(-39), prev.notes]);
       setRedoStack([]);
-      setChart((prev) => ({ ...prev, notes: next, noteCount: next.length }));
-    },
-    [chart.notes]
-  );
+      return { ...prev, notes: next, noteCount: next.length };
+    });
+  }, []);
 
   const undo = useCallback(() => {
     if (undoStack.length === 0) return;
@@ -226,20 +313,29 @@ export function StudioPage({
     pushToast('info', `${picked.length}개 노트 복사됨`);
   }, [chart.notes, pushToast, selectedIds]);
 
+  const pasteClipboardAt = useCallback(
+    (targetTimeMs: number) => {
+      if (clipboard.length === 0) return;
+      const minTime = Math.min(...clipboard.map((n) => n.timeMs));
+      const offset = targetTimeMs - minTime;
+      const pasted: ChartNote[] = clipboard.map((n) => ({
+        ...n,
+        id: uid('cp'),
+        timeMs: Math.max(0, Math.min(durationMs - 60, Math.round(n.timeMs + offset))),
+      }));
+      const next = [...chart.notes, ...pasted].sort(
+        (a, b) => a.timeMs - b.timeMs || a.lane - b.lane
+      );
+      commitNotes(next);
+      setSelectedIds(pasted.map((p) => p.id));
+      pushToast('info', `${pasted.length}개 노트 붙여넣기 완료`);
+    },
+    [chart.notes, clipboard, commitNotes, durationMs, pushToast]
+  );
+
   const pasteClipboard = useCallback(() => {
-    if (clipboard.length === 0) return;
-    const minTime = Math.min(...clipboard.map((n) => n.timeMs));
-    const offset = playheadMs - minTime;
-    const pasted: ChartNote[] = clipboard.map((n) => ({
-      ...n,
-      id: uid('cp'),
-      timeMs: Math.max(0, Math.round(n.timeMs + offset)),
-    }));
-    const next = [...chart.notes, ...pasted].sort((a, b) => a.timeMs - b.timeMs || a.lane - b.lane);
-    commitNotes(next);
-    setSelectedIds(pasted.map((p) => p.id));
-    pushToast('info', `${pasted.length}개 노트 붙여넣기 완료`);
-  }, [chart.notes, clipboard, commitNotes, playheadMs, pushToast]);
+    pasteClipboardAt(playheadMs);
+  }, [pasteClipboardAt, playheadMs]);
 
   const deleteSelected = useCallback(() => {
     if (selectedIds.length === 0) return;
@@ -273,9 +369,34 @@ export function StudioPage({
       'info',
       targetSelectionOnly
         ? `선택한 노트 ${selSet.size}개를 좌우 반전했습니다`
-        : '전체 채보를 좌우 반전(Mirror)했습니다'
+        : '전체 채보를 좌우 반전했습니다'
     );
   }, [chart.keyCount, chart.notes, commitNotes, pushToast, selectedIds]);
+
+  const toggleAccentSelected = useCallback(() => {
+    if (selectedIds.length === 0) return;
+    const selSet = new Set(selectedIds);
+    const next = chart.notes.map((n) => (selSet.has(n.id) ? { ...n, accent: !n.accent } : n));
+    commitNotes(next);
+  }, [chart.notes, commitNotes, selectedIds]);
+
+  const quantizeNotes = useCallback(() => {
+    if (chart.notes.length === 0) return;
+    const res = quantizeNotesToGrid(
+      chart.notes,
+      selectedIds,
+      chart.bpm,
+      snapDiv,
+      gridOffsetMs,
+      durationMs
+    );
+    commitNotes(res.notes);
+    pushToast(
+      'success',
+      `1/${snapDiv} 박자 그리드 정렬 완료`,
+      res.changedCount > 0 ? `${res.changedCount}개 노트를 정렬했습니다` : '이미 정렬되어 있습니다'
+    );
+  }, [chart.bpm, chart.notes, commitNotes, durationMs, gridOffsetMs, pushToast, selectedIds, snapDiv]);
 
   const shiftNotesTiming = useCallback(
     (deltaMs: number) => {
@@ -302,9 +423,244 @@ export function StudioPage({
     [chart.notes, commitNotes, durationMs, selectedIds]
   );
 
-  // Debounced automatic draft protection
+  // Flush any held lane keys during Live Record Mode into notes cleanly
+  const finalizeRecordedLane = useCallback(
+    (lane: number, endRawMs: number) => {
+      const startRawMs = activeRecordHoldsRef.current.get(lane);
+      if (startRawMs === undefined) return;
+      activeRecordHoldsRef.current.delete(lane);
+      setRecordingHolds(
+        Array.from(activeRecordHoldsRef.current.entries()).map(([l, s]) => ({
+          lane: l,
+          startMs: s,
+        }))
+      );
+      setPressedLanes((prev) => prev.filter((l) => l !== lane));
+
+      const curChart = chartRef.current;
+      const durMs = Math.max(5000, (curChart.endTimeSec - curChart.startTimeSec) * 1000);
+      const beatMs = 60000 / Math.max(40, curChart.bpm || 120);
+      const holdThresholdMs = Math.max(150, Math.min(260, beatMs * 0.45));
+
+      const finalStart = recordAutoSnap
+        ? snapTimeMs(startRawMs, curChart.bpm, snapDiv, gridOffsetRef.current, durMs - 80)
+        : Math.max(0, Math.min(durMs - 80, Math.round(startRawMs)));
+      const finalEnd = recordAutoSnap
+        ? snapTimeMs(endRawMs, curChart.bpm, snapDiv, gridOffsetRef.current, durMs - 60)
+        : Math.max(finalStart, Math.min(durMs - 60, Math.round(endRawMs)));
+      const rawDur = finalEnd - finalStart;
+      const isHold = endRawMs - startRawMs >= holdThresholdMs && rawDur >= 120;
+
+      const created: ChartNote = {
+        id: uid(isHold ? 'rh' : 'rn'),
+        lane,
+        timeMs: finalStart,
+        durationMs: isHold ? Math.round(rawDur) : 0,
+        type: isHold ? 'hold' : 'tap',
+        accent: false,
+      };
+
+      setChart((prev) => {
+        if (!recordUndoCapturedRef.current) {
+          recordUndoCapturedRef.current = true;
+          setUndoStack((s) => [...s.slice(-39), prev.notes]);
+          setRedoStack([]);
+        }
+        // Avoid accidental duplicate on exact same lane + timestamp
+        const dup = prev.notes.some(
+          (n) => n.lane === created.lane && Math.abs(n.timeMs - created.timeMs) < 24
+        );
+        if (dup) return prev;
+        const next = [...prev.notes, created].sort(
+          (a, b) => a.timeMs - b.timeMs || a.lane - b.lane
+        );
+        return { ...prev, notes: next, noteCount: next.length };
+      });
+    },
+    [recordAutoSnap, snapDiv]
+  );
+
+  // Stop synced preview (AudioBuffer / YouTube / Synth / Clock) + flush live recording
+  const stopPreview = useCallback(() => {
+    if (activeRecordHoldsRef.current.size > 0) {
+      const endMs = playheadMsRef.current;
+      for (const lane of Array.from(activeRecordHoldsRef.current.keys())) {
+        finalizeRecordedLane(lane, endMs);
+      }
+    }
+    setPressedLanes([]);
+    setRecordingHolds([]);
+    recordUndoCapturedRef.current = false;
+    setPreviewPlaying(false);
+    audioEngineRef.current?.stop();
+    try {
+      ytPlayerRef.current?.pause();
+    } catch {
+      // ignore
+    }
+    if (previewRafRef.current !== null) {
+      cancelAnimationFrame(previewRafRef.current);
+      previewRafRef.current = null;
+    }
+  }, [finalizeRecordedLane]);
+
+  const startPlaybackFrom = useCallback(
+    (startMs: number, rateOverride?: number) => {
+      stopPreview();
+      const rate = rateOverride ?? playbackRateRef.current;
+      const curChart = chartRef.current;
+      const durMs = Math.max(5000, (curChart.endTimeSec - curChart.startTimeSec) * 1000);
+      const anchorMs = startMs >= durMs - 200 ? 0 : Math.max(0, startMs);
+      setPlayheadMs(anchorMs);
+      playheadMsRef.current = anchorMs;
+
+      const eng = audioEngineRef.current ?? new BeatverseAudioEngine();
+      audioEngineRef.current = eng;
+      eng.setVolumes(settings.musicVolume, settings.sfxVolume);
+      eng.ensureContext();
+      setPreviewPlaying(true);
+
+      const useAudioBuf = Boolean(customBuffer);
+      const useYoutube = !useAudioBuf && Boolean(curChart.youtubeId && ytPlayerRef.current?.isReady());
+      const useSynth = !useAudioBuf && !useYoutube && Boolean(curChart.song?.synthSpec);
+
+      if (useAudioBuf && customBuffer) {
+        eng.startAudioBuffer(customBuffer, curChart.startTimeSec + anchorMs / 1000, rate);
+      } else if (useYoutube && ytPlayerRef.current) {
+        ytPlayerRef.current.setVolume(settings.musicVolume * 100);
+        ytPlayerRef.current.setMuted(settings.musicVolume === 0);
+        ytPlayerRef.current.setPlaybackRate(rate);
+        ytPlayerRef.current.seekTo(curChart.startTimeSec + anchorMs / 1000);
+        ytPlayerRef.current.play();
+      } else if (useSynth && curChart.song?.synthSpec) {
+        eng.startSynth(curChart.song.synthSpec, curChart.startTimeSec + anchorMs / 1000, rate);
+      }
+
+      let lastPerf = performance.now();
+      let smoothMs = anchorMs;
+      const beatMs = 60000 / Math.max(40, curChart.bpm || 120);
+      let lastBeatIdx = Math.floor((anchorMs - gridOffsetRef.current) / beatMs);
+      const playedIds = new Set<string>(
+        curChart.notes.filter((n) => n.timeMs < anchorMs).map((n) => n.id)
+      );
+
+      const loop = () => {
+        const nowPerf = performance.now();
+        const dtMs = Math.max(0, Math.min(120, nowPerf - lastPerf));
+        lastPerf = nowPerf;
+        const activeRate = playbackRateRef.current;
+        const latestChart = chartRef.current;
+        const latestDurMs = Math.max(
+          5000,
+          (latestChart.endTimeSec - latestChart.startTimeSec) * 1000
+        );
+
+        let nowMs: number;
+        if (useAudioBuf || useSynth) {
+          nowMs = Math.max(0, (eng.getCurrentTimeSec() - latestChart.startTimeSec) * 1000);
+        } else if (useYoutube && ytPlayerRef.current?.isReady()) {
+          const ytState = ytPlayerRef.current.getPlayerState();
+          if (ytState === 1) {
+            const ytMs = Math.max(
+              0,
+              (ytPlayerRef.current.getCurrentTime() - latestChart.startTimeSec) * 1000
+            );
+            smoothMs += dtMs * activeRate;
+            const drift = ytMs - smoothMs;
+            if (Math.abs(drift) > 220) {
+              smoothMs = ytMs;
+            } else if (Math.abs(drift) > 45) {
+              smoothMs += drift * 0.25;
+            }
+          }
+          nowMs = smoothMs;
+        } else {
+          smoothMs += dtMs * activeRate;
+          nowMs = smoothMs;
+        }
+
+        playheadMsRef.current = nowMs;
+        setPlayheadMs(nowMs);
+
+        // Metronome click on beat crossings
+        if (metronomeRef.current) {
+          const curBeatMs = 60000 / Math.max(40, latestChart.bpm || 120);
+          const curBeatIdx = Math.floor((nowMs - gridOffsetRef.current) / curBeatMs);
+          if (curBeatIdx > lastBeatIdx && nowMs >= gridOffsetRef.current - 5) {
+            lastBeatIdx = curBeatIdx;
+            const isDownbeat = ((curBeatIdx % 4) + 4) % 4 === 0;
+            eng.playClickSfx(isDownbeat);
+          }
+        }
+
+        // Hitsound clap on note crossings
+        if (hitsoundRef.current) {
+          for (const n of latestChart.notes) {
+            if (!playedIds.has(n.id) && n.timeMs <= nowMs && n.timeMs >= nowMs - 48) {
+              playedIds.add(n.id);
+              eng.playClickSfx(Boolean(n.accent));
+            }
+          }
+        }
+
+        if (nowMs >= latestDurMs) {
+          stopPreview();
+          return;
+        }
+        previewRafRef.current = requestAnimationFrame(loop);
+      };
+
+      previewRafRef.current = requestAnimationFrame(loop);
+    },
+    [customBuffer, settings.musicVolume, settings.sfxVolume, stopPreview]
+  );
+
+  const togglePreview = useCallback(() => {
+    if (previewPlaying) {
+      stopPreview();
+    } else {
+      startPlaybackFrom(playheadMsRef.current);
+    }
+  }, [previewPlaying, startPlaybackFrom, stopPreview]);
+
+  const handleChangePlaybackRate = useCallback(
+    (nextRate: number) => {
+      setPlaybackRate(nextRate);
+      playbackRateRef.current = nextRate;
+      if (previewPlaying) {
+        if (chart.youtubeId && !customBuffer && ytPlayerRef.current?.isReady()) {
+          ytPlayerRef.current.setPlaybackRate(nextRate);
+        } else {
+          startPlaybackFrom(playheadMsRef.current, nextRate);
+        }
+      }
+    },
+    [chart.youtubeId, customBuffer, previewPlaying, startPlaybackFrom]
+  );
+
+  const handleSeek = useCallback(
+    (nextMs: number) => {
+      const clamped = Math.max(0, Math.min(durationMs, Math.round(nextMs)));
+      if (previewPlaying) stopPreview();
+      setPlayheadMs(clamped);
+      playheadMsRef.current = clamped;
+      if (chart.youtubeId && ytPlayerRef.current?.isReady()) {
+        ytPlayerRef.current.seekTo(chart.startTimeSec + clamped / 1000);
+      }
+    },
+    [chart.startTimeSec, chart.youtubeId, durationMs, previewPlaying, stopPreview]
+  );
+
   useEffect(() => {
-    if (tab !== 'editor' || chart.notes.length === 0) return;
+    return () => {
+      stopPreview();
+      audioEngineRef.current?.dispose();
+    };
+  }, [stopPreview]);
+
+  // Debounced automatic draft protection (skip overwriting local draft slots for published UUID charts unless user clicks Save)
+  useEffect(() => {
+    if (tab !== 'editor' || chart.notes.length === 0 || isEditingPublished) return;
     const timer = window.setTimeout(() => {
       const snapshot: Chart = {
         ...chart,
@@ -321,11 +677,90 @@ export function StudioPage({
       setAutoSaveStatus(`자동 저장됨 · ${nowStr}`);
     }, 2000);
     return () => window.clearTimeout(timer);
-  }, [chart, profile.username, tab, user?.id]);
+  }, [chart, isEditingPublished, profile.username, tab, user?.id]);
 
-  // Editor keyboard shortcuts
+  const launchEditorTestPlay = useCallback(
+    (fromCurrentPos = false) => {
+      stopPreview();
+      const ytId =
+        chart.youtubeId ||
+        (chart.youtubeUrl ? extractYouTubeId(chart.youtubeUrl) ?? undefined : undefined);
+      const baseChart: Chart = {
+        ...chart,
+        youtubeId: ytId,
+        noteCount: chart.notes.length,
+      };
+      let testChart = baseChart;
+      if (fromCurrentPos && playheadMs > 500) {
+        const sliced = buildPlaytestChartFromPosition(baseChart, playheadMs, 1200);
+        if (sliced.notes.length === 0) {
+          pushToast(
+            'info',
+            '현재 위치 이후 노트가 없어 처음부터 테스트합니다'
+          );
+        } else {
+          testChart = sliced;
+        }
+      }
+      setHasTestPlayed(true);
+      onTestPlay(testChart, customBuffer);
+    },
+    [chart, customBuffer, onTestPlay, playheadMs, pushToast, stopPreview]
+  );
+
+  // Live Record Mode keydown / keyup listener (Rhythm Plus V2 real-time key tapping!)
+  useEffect(() => {
+    if (tab !== 'editor' || !recordMode || !previewPlaying) return;
+    const bindings = settings.keyBindings[chart.keyCount] ?? [];
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT')
+      ) {
+        return;
+      }
+      const laneIdx = bindings.indexOf(e.code);
+      if (laneIdx < 0) return;
+      e.preventDefault();
+      if (activeRecordHoldsRef.current.has(laneIdx)) return;
+
+      const startMs = playheadMsRef.current;
+      activeRecordHoldsRef.current.set(laneIdx, startMs);
+      setPressedLanes((prev) => (prev.includes(laneIdx) ? prev : [...prev, laneIdx]));
+      setRecordingHolds(
+        Array.from(activeRecordHoldsRef.current.entries()).map(([l, s]) => ({
+          lane: l,
+          startMs: s,
+        }))
+      );
+      sharedAudioEngine.playClickSfx(true);
+    };
+
+    const onKeyUp = (e: KeyboardEvent) => {
+      const laneIdx = bindings.indexOf(e.code);
+      if (laneIdx < 0) return;
+      if (!activeRecordHoldsRef.current.has(laneIdx)) return;
+      e.preventDefault();
+      finalizeRecordedLane(laneIdx, playheadMsRef.current);
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+    };
+  }, [chart.keyCount, finalizeRecordedLane, previewPlaying, recordMode, settings.keyBindings, tab]);
+
+  // Editor Keyboard Shortcuts (Rhythm Plus V2 complete bindings)
   useEffect(() => {
     if (tab !== 'editor') return;
+    const bindings = settings.keyBindings[chart.keyCount] ?? [];
     const onKey = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       if (
@@ -336,19 +771,31 @@ export function StudioPage({
       ) {
         return;
       }
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !e.shiftKey) {
+      // During live recording playback, let lane keys belong strictly to recording!
+      if (recordMode && previewPlaying && !e.ctrlKey && !e.metaKey && bindings.includes(e.code)) {
+        return;
+      }
+
+      const lower = e.key.toLowerCase();
+      if (e.code === 'Space') {
+        e.preventDefault();
+        togglePreview();
+      } else if ((e.ctrlKey || e.metaKey) && lower === 'z' && !e.shiftKey) {
         e.preventDefault();
         undo();
       } else if (
         (e.ctrlKey || e.metaKey) &&
-        (e.key.toLowerCase() === 'y' || (e.shiftKey && e.key.toLowerCase() === 'z'))
+        (lower === 'y' || (e.shiftKey && lower === 'z'))
       ) {
         e.preventDefault();
         redo();
-      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'c') {
+      } else if ((e.ctrlKey || e.metaKey) && lower === 'a') {
+        e.preventDefault();
+        setSelectedIds(chart.notes.map((n) => n.id));
+      } else if ((e.ctrlKey || e.metaKey) && lower === 'c') {
         e.preventDefault();
         copySelected();
-      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'v') {
+      } else if ((e.ctrlKey || e.metaKey) && lower === 'v') {
         e.preventDefault();
         pasteClipboard();
       } else if (e.key === 'Delete' || e.key === 'Backspace') {
@@ -356,73 +803,87 @@ export function StudioPage({
           e.preventDefault();
           deleteSelected();
         }
-      } else if (e.key === '1') setTool('select');
-      else if (e.key === '2') setTool('tap');
-      else if (e.key === '3') setTool('hold');
-      else if (e.key === '4') setTool('erase');
+      } else if (!e.ctrlKey && !e.metaKey && !e.altKey) {
+        if (e.key === '1') setTool('select');
+        else if (e.key === '2') setTool('tap');
+        else if (e.key === '3') setTool('hold');
+        else if (e.key === '4') setTool('erase');
+        else if (lower === 'r') {
+          e.preventDefault();
+          setRecordMode((v) => !v);
+        } else if (lower === 'm') {
+          e.preventDefault();
+          setMetronomeEnabled((v) => !v);
+        } else if (lower === 'h') {
+          e.preventDefault();
+          setHitsoundEnabled((v) => !v);
+        } else if (lower === 'q') {
+          e.preventDefault();
+          quantizeNotes();
+        } else if (lower === 'p') {
+          e.preventDefault();
+          launchEditorTestPlay(e.shiftKey);
+        } else if (e.key === '?') {
+          e.preventDefault();
+          setShortcutsOpen((v) => !v);
+        }
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [copySelected, deleteSelected, pasteClipboard, redo, selectedIds.length, tab, undo]);
+  }, [
+    chart.keyCount,
+    chart.notes,
+    copySelected,
+    deleteSelected,
+    launchEditorTestPlay,
+    pasteClipboard,
+    previewPlaying,
+    quantizeNotes,
+    recordMode,
+    redo,
+    selectedIds.length,
+    settings.keyBindings,
+    tab,
+    togglePreview,
+    undo,
+  ]);
 
-  // Preview audio loop
-  const stopPreview = useCallback(() => {
-    setPreviewPlaying(false);
-    audioEngineRef.current?.stop();
-    if (previewRafRef.current !== null) {
-      cancelAnimationFrame(previewRafRef.current);
-      previewRafRef.current = null;
-    }
-  }, []);
-
-  const togglePreview = () => {
-    if (previewPlaying) {
-      stopPreview();
-      return;
-    }
-    const eng = audioEngineRef.current ?? new BeatverseAudioEngine();
-    audioEngineRef.current = eng;
-    eng.setVolumes(settings.musicVolume, settings.sfxVolume);
-    setPreviewPlaying(true);
-
-    const anchorPerf = performance.now();
-    const anchorMs = playheadMs >= durationMs - 200 ? 0 : playheadMs;
-    if (playheadMs >= durationMs - 200) setPlayheadMs(0);
-
-    if (customBuffer) {
-      eng.startAudioBuffer(customBuffer, chart.startTimeSec + anchorMs / 1000);
-    } else if (chart.song?.synthSpec) {
-      eng.startSynth(chart.song.synthSpec, chart.startTimeSec + anchorMs / 1000);
-    }
-
-    const playedIds = new Set<string>();
-    const loop = () => {
-      const nowMs =
-        customBuffer || chart.song?.synthSpec
-          ? Math.max(0, (eng.getCurrentTimeSec() - chart.startTimeSec) * 1000)
-          : anchorMs + (performance.now() - anchorPerf);
-      setPlayheadMs(nowMs);
-      for (const n of chart.notes) {
-        if (!playedIds.has(n.id) && n.timeMs <= nowMs && n.timeMs >= nowMs - 40) {
-          playedIds.add(n.id);
-          eng.playClickSfx();
-        }
-      }
-      if (nowMs >= durationMs) {
-        stopPreview();
-        return;
-      }
-      previewRafRef.current = requestAnimationFrame(loop);
-    };
-    previewRafRef.current = requestAnimationFrame(loop);
-  };
-
-  useEffect(() => {
-    return () => {
-      stopPreview();
-      audioEngineRef.current?.dispose();
-    };
-  }, [stopPreview]);
+  const handleContextAction = useCallback(
+    (action: TimelineContextAction, atTimeMs: number) => {
+      if (action === 'delete') deleteSelected();
+      else if (action === 'duplicate') {
+        if (selectedIds.length === 0) return;
+        const picked = chart.notes.filter((n) => selectedIds.includes(n.id));
+        const beatMs = 60000 / Math.max(40, chart.bpm || 120);
+        const duped = picked.map((n) => ({
+          ...n,
+          id: uid('dup'),
+          timeMs: Math.min(durationMs - 60, Math.round(n.timeMs + beatMs)),
+        }));
+        commitNotes(
+          [...chart.notes, ...duped].sort((a, b) => a.timeMs - b.timeMs || a.lane - b.lane)
+        );
+        setSelectedIds(duped.map((d) => d.id));
+      } else if (action === 'mirror') mirrorNotes();
+      else if (action === 'toggleAccent') toggleAccentSelected();
+      else if (action === 'quantize') quantizeNotes();
+      else if (action === 'paste') pasteClipboardAt(atTimeMs);
+      else if (action === 'selectAll') setSelectedIds(chart.notes.map((n) => n.id));
+    },
+    [
+      chart.bpm,
+      chart.notes,
+      commitNotes,
+      deleteSelected,
+      durationMs,
+      mirrorNotes,
+      pasteClipboardAt,
+      quantizeNotes,
+      selectedIds,
+      toggleAccentSelected,
+    ]
+  );
 
   const handleTapBpm = () => {
     const now = performance.now();
@@ -438,22 +899,6 @@ export function StudioPage({
         setChart((c) => ({ ...c, bpm }));
       }
     }
-  };
-
-  const launchEditorTestPlay = () => {
-    stopPreview();
-    const ytId =
-      chart.youtubeId ||
-      (chart.youtubeUrl ? extractYouTubeId(chart.youtubeUrl) ?? undefined : undefined);
-    setHasTestPlayed(true);
-    onTestPlay(
-      {
-        ...chart,
-        youtubeId: ytId,
-        noteCount: chart.notes.length,
-      },
-      customBuffer
-    );
   };
 
   const handleLoadYoutube = async () => {
@@ -479,7 +924,7 @@ export function StudioPage({
           createdAt: prev.createdAt,
         },
       }));
-      pushToast('success', 'YouTube 영상 메타데이터 연결 완료', meta.title);
+      pushToast('success', 'YouTube 영상 연결 완료', meta.title);
     } catch (err) {
       pushToast('error', 'YouTube 링크 오류', err instanceof Error ? err.message : undefined);
     }
@@ -524,7 +969,7 @@ export function StudioPage({
     setChart(updated);
     pushToast(
       'success',
-      '임시 저장 완료 (로컬 저장소)',
+      '임시 저장 완료',
       `${updated.title} (${updated.notes.length} 노트)`
     );
   };
@@ -546,21 +991,14 @@ export function StudioPage({
       stopPreview();
       const savedList = saveDraftChart(imported);
       setDrafts(savedList);
-      setChart(imported);
-      setCustomBuffer(null);
-      setTagsInput((imported.tags ?? []).join(', '));
-      setUndoStack([]);
-      setRedoStack([]);
-      setSelectedIds([]);
-      setPlayheadMs(0);
-      setTab('editor');
+      loadChartIntoEditor(imported, null);
       pushToast(
         'success',
         'JSON 채보를 스튜디오로 불러왔습니다',
         `${imported.title} · ${imported.keyCount}K · 노트 ${imported.notes.length}개`
       );
     },
-    [pushToast, stopPreview]
+    [loadChartIntoEditor, pushToast, stopPreview]
   );
 
   const handleAutoRepair = () => {
@@ -572,9 +1010,22 @@ export function StudioPage({
     commitNotes(res.notes);
     pushToast(
       'success',
-      '자동 채보 검증 및 보정 완료',
-      `${res.report.repairedCount}건 보정 · 품질 점수 ${res.report.score}/100`
+      '자동 검증 및 보정 완료',
+      `${res.report.repairedCount}건 보정 · 점수 ${res.report.score}/100`
     );
+  };
+
+  const openEditorVersionHistory = async () => {
+    if (!isEditingPublished) return;
+    setEditorVersionsOpen(true);
+    setEditorVersions([]);
+    setEditorVersionsLoading(true);
+    try {
+      const list = await fetchChartVersions(chart.id, true);
+      setEditorVersions(list);
+    } finally {
+      setEditorVersionsLoading(false);
+    }
   };
 
   const handlePublish = async (meta: {
@@ -584,11 +1035,18 @@ export function StudioPage({
     levelRating: number;
     thumbnailUrl: string;
     versionSummary: string;
+    publishAsNewDifficulty?: boolean;
   }) => {
     if (!user) throw new Error('로그인이 필요합니다.');
     const prepared: Chart = {
       ...chart,
-      ...meta,
+      id: meta.publishAsNewDifficulty ? uid('draft') : chart.id,
+      version: meta.publishAsNewDifficulty ? 1 : chart.version,
+      title: meta.title,
+      description: meta.description,
+      visibility: meta.visibility,
+      levelRating: meta.levelRating,
+      thumbnailUrl: meta.thumbnailUrl,
       tags: tagsInput
         .split(',')
         .map((t) => t.trim())
@@ -597,9 +1055,23 @@ export function StudioPage({
     };
     const published = await publishChartToSupabase(prepared, user.id, meta.versionSummary);
     setChart(published);
-    pushToast('success', '커뮤니티에 게시되었습니다!', published.title);
+    setManageRefreshSignal((n) => n + 1);
+    pushToast(
+      'success',
+      meta.publishAsNewDifficulty
+        ? '새 난이도 시트를 게시했습니다'
+        : isEditingPublished
+          ? `v${published.version} 업데이트가 게시되었습니다`
+          : '커뮤니티에 게시되었습니다',
+      published.title
+    );
     onPublished(published);
   };
+
+  const validationIssues = useMemo(
+    () => [...validation.errors, ...validation.warnings].slice(0, 5),
+    [validation.errors, validation.warnings]
+  );
 
   return (
     <div
@@ -624,19 +1096,19 @@ export function StudioPage({
       }}
     >
       {studioDragOver && !jsonImportOpen && (
-        <div className="pointer-events-none fixed inset-4 z-40 flex items-center justify-center rounded-3xl border-2 border-dashed border-[var(--bv-primary)] bg-[#050811]/85 backdrop-blur-md">
+        <div className="pointer-events-none fixed inset-4 z-40 flex items-center justify-center rounded-3xl border-2 border-dashed border-white/40 bg-[#050811]/85 backdrop-blur-md">
           <div className="bv-glass flex items-center gap-3 rounded-2xl px-6 py-4 text-sm font-bold text-white shadow-2xl">
-            <FileJson className="h-6 w-6 text-[var(--bv-primary)]" />
-            <span>여기에 .json 채보 파일을 놓아 스튜디오 에디터로 바로 불러오기</span>
+            <FileJson className="h-6 w-6 text-white/80" />
+            <span>여기에 .json 채보 파일을 놓아 에디터로 바로 불러오기</span>
           </div>
         </div>
       )}
 
       {/* ===================================================================== */}
-      {/* TOP WORKSTATION HEADER BAR (Rhythm Plus V2 Studio Header)             */}
+      {/* TOP WORKSTATION HEADER BAR                                            */}
       {/* ===================================================================== */}
-      <div className="bv-glass flex flex-col gap-3 rounded-2xl px-4 py-3 xl:flex-row xl:items-center xl:justify-between">
-        {/* Left: Mode Switcher Capsule */}
+      <div className="bv-glass flex flex-col gap-3 rounded-2xl px-4 py-3 lg:flex-row lg:items-center lg:justify-between">
+        {/* Left: Mode Switcher Capsule (Manage -> AI -> Editor -> Drafts) */}
         <div className="flex flex-wrap items-center gap-2.5">
           <div className="flex items-center gap-2 pr-1">
             <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-white/[0.06] text-white/80">
@@ -645,9 +1117,10 @@ export function StudioPage({
             <span className="text-sm font-extrabold tracking-tight text-white">스튜디오</span>
           </div>
 
-          <div className="inline-flex items-center gap-1 rounded-full border border-white/10 bg-black/40 p-1">
+          <div className="inline-flex flex-wrap items-center gap-1 rounded-full border border-white/10 bg-black/40 p-1">
             {(
               [
+                { id: 'manage', label: '내 작품', icon: Layers },
                 { id: 'ai', label: '자동 생성', icon: Cpu },
                 { id: 'editor', label: '채보 에디터', icon: Music2 },
                 { id: 'drafts', label: `임시 저장 (${drafts.length})`, icon: FolderOpen },
@@ -690,99 +1163,38 @@ export function StudioPage({
                   {t.id === 'ai' && !aiGenerating && !aiHasUnreadResult && aiHasUnreadError && (
                     <span className="relative z-10 h-1.5 w-1.5 rounded-full bg-[#F43F5E]" />
                   )}
+                  {t.id === 'editor' && isEditingPublished && (
+                    <span className="relative z-10 rounded bg-white/10 px-1 py-0.5 font-display text-[9px] font-bold text-white/80">
+                      v{chart.version}
+                    </span>
+                  )}
                 </button>
               );
             })}
           </div>
         </div>
 
-        {/* Center (Editor mode): Floating Tool Capsule */}
-        {tab === 'editor' && (
-          <div className="inline-flex flex-wrap items-center gap-1 self-start rounded-full border border-white/12 bg-black/45 p-1 xl:self-center">
-            {(
-              [
-                { id: 'select', label: '선택', shortcut: '1', icon: MousePointer2 },
-                { id: 'tap', label: '노트', shortcut: '2', icon: PlusSquare },
-                { id: 'hold', label: '롱노트', shortcut: '3', icon: PlusSquare },
-                { id: 'erase', label: '지우개', shortcut: '4', icon: Eraser },
-              ] as const
-            ).map((t) => {
-              const Icon = t.icon;
-              const active = tool === t.id;
-              return (
-                <button
-                  key={t.id}
-                  type="button"
-                  onClick={() => {
-                    sharedAudioEngine.playClickSfx(false);
-                    setTool(t.id);
-                  }}
-                  className={cn(
-                    'relative inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-bold transition',
-                    active ? 'text-white' : 'text-white/55 hover:text-white'
-                  )}
-                >
-                  {active && (
-                    <motion.span
-                      layoutId="studio-tool-pill"
-                      transition={SPRING_CHEWY}
-                      className="absolute inset-0 rounded-full border border-[var(--bv-primary)]/50 bg-[var(--bv-primary)]/20"
-                    />
-                  )}
-                  <Icon className="relative z-10 h-3.5 w-3.5 text-[var(--bv-primary)]" />
-                  <span className="relative z-10">{t.label}</span>
-                  <span className="relative z-10 hidden font-mono text-[10px] text-white/45 sm:inline">
-                    {t.shortcut}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        )}
-
-        {/* Right: Undo/Redo + JSON Import + Save + Test + Publish */}
+        {/* Right: Primary Tab Actions (clean single line, never wraps awkwardly) */}
         <div className="flex flex-wrap items-center gap-1.5">
-          {tab === 'editor' && (
-            <>
-              <Button
-                size="icon"
-                variant="ghost"
-                aria-label="실행 취소"
-                title="실행 취소 (Ctrl+Z)"
-                onClick={undo}
-                disabled={undoStack.length === 0}
-              >
-                <Undo2 className="h-4 w-4" />
-              </Button>
-              <Button
-                size="icon"
-                variant="ghost"
-                aria-label="다시 실행"
-                title="다시 실행 (Ctrl+Y)"
-                onClick={redo}
-                disabled={redoStack.length === 0}
-              >
-                <Redo2 className="h-4 w-4" />
-              </Button>
-              {autoSaveStatus && (
-                <span className="hidden px-1.5 text-[11px] font-semibold text-[#34D399] 2xl:inline bv-tabular">
-                  ✓ {autoSaveStatus}
-                </span>
-              )}
-            </>
+          {tab === 'editor' && autoSaveStatus && !isEditingPublished && (
+            <span className="hidden px-1.5 text-[11px] font-medium text-[#34D399] xl:inline bv-tabular">
+              {autoSaveStatus}
+            </span>
           )}
 
-          <Button
-            size="sm"
-            variant="secondary"
-            icon={<FileJson className="h-3.5 w-3.5 text-[var(--bv-primary)]" />}
-            onClick={() => {
-              setDroppedJsonFile(null);
-              setJsonImportOpen(true);
-            }}
-          >
-            JSON 불러오기
-          </Button>
+          {tab !== 'manage' && tab !== 'editor' && (
+            <Button
+              size="sm"
+              variant="secondary"
+              icon={<FileJson className="h-3.5 w-3.5" />}
+              onClick={() => {
+                setDroppedJsonFile(null);
+                setJsonImportOpen(true);
+              }}
+            >
+              JSON 불러오기
+            </Button>
+          )}
 
           {tab === 'editor' && (
             <>
@@ -796,9 +1208,18 @@ export function StudioPage({
               </Button>
               <Button
                 size="sm"
+                variant="secondary"
+                title="현재 재생 위치부터 바로 테스트 (Shift+P)"
+                onClick={() => launchEditorTestPlay(true)}
+              >
+                구간 테스트
+              </Button>
+              <Button
+                size="sm"
                 variant="play"
                 icon={<Play className="h-3.5 w-3.5 fill-current" />}
-                onClick={launchEditorTestPlay}
+                title="처음부터 테스트 플레이 (P)"
+                onClick={() => launchEditorTestPlay(false)}
               >
                 테스트
               </Button>
@@ -808,12 +1229,175 @@ export function StudioPage({
                 icon={<Upload className="h-3.5 w-3.5" />}
                 onClick={() => setPublishOpen(true)}
               >
-                게시하기
+                {isEditingPublished ? `v${chart.version + 1} 게시` : '게시하기'}
               </Button>
             </>
           )}
         </div>
       </div>
+
+      {/* Dedicated Single-Row Editor Command Strip (Tools, Live Record, Undo/Redo, Guide) */}
+      {tab === 'editor' && (
+        <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-white/[0.09] bg-[#11151E]/90 px-3.5 py-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex flex-wrap items-center gap-1 rounded-full border border-white/12 bg-black/45 p-1">
+              {(
+                [
+                  { id: 'select', label: '선택', shortcut: '1', icon: MousePointer2 },
+                  { id: 'tap', label: '노트', shortcut: '2', icon: PlusSquare },
+                  { id: 'hold', label: '롱노트', shortcut: '3', icon: PlusSquare },
+                  { id: 'erase', label: '지우개', shortcut: '4', icon: Eraser },
+                ] as const
+              ).map((t) => {
+                const Icon = t.icon;
+                const active = tool === t.id;
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => {
+                      sharedAudioEngine.playClickSfx(false);
+                      setTool(t.id);
+                    }}
+                    className={cn(
+                      'relative inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-bold transition',
+                      active ? 'text-white' : 'text-white/55 hover:text-white'
+                    )}
+                  >
+                    {active && (
+                      <motion.span
+                        layoutId="studio-tool-pill"
+                        transition={SPRING_CHEWY}
+                        className="absolute inset-0 rounded-full border border-white/25 bg-white/[0.12]"
+                      />
+                    )}
+                    <Icon className="relative z-10 h-3.5 w-3.5" />
+                    <span className="relative z-10">{t.label}</span>
+                    <span className="relative z-10 hidden font-mono text-[10px] text-white/45 sm:inline">
+                      {t.shortcut}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setRecordMode((v) => !v)}
+              title="실시간 키 입력 녹화 모드 (R)"
+              className={cn(
+                'inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-bold transition',
+                recordMode
+                  ? 'border-[#F43F5E]/60 bg-[#F43F5E]/18 text-[#FDA4AF]'
+                  : 'border-white/12 bg-black/40 text-white/65 hover:border-white/25 hover:text-white'
+              )}
+            >
+              <Radio className={cn('h-3.5 w-3.5', recordMode && 'animate-pulse text-[#F43F5E]')} />
+              <span>녹화</span>
+              <span className="hidden font-mono text-[10px] opacity-65 sm:inline">R</span>
+            </button>
+
+            {recordMode && (
+              <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-white/10 bg-black/35 px-3 py-1 text-[11px] text-white/80">
+                <input
+                  type="checkbox"
+                  checked={recordAutoSnap}
+                  onChange={(e) => setRecordAutoSnap(e.target.checked)}
+                  className="accent-white"
+                />
+                <span>1/{snapDiv} 스냅 자동 맞춤</span>
+              </label>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Button
+              size="icon"
+              variant="ghost"
+              aria-label="실행 취소"
+              title="실행 취소 (Ctrl+Z)"
+              onClick={undo}
+              disabled={undoStack.length === 0}
+            >
+              <Undo2 className="h-4 w-4" />
+            </Button>
+            <Button
+              size="icon"
+              variant="ghost"
+              aria-label="다시 실행"
+              title="다시 실행 (Ctrl+Y)"
+              onClick={redo}
+              disabled={redoStack.length === 0}
+            >
+              <Redo2 className="h-4 w-4" />
+            </Button>
+            {isEditingPublished && (
+              <Button
+                size="sm"
+                variant="secondary"
+                icon={<History className="h-3.5 w-3.5" />}
+                onClick={() => void openEditorVersionHistory()}
+              >
+                버전 기록
+              </Button>
+            )}
+            <Button
+              size="sm"
+              variant="secondary"
+              icon={<FileJson className="h-3.5 w-3.5" />}
+              onClick={() => {
+                setDroppedJsonFile(null);
+                setJsonImportOpen(true);
+              }}
+            >
+              JSON 불러오기
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              aria-label="단축키 및 에디터 가이드"
+              title="단축키 및 에디터 가이드 (?)"
+              icon={<HelpCircle className="h-3.5 w-3.5" />}
+              onClick={() => setShortcutsOpen(true)}
+            >
+              가이드
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {/* ===================================================================== */}
+      {/* TAB 0: MY STUDIO — PUBLISHED SONGS & SHEETS MANAGER (Rhythm Plus V2)  */}
+      {/* ===================================================================== */}
+      {tab === 'manage' && (
+        <StudioManagePanel
+          drafts={drafts}
+          refreshSignal={manageRefreshSignal}
+          onOpenInEditor={(targetChart) => {
+            stopPreview();
+            loadChartIntoEditor(targetChart, null);
+          }}
+          onOpenNewDifficultyInEditor={(newDiffDraft) => {
+            stopPreview();
+            loadChartIntoEditor(newDiffDraft, null);
+          }}
+          onCreateNewSongInEditor={(newSongDraft) => {
+            stopPreview();
+            loadChartIntoEditor(newSongDraft, null);
+          }}
+          onPlaytestChart={(targetChart) => {
+            stopPreview();
+            onTestPlay(targetChart, null);
+          }}
+          onOpenSongDetail={onOpenSongDetail}
+          onSwitchToAi={() => setTab('ai')}
+          onOpenJsonImport={() => {
+            setDroppedJsonFile(null);
+            setJsonImportOpen(true);
+          }}
+          onCatalogChanged={onCatalogChanged}
+        />
+      )}
 
       {/* ===================================================================== */}
       {/* TAB 1: GEMINI AI & DSP AUTO GENERATOR                                 */}
@@ -851,13 +1435,8 @@ export function StudioPage({
                 createdAt: new Date().toISOString(),
               },
             };
-            setChart(nextChart);
-            setCustomBuffer(payload.audioBuffer ?? null);
-            setTagsInput(nextChart.tags.join(', '));
-            setUndoStack([]);
-            setRedoStack([]);
-            setTab('editor');
-            pushToast('success', '생성된 채보를 3패널 에디터로 불러왔습니다');
+            loadChartIntoEditor(nextChart, payload.audioBuffer ?? null);
+            pushToast('success', '생성된 채보를 에디터로 불러왔습니다');
           }}
           onTestPlay={(payload) => {
             const tempChart: Chart = {
@@ -904,7 +1483,7 @@ export function StudioPage({
             <Button
               size="sm"
               variant="secondary"
-              icon={<FileJson className="h-3.5 w-3.5 text-[var(--bv-primary)]" />}
+              icon={<FileJson className="h-3.5 w-3.5" />}
               onClick={() => {
                 setDroppedJsonFile(null);
                 setJsonImportOpen(true);
@@ -915,9 +1494,7 @@ export function StudioPage({
             <Button
               size="sm"
               onClick={() => {
-                setChart(createBlankChart());
-                setCustomBuffer(null);
-                setTab('editor');
+                loadChartIntoEditor(createBlankChart(), null);
               }}
             >
               새 맵 만들기
@@ -935,7 +1512,7 @@ export function StudioPage({
                     <div className="flex items-center gap-2">
                       <DifficultyBadge difficulty={d.difficulty} rating={d.levelRating} />
                       <SourceBadge source={d.source} />
-                      <span className="font-display text-xs font-bold text-[var(--bv-primary)]">
+                      <span className="font-display text-xs font-bold text-white/80">
                         {d.keyCount}K
                       </span>
                     </div>
@@ -949,12 +1526,7 @@ export function StudioPage({
                       size="sm"
                       className="flex-1"
                       icon={<FolderOpen className="h-3.5 w-3.5" />}
-                      onClick={() => {
-                        setChart(structuredClone(d));
-                        setCustomBuffer(null);
-                        setTagsInput((d.tags ?? []).join(', '));
-                        setTab('editor');
-                      }}
+                      onClick={() => loadChartIntoEditor(d, null)}
                     >
                       열기
                     </Button>
@@ -991,30 +1563,69 @@ export function StudioPage({
       )}
 
       {/* ===================================================================== */}
-      {/* TAB 3: 3-PANEL PRO CHART WORKSTATION + BOTTOM TRANSPORT SCRUBBER      */}
+      {/* TAB 3: RHYTHM PLUS V2-INSPIRED PRO CHART EDITOR                       */}
       {/* ===================================================================== */}
       {tab === 'editor' && (
         <div className="space-y-4">
+          {/* Context Banner: Editing Published Post OR Adding Difficulty */}
+          {(isEditingPublished || isAddingDifficultyToSong) && (
+            <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-white/10 bg-[#11151E]/90 px-3.5 py-2 text-xs">
+              <div className="flex flex-wrap items-center gap-3">
+                {isEditingPublished && (
+                  <div className="flex items-center gap-2 text-white/85">
+                    <span className="h-2 w-2 rounded-full bg-[#38BDF8]" />
+                    <span>
+                      게시물 수정 중 · <strong>{chart.title}</strong> (현재 v{chart.version})
+                    </span>
+                  </div>
+                )}
+                {isAddingDifficultyToSong && (
+                  <div className="flex items-center gap-2 text-[#A7F3D0]">
+                    <span className="h-2 w-2 rounded-full bg-[#34D399]" />
+                    <span>
+                      기존 곡에 새 난이도 시트 추가 중 ·{' '}
+                      <strong>{chart.song?.title || chart.title}</strong>
+                    </span>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
           <div className="grid items-start gap-4 xl:grid-cols-12">
             {/* --------------------------------------------------------------- */}
-            {/* LEFT PANEL (3 cols): Audio Source & Song Metadata               */}
+            {/* LEFT PANEL (3 cols): Live YouTube Monitor, Timing & Metadata    */}
             {/* --------------------------------------------------------------- */}
             <Card className="space-y-3.5 p-4 xl:col-span-3">
               <div className="flex items-center justify-between">
-                <h2 className="text-sm font-extrabold text-white">음원 및 곡 설정</h2>
+                <h2 className="text-sm font-extrabold text-white">음원 · 타이밍 설정</h2>
                 <SourceBadge source={chart.source} />
               </div>
 
-              {/* YouTube Source Box */}
+              {/* YouTube Source + Real Synced Live Monitor */}
               <div className="space-y-2 rounded-2xl border border-white/[0.08] bg-black/35 p-3 text-xs">
                 <div className="flex items-center justify-between">
                   <span className="flex items-center gap-1.5 font-bold text-white/85">
-                    <Youtube className="h-3.5 w-3.5 text-[#FB7185]" /> YouTube 음원 / BGA
+                    <Youtube className="h-3.5 w-3.5 text-[#FB7185]" /> YouTube 동기화
                   </span>
                   {chart.youtubeId && (
-                    <span className="inline-flex items-center gap-1 text-[10px] font-bold text-[#34D399]">
-                      <CheckCircle2 className="h-3 w-3" /> 연결됨
-                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <span className="inline-flex items-center gap-1 text-[10px] font-bold text-[#34D399]">
+                        <CheckCircle2 className="h-3 w-3" /> 연결됨
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setYtVideoVisible((v) => !v)}
+                        title={ytVideoVisible ? '영상 화면 가리기 (소리는 유지)' : '영상 화면 보기'}
+                        className="rounded p-0.5 text-white/50 hover:bg-white/10 hover:text-white"
+                      >
+                        {ytVideoVisible ? (
+                          <Eye className="h-3.5 w-3.5" />
+                        ) : (
+                          <EyeOff className="h-3.5 w-3.5" />
+                        )}
+                      </button>
+                    </div>
                   )}
                 </div>
                 <div className="flex gap-1.5">
@@ -1033,39 +1644,115 @@ export function StudioPage({
                       }));
                     }}
                     placeholder="YouTube URL 또는 영상 ID..."
-                    className="min-w-0 flex-1 rounded-xl border border-white/12 bg-black/45 px-2.5 py-1.5 text-xs text-white outline-none focus:border-[var(--bv-primary)]"
+                    className="min-w-0 flex-1 rounded-xl border border-white/12 bg-black/45 px-2.5 py-1.5 text-xs text-white outline-none focus:border-white/30"
                   />
                   <Button size="sm" variant="secondary" onClick={handleLoadYoutube}>
                     연결
                   </Button>
                 </div>
+
                 {chart.youtubeId && (
-                  <div className="overflow-hidden rounded-xl border border-white/10">
-                    <img
-                      src={getYouTubeThumbnailUrl(chart.youtubeId, 'hq')}
-                      alt="YouTube 배경 미리보기"
-                      className="h-20 w-full object-cover"
+                  <div className="relative aspect-video w-full overflow-hidden rounded-xl border border-white/10 bg-black">
+                    <YouTubeBackground
+                      ref={ytPlayerRef}
+                      videoId={chart.youtubeId}
+                      startSec={chart.startTimeSec}
+                      endSec={chart.endTimeSec}
+                      volume={settings.musicVolume * 100}
+                      muted={settings.musicVolume === 0}
+                      visible={ytVideoVisible}
+                      dim={0.18}
+                      onReady={() => {
+                        const dur = Math.round(ytPlayerRef.current?.getDuration() || 0);
+                        if (dur >= 15 && dur <= 600 && chart.endTimeSec === 60 && chart.notes.length === 0) {
+                          setChart((c) => ({ ...c, endTimeSec: dur }));
+                        }
+                      }}
                     />
                   </div>
                 )}
               </div>
 
               <label className="block space-y-1 text-xs">
-                <span className="text-white/60">로컬 오디오 파일 (BPM 자동 추정)</span>
+                <span className="text-white/60">로컬 오디오 (파형 표시 · BPM 추정)</span>
                 <input
                   type="file"
                   accept="audio/*"
                   onChange={(e) => handleAudioImport(e.target.files?.[0] ?? null)}
-                  className="w-full text-[11px] text-white/65 file:mr-2 file:rounded-lg file:border-0 file:bg-[var(--bv-primary)]/18 file:px-2.5 file:py-1 file:text-xs file:font-bold file:text-[var(--bv-primary)]"
+                  className="w-full text-[11px] text-white/65 file:mr-2 file:rounded-lg file:border-0 file:bg-white/10 file:px-2.5 py-1 file:text-xs file:font-semibold file:text-white"
                 />
               </label>
+
+              {/* BPM & Beat Grid Offset */}
+              <div className="space-y-2.5 rounded-2xl border border-white/[0.08] bg-black/30 p-3 text-xs">
+                <div className="space-y-1">
+                  <span className="text-white/60">BPM</span>
+                  <div className="flex gap-1.5">
+                    <input
+                      type="number"
+                      min={40}
+                      max={300}
+                      value={chart.bpm}
+                      onChange={(e) =>
+                        setChart((c) => ({ ...c, bpm: Number(e.target.value) || 120 }))
+                      }
+                      className="min-w-0 flex-1 rounded-xl border border-white/12 bg-black/40 px-3 py-1.5 font-display text-sm font-bold text-white"
+                    />
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      icon={<Hand className="h-3.5 w-3.5" />}
+                      onClick={handleTapBpm}
+                    >
+                      탭
+                    </Button>
+                  </div>
+                </div>
+
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span className="text-white/60">첫 박자 오프셋 (ms)</span>
+                    <button
+                      type="button"
+                      onClick={() => setGridOffsetMs(Math.round(playheadMs))}
+                      className="text-[10px] font-semibold text-white/70 hover:text-white hover:underline"
+                    >
+                      현재 위치로 설정
+                    </button>
+                  </div>
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => setGridOffsetMs((v) => v - 10)}
+                      className="rounded-lg border border-white/10 bg-white/[0.05] px-2 py-1 font-display text-[10px] font-bold text-white/80 hover:bg-white/10"
+                    >
+                      -10
+                    </button>
+                    <input
+                      type="number"
+                      min={-2000}
+                      max={10000}
+                      value={gridOffsetMs}
+                      onChange={(e) => setGridOffsetMs(Number(e.target.value) || 0)}
+                      className="min-w-0 flex-1 rounded-lg border border-white/12 bg-black/45 px-2 py-1 text-center font-display text-xs text-white bv-tabular"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setGridOffsetMs((v) => v + 10)}
+                      className="rounded-lg border border-white/10 bg-white/[0.05] px-2 py-1 font-display text-[10px] font-bold text-white/80 hover:bg-white/10"
+                    >
+                      +10
+                    </button>
+                  </div>
+                </div>
+              </div>
 
               <label className="block space-y-1 text-xs">
                 <span className="text-white/60">맵 제목</span>
                 <input
                   value={chart.title}
                   onChange={(e) => setChart((c) => ({ ...c, title: e.target.value }))}
-                  className="w-full rounded-xl border border-white/12 bg-black/40 px-3 py-2 text-xs font-semibold text-white outline-none focus:border-[var(--bv-primary)]"
+                  className="w-full rounded-xl border border-white/12 bg-black/40 px-3 py-2 text-xs font-semibold text-white outline-none focus:border-white/30"
                 />
               </label>
 
@@ -1091,36 +1778,12 @@ export function StudioPage({
                       },
                     }))
                   }
-                  className="w-full rounded-xl border border-white/12 bg-black/40 px-3 py-2 text-xs text-white outline-none focus:border-[var(--bv-primary)]"
+                  className="w-full rounded-xl border border-white/12 bg-black/40 px-3 py-2 text-xs text-white outline-none focus:border-white/30"
                 />
               </label>
 
               <div className="space-y-1.5 text-xs">
-                <span className="text-white/60">BPM</span>
-                <div className="flex gap-1.5">
-                  <input
-                    type="number"
-                    min={40}
-                    max={300}
-                    value={chart.bpm}
-                    onChange={(e) =>
-                      setChart((c) => ({ ...c, bpm: Number(e.target.value) || 120 }))
-                    }
-                    className="min-w-0 flex-1 rounded-xl border border-white/12 bg-black/40 px-3 py-1.5 font-display text-sm font-bold text-white"
-                  />
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    icon={<Hand className="h-3.5 w-3.5" />}
-                    onClick={handleTapBpm}
-                  >
-                    박자 탭
-                  </Button>
-                </div>
-              </div>
-
-              <div className="space-y-1.5 text-xs">
-                <span className="text-white/60">난이도 & 키 모드</span>
+                <span className="text-white/60">난이도 · 키 모드</span>
                 <div className="grid grid-cols-4 gap-1">
                   {(['easy', 'normal', 'hard', 'expert'] as DifficultyKey[]).map((d) => {
                     const meta = DIFFICULTY_META[d];
@@ -1155,7 +1818,7 @@ export function StudioPage({
                       className={cn(
                         'rounded-lg border py-1.5 font-display text-[11px] font-bold transition',
                         chart.keyCount === k
-                          ? 'border-[var(--bv-primary)] bg-[var(--bv-primary)]/18 text-[var(--bv-primary)]'
+                          ? 'border-white/30 bg-white/14 text-white'
                           : 'border-white/10 bg-black/35 text-white/60'
                       )}
                     >
@@ -1210,9 +1873,9 @@ export function StudioPage({
             </Card>
 
             {/* --------------------------------------------------------------- */}
-            {/* CENTER STAGE (6 cols): Theater Note Highway + Shortcut Legend   */}
+            {/* CENTER STAGE (6 cols): Pro Vertical Highway + Minimap           */}
             {/* --------------------------------------------------------------- */}
-            <div className="relative overflow-hidden rounded-3xl border border-white/12 bg-[#03050A] p-3 shadow-2xl xl:col-span-6">
+            <div className="relative overflow-hidden rounded-3xl border border-white/12 bg-[#06080E] p-3 shadow-2xl xl:col-span-6">
               <TimelineCanvas
                 notes={chart.notes}
                 selectedIds={selectedIds}
@@ -1221,36 +1884,51 @@ export function StudioPage({
                 bpm={chart.bpm}
                 durationMs={durationMs}
                 snapDiv={snapDiv}
+                gridOffsetMs={gridOffsetMs}
                 zoomPxPerSec={zoomPxPerSec}
                 playheadMs={playheadMs}
                 tool={tool}
+                waveformPeaks={waveformPeaks}
+                pressedLanes={pressedLanes}
+                recordingHolds={recordingHolds}
+                recordMode={recordMode}
+                isPlaying={previewPlaying}
+                hasClipboard={clipboard.length > 0}
                 onNotesChange={commitNotes}
                 onSelectChange={setSelectedIds}
-                onSeek={(t) => setPlayheadMs(t)}
+                onSeek={handleSeek}
+                onZoomChange={setZoomPxPerSec}
+                onContextAction={handleContextAction}
               />
 
-              {/* Bottom-Left Translucent Shortcut Overlay (Rhythm Plus V2 Studio style) */}
-              <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 px-2 text-[11px] text-white/50">
+              {/* Compact Bottom Shortcut Strip */}
+              <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 px-1 text-[11px] text-white/45">
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                  <span>클릭: 배치 / 선택</span>
-                  <span>Shift+클릭: 강조 / 다중 선택</span>
-                  <span>드래그: 롱노트 / 이동</span>
-                  <span>우클릭: 즉시 삭제</span>
+                  <span>Space 재생</span>
+                  <span>R 녹화</span>
+                  <span>Shift+휠 박자 이동</span>
+                  <span>우클릭 메뉴</span>
                 </div>
-                <span className="font-mono text-[10px] text-white/40">Ctrl+Z · Y · C · V</span>
+                <button
+                  type="button"
+                  onClick={() => setShortcutsOpen(true)}
+                  className="font-semibold text-white/65 transition hover:text-white"
+                >
+                  단축키 전체 보기 (?)
+                </button>
               </div>
             </div>
 
             {/* --------------------------------------------------------------- */}
-            {/* RIGHT PANEL (3 cols): Note Inspector, Pattern Tools & QA        */}
+            {/* RIGHT PANEL (3 cols): Note Inspector, Pattern Tools & Auto-Mod  */}
             {/* --------------------------------------------------------------- */}
             <div className="space-y-3.5 xl:col-span-3">
-              {/* 1. Note Info & Pattern Transform Card */}
+              {/* 1. Note Inspector & Pattern Transform */}
               <Card className="space-y-3.5 p-4">
                 <div className="flex items-center justify-between">
                   <h2 className="flex items-center gap-1.5 text-sm font-extrabold text-white">
-                    <Music2 className="h-4 w-4 text-[var(--bv-primary)]" />
-                    노트 정보
+                    <Music2 className="h-4 w-4 text-white/75" />
+                    노트 편집
                   </h2>
                   <span className="rounded-full bg-white/[0.07] px-2.5 py-0.5 font-display text-[10px] font-bold text-white/75 bv-tabular">
                     선택 {selectedIds.length}개
@@ -1261,8 +1939,8 @@ export function StudioPage({
                 <div className="space-y-2 rounded-2xl border border-white/[0.08] bg-black/35 p-3 text-xs bv-tabular">
                   {singleSelectedNote ? (
                     <div className="space-y-2">
-                      <div className="flex items-center justify-between text-[11px] font-bold text-[var(--bv-gold)]">
-                        <span>선택된 단일 노트 편집</span>
+                      <div className="flex items-center justify-between text-[11px] font-bold text-[#FBBF24]">
+                        <span>단일 노트 속성</span>
                         <span>{singleSelectedNote.type === 'hold' ? '롱노트' : '일반 노트'}</span>
                       </div>
                       <div className="grid grid-cols-2 gap-2">
@@ -1309,12 +1987,37 @@ export function StudioPage({
                           />
                         </label>
                       </div>
+                      {singleSelectedNote.type === 'hold' && (
+                        <label className="block space-y-0.5 text-[11px]">
+                          <span className="text-white/55">롱노트 길이 (ms)</span>
+                          <input
+                            type="number"
+                            min={0}
+                            value={Math.round(singleSelectedNote.durationMs)}
+                            onChange={(e) => {
+                              const nextDur = Math.max(0, Number(e.target.value) || 0);
+                              commitNotes(
+                                chart.notes.map((n) =>
+                                  n.id === singleSelectedNote.id
+                                    ? {
+                                        ...n,
+                                        durationMs: nextDur >= 100 ? nextDur : 0,
+                                        type: nextDur >= 100 ? 'hold' : 'tap',
+                                      }
+                                    : n
+                                )
+                              );
+                            }}
+                            className="w-full rounded-lg border border-white/12 bg-black/50 px-2 py-1 font-display text-xs text-white"
+                          />
+                        </label>
+                      )}
                     </div>
                   ) : (
                     <p className="text-[11px] text-white/55">
                       {selectedIds.length > 1
-                        ? `${selectedIds.length}개의 노트가 다중 선택되었습니다.`
-                        : '선택 도구(1)로 노트를 클릭하면 정밀 타이밍과 레인을 확인·수정할 수 있습니다.'}
+                        ? `${selectedIds.length}개 노트가 선택됨 — 드래그 이동, 우클릭 메뉴, 단축키 편집이 가능합니다.`
+                        : '선택 도구(1)로 박스를 드래그해 여러 노트를 한 번에 선택하거나 롱노트 끝단을 드래그해 길이를 조절할 수 있습니다.'}
                     </p>
                   )}
 
@@ -1327,52 +2030,77 @@ export function StudioPage({
                     </div>
                     <div className="flex justify-between">
                       <span className="text-white/55">라인별 분포</span>
-                      <span className="font-display font-bold text-[var(--bv-primary)]">
+                      <span className="font-display font-bold text-white/85">
                         {noteStats.laneCounts.join(' - ')}
                       </span>
                     </div>
                     <div className="flex justify-between">
                       <span className="text-white/55">채보 끝 시간</span>
-                      <span className="font-display font-bold text-white/90">
+                      <span className="font-display font-bold text-white/85">
                         {formatTimeMs(noteStats.lastEndMs)}
                       </span>
                     </div>
                   </div>
                 </div>
 
-                {/* 1-Click Pattern Action Grid (Mirror / Copy / Paste / Clear) */}
-                <div className="grid grid-cols-2 gap-2">
+                {/* Pattern Action Grid */}
+                <div className="grid grid-cols-2 gap-1.5">
                   <motion.button
                     type="button"
-                    whileTap={{ scale: 0.95 }}
+                    whileTap={{ scale: 0.96 }}
+                    transition={SPRING_SNAPPY}
+                    disabled={chart.notes.length === 0}
+                    onClick={quantizeNotes}
+                    title="선택(또는 전체) 노트를 현재 1/N 박자 그리드에 맞춤 (Q)"
+                    className="flex items-center justify-center gap-1.5 rounded-xl border border-white/12 bg-white/[0.05] py-2 text-xs font-semibold text-white/85 transition hover:border-white/25 hover:bg-white/[0.1] disabled:opacity-40"
+                  >
+                    <Grid className="h-3.5 w-3.5 text-white/70" />
+                    <span>그리드 정렬</span>
+                  </motion.button>
+
+                  <motion.button
+                    type="button"
+                    whileTap={{ scale: 0.96 }}
                     transition={SPRING_SNAPPY}
                     disabled={chart.notes.length === 0}
                     onClick={mirrorNotes}
-                    className="flex items-center justify-center gap-1.5 rounded-xl border border-white/12 bg-white/[0.05] py-2 text-xs font-bold text-white/85 transition hover:border-white/25 hover:bg-white/[0.1] disabled:opacity-40"
+                    className="flex items-center justify-center gap-1.5 rounded-xl border border-white/12 bg-white/[0.05] py-2 text-xs font-semibold text-white/85 transition hover:border-white/25 hover:bg-white/[0.1] disabled:opacity-40"
                   >
-                    <FlipHorizontal2 className="h-3.5 w-3.5 text-[var(--bv-primary)]" />
+                    <FlipHorizontal2 className="h-3.5 w-3.5 text-white/70" />
                     <span>좌우 반전</span>
                   </motion.button>
 
                   <motion.button
                     type="button"
-                    whileTap={{ scale: 0.95 }}
+                    whileTap={{ scale: 0.96 }}
+                    transition={SPRING_SNAPPY}
+                    disabled={selectedIds.length === 0}
+                    onClick={toggleAccentSelected}
+                    className="flex items-center justify-center gap-1.5 rounded-xl border border-white/12 bg-white/[0.05] py-2 text-xs font-semibold text-white/85 transition hover:border-white/25 hover:bg-white/[0.1] disabled:opacity-40"
+                  >
+                    <Sparkles className="h-3.5 w-3.5 text-[#F472B6]" />
+                    <span>강조 토글</span>
+                  </motion.button>
+
+                  <motion.button
+                    type="button"
+                    whileTap={{ scale: 0.96 }}
                     transition={SPRING_SNAPPY}
                     disabled={selectedIds.length === 0}
                     onClick={copySelected}
-                    className="flex items-center justify-center gap-1.5 rounded-xl border border-white/12 bg-white/[0.05] py-2 text-xs font-bold text-white/85 transition hover:border-white/25 hover:bg-white/[0.1] disabled:opacity-40"
+                    className="flex items-center justify-center gap-1.5 rounded-xl border border-white/12 bg-white/[0.05] py-2 text-xs font-semibold text-white/85 transition hover:border-white/25 hover:bg-white/[0.1] disabled:opacity-40"
                   >
-                    <Copy className="h-3.5 w-3.5 text-[var(--bv-secondary)]" />
+                    <Copy className="h-3.5 w-3.5 text-white/70" />
                     <span>선택 복사</span>
                   </motion.button>
 
                   <motion.button
                     type="button"
-                    whileTap={{ scale: 0.95 }}
+                    whileTap={{ scale: 0.96 }}
                     transition={SPRING_SNAPPY}
                     disabled={clipboard.length === 0}
                     onClick={pasteClipboard}
-                    className="flex items-center justify-center gap-1.5 rounded-xl border border-white/12 bg-white/[0.05] py-2 text-xs font-bold text-white/85 transition hover:border-white/25 hover:bg-white/[0.1] disabled:opacity-40"
+                    className="flex items-center justify-center gap-1.5 rounded-xl border border-white/12 bg-white/[0.05] py-2 text-xs font-semibold text-white/85 transition hover:border-white/25 hover:bg-white/[0.1] disabled:opacity-40"
                   >
                     <ClipboardPaste className="h-3.5 w-3.5 text-[#34D399]" />
                     <span>붙여넣기</span>
@@ -1380,7 +2108,7 @@ export function StudioPage({
 
                   <motion.button
                     type="button"
-                    whileTap={{ scale: 0.95 }}
+                    whileTap={{ scale: 0.96 }}
                     transition={SPRING_SNAPPY}
                     disabled={chart.notes.length === 0}
                     onClick={() => {
@@ -1394,14 +2122,14 @@ export function StudioPage({
                       setSelectedIds([]);
                       pushToast('info', '모든 노트를 비웠습니다', 'Ctrl+Z로 되돌릴 수 있습니다.');
                     }}
-                    className="flex items-center justify-center gap-1.5 rounded-xl border border-white/12 bg-white/[0.05] py-2 text-xs font-bold text-white/75 transition hover:border-[#FB7185]/45 hover:text-[#FB7185] disabled:opacity-40"
+                    className="flex items-center justify-center gap-1.5 rounded-xl border border-white/12 bg-white/[0.05] py-2 text-xs font-semibold text-white/75 transition hover:border-[#FB7185]/45 hover:text-[#FB7185] disabled:opacity-40"
                   >
                     <RotateCcw className="h-3.5 w-3.5" />
                     <span>전체 비우기</span>
                   </motion.button>
                 </div>
 
-                {/* Quick Sync Timing Nudge inside Studio Inspector */}
+                {/* Quick Sync Timing Nudge */}
                 <div className="space-y-1.5 rounded-2xl border border-white/[0.08] bg-black/35 p-2.5 text-[11px]">
                   <div className="flex items-center justify-between text-white/65">
                     <span className="font-bold text-white/85">싱크 일괄 이동</span>
@@ -1425,7 +2153,7 @@ export function StudioPage({
                 </div>
               </Card>
 
-              {/* 2. Automated Quality Inspection Card */}
+              {/* 2. Automated Quality Inspection (Auto-Mod with Click-to-Jump) */}
               <Card className="space-y-3 p-4 text-xs">
                 <div className="flex items-center justify-between">
                   <span className="flex items-center gap-1.5 text-sm font-extrabold text-white">
@@ -1472,6 +2200,30 @@ export function StudioPage({
                   </div>
                 </div>
 
+                {validationIssues.length > 0 && (
+                  <div className="max-h-32 space-y-1 overflow-y-auto pr-0.5">
+                    {validationIssues.map((iss, idx) => (
+                      <button
+                        key={`${iss.code}-${idx}`}
+                        type="button"
+                        onClick={() => {
+                          if (typeof iss.timeMs === 'number') handleSeek(iss.timeMs);
+                          if (iss.noteId) setSelectedIds([iss.noteId]);
+                        }}
+                        className="flex w-full items-start gap-1.5 rounded-lg border border-white/[0.06] bg-black/30 px-2 py-1.5 text-left text-[11px] transition hover:border-white/20 hover:bg-white/[0.06]"
+                      >
+                        <AlertTriangle
+                          className={cn(
+                            'mt-0.5 h-3 w-3 shrink-0',
+                            iss.severity === 'error' ? 'text-[#FB7185]' : 'text-[#FBBF24]'
+                          )}
+                        />
+                        <span className="line-clamp-2 flex-1 text-white/75">{iss.message}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+
                 {(validation.errors.length > 0 || validation.warnings.length > 0) && (
                   <Button
                     size="sm"
@@ -1484,14 +2236,14 @@ export function StudioPage({
                 )}
               </Card>
 
-              {/* 3. JSON & Export Card */}
+              {/* 3. JSON Import / Export Card */}
               <Card className="space-y-2.5 p-4">
-                <div className="text-xs font-extrabold text-white/85">파일 입출력 & 게시</div>
+                <div className="text-xs font-extrabold text-white/85">파일 입출력</div>
                 <div className="grid grid-cols-2 gap-2">
                   <Button
                     size="sm"
                     variant="secondary"
-                    icon={<FileJson className="h-3.5 w-3.5 text-[var(--bv-primary)]" />}
+                    icon={<FileJson className="h-3.5 w-3.5" />}
                     onClick={() => {
                       setDroppedJsonFile(null);
                       setJsonImportOpen(true);
@@ -1515,9 +2267,9 @@ export function StudioPage({
           {/* ================================================================= */}
           {/* BOTTOM FULL-WIDTH TRANSPORT SCRUBBER BAR (Rhythm Plus V2 style)   */}
           {/* ================================================================= */}
-          <div className="sticky bottom-16 z-30 flex flex-col gap-3 rounded-2xl border border-white/14 bg-[#0B1120]/95 px-4 py-3 shadow-[0_-10px_35px_rgba(0,0,0,0.65)] backdrop-blur-2xl md:bottom-3 lg:flex-row lg:items-center">
-            {/* Left: Play/Pause + Rewind + Timecode */}
-            <div className="flex items-center gap-2.5">
+          <div className="sticky bottom-16 z-30 flex flex-col gap-3 rounded-2xl border border-white/14 bg-[#0B101B]/95 px-4 py-3 shadow-[0_-10px_35px_rgba(0,0,0,0.65)] backdrop-blur-2xl md:bottom-3 xl:flex-row xl:items-center">
+            {/* Left: Play/Pause + Rewind + Timecode + Speed + Metronome/Hitsound */}
+            <div className="flex flex-wrap items-center gap-2">
               <motion.button
                 type="button"
                 whileHover={{ scale: 1.07 }}
@@ -1541,10 +2293,7 @@ export function StudioPage({
 
               <button
                 type="button"
-                onClick={() => {
-                  stopPreview();
-                  setPlayheadMs(0);
-                }}
+                onClick={() => handleSeek(0)}
                 title="처음으로 (00:00)"
                 aria-label="처음으로 이동"
                 className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-white/12 bg-white/[0.05] text-white/75 transition hover:bg-white/15 hover:text-white"
@@ -1553,10 +2302,66 @@ export function StudioPage({
               </button>
 
               <div className="font-display text-xs font-bold text-white bv-tabular">
-                <span className="text-[var(--bv-primary)]">{formatTimeMs(playheadMs)}</span>
+                <span className="text-white">{formatTimeMs(playheadMs)}</span>
                 <span className="mx-1 text-white/35">/</span>
-                <span className="text-white/65">{formatTimeMs(durationMs)}</span>
+                <span className="text-white/55">{formatTimeMs(durationMs)}</span>
               </div>
+
+              {/* Playback Speed Pills */}
+              <div className="inline-flex items-center gap-0.5 rounded-full border border-white/10 bg-black/40 p-0.5">
+                {EDITOR_PLAYBACK_RATES.map((r) => (
+                  <button
+                    key={r}
+                    type="button"
+                    onClick={() => handleChangePlaybackRate(r)}
+                    className={cn(
+                      'rounded-full px-2 py-0.5 font-display text-[10px] font-bold transition bv-tabular',
+                      playbackRate === r
+                        ? 'bg-white text-[#090B10]'
+                        : 'text-white/50 hover:text-white'
+                    )}
+                  >
+                    {r}x
+                  </button>
+                ))}
+              </div>
+
+              {/* Metronome & Hitsound Toggles */}
+              <button
+                type="button"
+                onClick={() => setMetronomeEnabled((v) => !v)}
+                title="메트로놈 (M)"
+                aria-label="메트로놈 전환"
+                className={cn(
+                  'inline-flex h-7 items-center gap-1 rounded-full border px-2.5 text-[10px] font-bold transition',
+                  metronomeEnabled
+                    ? 'border-white/30 bg-white/14 text-white'
+                    : 'border-white/10 bg-black/35 text-white/50 hover:text-white'
+                )}
+              >
+                {metronomeEnabled ? <Bell className="h-3 w-3" /> : <BellOff className="h-3 w-3" />}
+                <span>메트로놈</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setHitsoundEnabled((v) => !v)}
+                title="노트 타격음 (H)"
+                aria-label="노트 타격음 전환"
+                className={cn(
+                  'inline-flex h-7 items-center gap-1 rounded-full border px-2.5 text-[10px] font-bold transition',
+                  hitsoundEnabled
+                    ? 'border-white/30 bg-white/14 text-white'
+                    : 'border-white/10 bg-black/35 text-white/50 hover:text-white'
+                )}
+              >
+                {hitsoundEnabled ? (
+                  <Volume2 className="h-3 w-3" />
+                ) : (
+                  <VolumeX className="h-3 w-3" />
+                )}
+                <span>타격음</span>
+              </button>
             </div>
 
             {/* Center: Interactive Timeline Scrubber Slider */}
@@ -1568,27 +2373,24 @@ export function StudioPage({
                 max={durationMs}
                 step={10}
                 value={Math.min(durationMs, Math.round(playheadMs))}
-                onChange={(e) => {
-                  if (previewPlaying) stopPreview();
-                  setPlayheadMs(Number(e.target.value));
-                }}
-                className="h-1.5 w-full cursor-pointer accent-[var(--bv-primary)]"
+                onChange={(e) => handleSeek(Number(e.target.value))}
+                className="h-1.5 w-full cursor-pointer accent-white"
               />
             </div>
 
-            {/* Right: Beat Snap Selector Pills + Zoom Controls */}
-            <div className="flex flex-wrap items-center justify-between gap-2 lg:justify-end">
-              <div className="inline-flex items-center gap-1 rounded-full border border-white/10 bg-black/40 p-0.5">
-                {[1, 2, 4, 8, 16].map((d) => (
+            {/* Right: Extended Beat Snap Divisors + Zoom Controls */}
+            <div className="flex flex-wrap items-center justify-between gap-2 xl:justify-end">
+              <div className="inline-flex items-center gap-0.5 rounded-full border border-white/10 bg-black/40 p-0.5">
+                {EDITOR_SNAP_DIVISORS.map((d) => (
                   <button
                     key={d}
                     type="button"
                     onClick={() => setSnapDiv(d)}
                     className={cn(
-                      'rounded-full px-2.5 py-1 font-display text-[10px] font-bold transition',
+                      'rounded-full px-2 py-1 font-display text-[10px] font-bold transition',
                       snapDiv === d
-                        ? 'bg-[var(--bv-primary)] text-[#050912]'
-                        : 'text-white/55 hover:text-white'
+                        ? 'bg-white text-[#090B10]'
+                        : 'text-white/50 hover:text-white'
                     )}
                   >
                     1/{d}
@@ -1605,14 +2407,14 @@ export function StudioPage({
                 >
                   <ZoomOut className="h-4 w-4" />
                 </Button>
-                <span className="w-11 text-center font-display text-[10px] font-bold text-white/65 bv-tabular">
+                <span className="w-10 text-center font-display text-[10px] font-bold text-white/65 bv-tabular">
                   {Math.round((zoomPxPerSec / 145) * 100)}%
                 </span>
                 <Button
                   size="icon"
                   variant="ghost"
                   aria-label="타임라인 확대"
-                  onClick={() => setZoomPxPerSec((z) => Math.min(340, z + 25))}
+                  onClick={() => setZoomPxPerSec((z) => Math.min(360, z + 25))}
                 >
                   <ZoomIn className="h-4 w-4" />
                 </Button>
@@ -1622,6 +2424,9 @@ export function StudioPage({
         </div>
       )}
 
+      {/* ===================================================================== */}
+      {/* MODALS: Publish, JSON Import, Shortcuts/Guide, Inline Version History */}
+      {/* ===================================================================== */}
       <PublishModal
         open={publishOpen}
         onClose={() => setPublishOpen(false)}
@@ -1643,10 +2448,66 @@ export function StudioPage({
         onConfirmImport={applyImportedChart}
         onQuickTestPlay={(imported) => {
           applyImportedChart(imported);
-          setHasTestPlayed(true);
           onTestPlay(imported, null);
         }}
       />
+
+      <EditorShortcutsModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
+
+      <Modal
+        open={editorVersionsOpen}
+        onClose={() => setEditorVersionsOpen(false)}
+        title="버전 기록 및 복원"
+        subtitle={`${chart.title} · 현재 v${chart.version}`}
+        maxWidth="max-w-lg"
+      >
+        <div className="space-y-3 text-xs">
+          {editorVersionsLoading ? (
+            <div className="flex items-center justify-center py-8 text-white/50">
+              <Loader2 className="mr-2 h-4 w-4 animate-spin" /> 버전 기록 불러오는 중...
+            </div>
+          ) : editorVersions.length === 0 ? (
+            <div className="rounded-xl border border-white/[0.08] bg-black/25 p-6 text-center text-white/50">
+              저장된 버전 기록이 없습니다.
+            </div>
+          ) : (
+            <div className="max-h-72 space-y-2 overflow-y-auto pr-1">
+              {editorVersions.map((ver) => (
+                <div
+                  key={ver.id}
+                  className="flex items-center justify-between gap-3 rounded-xl border border-white/[0.08] bg-black/30 px-3.5 py-2.5"
+                >
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <span className="font-display font-bold text-white bv-tabular">
+                        v{ver.version}
+                      </span>
+                      <span className="text-[11px] text-white/45 bv-tabular">
+                        노트 {ver.noteCount}개 · {new Date(ver.createdAt).toLocaleString('ko-KR')}
+                      </span>
+                    </div>
+                    <div className="mt-0.5 truncate text-white/75">{ver.summary}</div>
+                  </div>
+                  {ver.notesSnapshot && ver.notesSnapshot.length > 0 && (
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      icon={<RotateCcw className="h-3 w-3" />}
+                      onClick={() => {
+                        commitNotes(ver.notesSnapshot!);
+                        setEditorVersionsOpen(false);
+                        pushToast('info', `v${ver.version} 노트를 복원했습니다`, 'Ctrl+Z로 되돌릴 수 있습니다.');
+                      }}
+                    >
+                      복원
+                    </Button>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </Modal>
     </div>
   );
 }

@@ -1,3 +1,5 @@
+import type { ChartNote } from './game';
+
 export interface UserProfile {
   id: string;
   username: string;
@@ -53,4 +55,5 @@ export interface ChartVersionItem {
   summary: string;
   noteCount: number;
   createdAt: string;
+  notesSnapshot?: ChartNote[];
 }

@@ -129,6 +129,83 @@ export async function fetchAllPlayableCharts(): Promise<{
   }
 }
 
+export async function fetchCreatorStudioCharts(userId: string): Promise<{
+  charts: Chart[];
+  error?: string;
+}> {
+  if (!isSupabaseConfigured || !supabase || !UUID_RE.test(userId)) {
+    return { charts: [] };
+  }
+  try {
+    const { data, error } = await supabase
+      .from('charts')
+      .select('*, songs!charts_song_id_fkey(*), profiles!charts_creator_id_fkey(username, avatar_url)')
+      .eq('creator_id', userId)
+      .order('updated_at', { ascending: false })
+      .limit(200);
+
+    if (error) {
+      return { charts: [], error: `내 게시물을 불러오지 못했습니다: ${error.message}` };
+    }
+
+    return {
+      charts: (data ?? []).map((row) => mapDbChartRow(row as Record<string, unknown>, [])),
+    };
+  } catch (err) {
+    return {
+      charts: [],
+      error: err instanceof Error ? err.message : '네트워크 오류',
+    };
+  }
+}
+
+export async function updatePublishedChartMetadata(
+  chartId: string,
+  userId: string,
+  patch: {
+    title: string;
+    description: string;
+    difficulty: DifficultyKey;
+    levelRating: number;
+    keyCount?: KeyCount;
+    visibility: Chart['visibility'];
+    thumbnailUrl?: string;
+    tags: string[];
+  }
+): Promise<Chart> {
+  if (!isSupabaseConfigured || !supabase || !UUID_RE.test(chartId)) {
+    throw new Error('수정할 수 없는 커뮤니티 게시물입니다.');
+  }
+
+  const normalizedThumb = patch.thumbnailUrl
+    ? resolveThumbnailUrl(patch.thumbnailUrl) || patch.thumbnailUrl
+    : undefined;
+
+  const updateBody: Record<string, unknown> = {
+    title: patch.title.trim(),
+    description: patch.description.trim(),
+    difficulty: patch.difficulty,
+    level_rating: Math.max(1, Math.min(20, Math.round(patch.levelRating || 5))),
+    visibility: patch.visibility,
+    tags: patch.tags,
+    updated_at: new Date().toISOString(),
+  };
+  if (patch.keyCount) updateBody.key_count = patch.keyCount;
+  if (normalizedThumb !== undefined) updateBody.thumbnail_url = normalizedThumb || null;
+
+  const { error } = await supabase
+    .from('charts')
+    .update(updateBody)
+    .eq('id', chartId)
+    .eq('creator_id', userId);
+
+  if (error) throw new Error(`게시물 정보 수정 실패: ${error.message}`);
+
+  const refreshed = await fetchChartWithNotes(chartId);
+  if (!refreshed) throw new Error('수정된 게시물을 다시 불러오지 못했습니다.');
+  return refreshed;
+}
+
 export async function fetchChartWithNotes(chartId: string): Promise<Chart | null> {
   const builtin = BUILTIN_CHARTS.find((c) => c.id === chartId);
   if (builtin) return builtin;
@@ -230,23 +307,40 @@ export async function publishChartToSupabase(
     return refreshed;
   }
 
-  // Insert song first
-  const { data: songRow, error: sErr } = await supabase
-    .from('songs')
-    .insert({
-      title: chart.song?.title || chart.title,
-      artist: chart.song?.artist || 'Unknown Artist',
-      cover_url: normalizedThumbnail,
-      youtube_url: chart.youtubeUrl || null,
-      youtube_id: chart.youtubeId || null,
-      duration_sec: Math.max(5, chart.endTimeSec - chart.startTimeSec),
-      bpm: chart.bpm,
-      tags: chart.tags,
-      created_by: userId,
-    })
-    .select()
-    .single();
-  if (sErr || !songRow) throw new Error(`곡 정보 생성 실패: ${sErr?.message}`);
+  // Reuse existing parent song if valid UUID (e.g. adding a new difficulty sheet to an existing song!)
+  let targetSongRow: Record<string, unknown> | null = null;
+  if (UUID_RE.test(chart.songId)) {
+    const { data: existingSong } = await supabase
+      .from('songs')
+      .select('*')
+      .eq('id', chart.songId)
+      .maybeSingle();
+    if (existingSong) {
+      targetSongRow = existingSong as Record<string, unknown>;
+    }
+  }
+
+  if (!targetSongRow) {
+    const { data: insertedSong, error: sErr } = await supabase
+      .from('songs')
+      .insert({
+        title: chart.song?.title || chart.title,
+        artist: chart.song?.artist || 'Unknown Artist',
+        cover_url: normalizedThumbnail,
+        youtube_url: chart.youtubeUrl || null,
+        youtube_id: chart.youtubeId || null,
+        duration_sec: Math.max(5, chart.endTimeSec - chart.startTimeSec),
+        bpm: chart.bpm,
+        tags: chart.tags,
+        created_by: userId,
+      })
+      .select()
+      .single();
+    if (sErr || !insertedSong) throw new Error(`곡 정보 생성 실패: ${sErr?.message}`);
+    targetSongRow = insertedSong as Record<string, unknown>;
+  }
+
+  const songRow = targetSongRow;
 
   const { data: chartRow, error: cErr } = await supabase
     .from('charts')
@@ -346,21 +440,41 @@ export async function deletePublishedChart(
   }
 }
 
-export async function fetchChartVersions(chartId: string): Promise<ChartVersionItem[]> {
+export async function fetchChartVersions(
+  chartId: string,
+  includeSnapshots = false
+): Promise<ChartVersionItem[]> {
   if (!isSupabaseConfigured || !supabase || !UUID_RE.test(chartId)) return [];
+  const cols = includeSnapshots
+    ? 'id, chart_id, version, summary, note_count, notes_snapshot, created_at'
+    : 'id, chart_id, version, summary, note_count, created_at';
   const { data } = await supabase
     .from('chart_versions')
-    .select('id, chart_id, version, summary, note_count, created_at')
+    .select(cols)
     .eq('chart_id', chartId)
     .order('version', { ascending: false });
-  return (data ?? []).map((r: Record<string, unknown>) => ({
-    id: String(r.id),
-    chartId: String(r.chart_id),
-    version: Number(r.version),
-    summary: String(r.summary),
-    noteCount: Number(r.note_count),
-    createdAt: String(r.created_at),
-  }));
+  return ((data ?? []) as unknown as Record<string, unknown>[]).map((r) => {
+    let parsedNotes: ChartNote[] | undefined;
+    if (includeSnapshots && Array.isArray(r.notes_snapshot)) {
+      parsedNotes = (r.notes_snapshot as Record<string, unknown>[]).map((n, idx) => ({
+        id: String(n.id || `v_${r.version}_${idx}`),
+        lane: Number(n.lane ?? 0),
+        timeMs: Number(n.timeMs ?? n.time_ms ?? 0),
+        durationMs: Number(n.durationMs ?? n.duration_ms ?? 0),
+        type: (n.type ?? n.note_type) === 'hold' ? 'hold' : 'tap',
+        accent: Boolean(n.accent),
+      }));
+    }
+    return {
+      id: String(r.id),
+      chartId: String(r.chart_id),
+      version: Number(r.version),
+      summary: String(r.summary),
+      noteCount: Number(r.note_count),
+      createdAt: String(r.created_at),
+      notesSnapshot: parsedNotes,
+    };
+  });
 }
 
 export async function recordPlayResult(params: {
