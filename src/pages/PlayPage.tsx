@@ -109,13 +109,14 @@ import { cn, formatNumber, formatRelativeDate, formatTime } from '../lib/utils';
 import { addComment, deleteOwnComment, fetchComments } from '../services/repository';
 import { adminDeleteCommentApi } from '../services/apiClient';
 import type { CommentItem } from '../types/database';
-import type {
-  Chart,
-  DifficultyKey,
-  GaugeMode,
-  KeyCount,
-  LaneEffector,
-  PlayResult,
+import {
+  isOfficialChart,
+  type Chart,
+  type DifficultyKey,
+  type GaugeMode,
+  type KeyCount,
+  type LaneEffector,
+  type PlayResult,
 } from '../types/game';
 import { Button } from '../components/ui/Button';
 import { Card } from '../components/ui/Card';
@@ -693,7 +694,7 @@ export function PlayPage({
         creatorName: string;
         chartCount: number;
         totalLikes: number;
-        isBuiltin: boolean;
+        isOfficial: boolean;
       }
     >();
     for (const c of charts) {
@@ -703,11 +704,11 @@ export function PlayPage({
         creatorName: c.creatorName,
         chartCount: (prev?.chartCount ?? 0) + 1,
         totalLikes: (prev?.totalLikes ?? 0) + c.likeCount + c.playCount,
-        isBuiltin: Boolean(c.isBuiltin),
+        isOfficial: Boolean(prev?.isOfficial || isOfficialChart(c)),
       });
     }
     return Array.from(map.values())
-      .sort((a, b) => Number(a.isBuiltin) - Number(b.isBuiltin) || b.totalLikes - a.totalLikes)
+      .sort((a, b) => Number(b.isOfficial) - Number(a.isOfficial) || b.totalLikes - a.totalLikes)
       .slice(0, 8);
   }, [charts]);
 
@@ -731,9 +732,8 @@ export function PlayPage({
     if (!selectedGroup) return [];
     const siblings = charts
       .filter((c) =>
-        selectedGroup.isBuiltin
-          ? (c.isBuiltin || c.source === 'builtin') &&
-            c.songId === selectedGroup.representative.songId
+        selectedGroup.isOfficial
+          ? isOfficialChart(c) && c.songId === selectedGroup.representative.songId
           : c.creatorId === selectedGroup.creatorId &&
             (c.youtubeId || c.songId || c.title.trim().toLowerCase()) ===
               (selectedGroup.representative.youtubeId ||
@@ -1091,8 +1091,8 @@ export function PlayPage({
     if (activeInspectorChart.isBuiltin) {
       pushToast(
         'info',
-        '공식 오리지널 곡 안내',
-        '실시간 댓글은 커뮤니티에 게시된 플레이어 제작 맵에서 작성할 수 있습니다.'
+        '로컬 채보 안내',
+        '실시간 댓글은 커뮤니티에 게시된 맵에서 작성할 수 있습니다.'
       );
       return;
     }
@@ -1304,7 +1304,10 @@ export function PlayPage({
 
           {/* Top Left Badges */}
           <div className="absolute left-3.5 top-3 z-10 flex flex-wrap items-center gap-1.5">
-            <SourceBadge source={activeInspectorChart.source} />
+            <SourceBadge
+              source={activeInspectorChart.source}
+              isOfficial={isOfficialChart(activeInspectorChart)}
+            />
             <span className="rounded-md border border-white/15 bg-black/60 px-2 py-0.5 font-display text-[10px] font-semibold text-white/90 backdrop-blur-md bv-tabular">
               BPM {activeInspectorChart.bpm} · {formatTime(durSec)}
             </span>
@@ -1315,14 +1318,12 @@ export function PlayPage({
             <div className="min-w-0 flex-1 space-y-2">
               <div>
                 <div className="flex items-center gap-1.5">
-                  <CheckCircle2
-                    className={cn(
-                      'h-4 w-4 shrink-0',
-                      selectedGroup.isBuiltin
-                        ? 'fill-[#34D399] text-[#08101D]'
-                        : 'fill-[#38BDF8] text-[#08101D]'
-                    )}
-                  />
+                  {selectedGroup.isOfficial && (
+                    <CheckCircle2
+                      aria-label="인증된 공식 오리지널"
+                      className="h-4 w-4 shrink-0 fill-[#34D399] text-[#08101D]"
+                    />
+                  )}
                   <h2 className="truncate text-xl font-black tracking-tight text-white drop-shadow">
                     {selectedGroup.title}
                   </h2>
@@ -1467,7 +1468,7 @@ export function PlayPage({
                               <EyeOff className="h-3.5 w-3.5 text-[#FBBF24]" />
                               이 추천 곡 관심 없음
                             </button>
-                            {!selectedGroup.isBuiltin && (
+                            {!selectedGroup.isOfficial && (
                               <button
                                 type="button"
                                 onClick={() => {
@@ -1562,7 +1563,7 @@ export function PlayPage({
                 )}
                 <div className="text-left leading-tight">
                   <div className="text-[9px] text-white/50">PATTERN BY</div>
-                  {onOpenCreator && !selectedGroup.isBuiltin ? (
+                  {onOpenCreator && !activeInspectorChart.isBuiltin ? (
                     <button
                       type="button"
                       onClick={() => onOpenCreator(selectedGroup.creatorId)}
@@ -1873,7 +1874,7 @@ export function PlayPage({
                         onChange={(e) => setCommentText(e.target.value)}
                         placeholder={
                           activeInspectorChart.isBuiltin
-                            ? '플레이어 제작 커뮤니티 맵에서 댓글 작성 가능...'
+                            ? '게시된 맵에서 댓글 작성 가능...'
                             : '댓글 남기기...'
                         }
                         className="flex-1 rounded-xl border border-white/12 bg-black/45 px-3 py-2 text-xs text-white placeholder:text-white/40 outline-none focus:border-[var(--bv-primary)]"
@@ -1887,9 +1888,7 @@ export function PlayPage({
 
                     {comments.length === 0 ? (
                       <p className="py-1.5 text-center text-[11px] text-white/45">
-                        {activeInspectorChart.isBuiltin
-                          ? '공식 오리지널 트랙입니다.'
-                          : '아직 등록된 댓글이 없습니다.'}
+                        아직 등록된 댓글이 없습니다.
                       </p>
                     ) : (
                       <div className="max-h-44 space-y-1.5 overflow-y-auto pr-1">
@@ -2639,15 +2638,18 @@ export function PlayPage({
                           <button
                             type="button"
                             onClick={() => {
-                              if (onOpenCreator && !cr.isOfficial) onOpenCreator(cr.creatorId);
+                              if (onOpenCreator) onOpenCreator(cr.creatorId);
                               else {
                                 commitQuery(cr.creatorName);
                                 setResultCategory('all');
                               }
                             }}
-                            className="truncate text-sm font-bold text-white hover:text-[var(--bv-primary)] hover:underline"
+                            className="inline-flex items-center gap-1 truncate text-sm font-bold text-white hover:text-[var(--bv-primary)] hover:underline"
                           >
-                            {cr.creatorName}
+                            {cr.isOfficial && (
+                              <CheckCircle2 className="h-3.5 w-3.5 shrink-0 fill-[#34D399] text-[#081018]" />
+                            )}
+                            <span>{cr.creatorName}</span>
                           </button>
                           <div className="mt-0.5 text-[11px] text-white/60 bv-tabular">
                             제작 채보 {cr.chartCount}개 · ♥ {formatNumber(cr.totalLikes)} · 플레이{' '}
@@ -2875,14 +2877,12 @@ export function PlayPage({
                     {/* Center Metadata */}
                     <div className="relative z-10 min-w-0 flex-1 space-y-0.5">
                       <div className="flex items-center gap-1.5">
-                        <CheckCircle2
-                          className={cn(
-                            'h-4 w-4 shrink-0',
-                            group.isBuiltin
-                              ? 'fill-[#34D399] text-[#08101D]'
-                              : 'fill-white/70 text-[#08101D]'
-                          )}
-                        />
+                        {group.isOfficial && (
+                          <CheckCircle2
+                            aria-label="인증된 공식 오리지널"
+                            className="h-4 w-4 shrink-0 fill-[#34D399] text-[#08101D]"
+                          />
+                        )}
                         <h3 className="truncate text-sm font-extrabold text-white sm:text-[15px]">
                           {group.title}
                         </h3>

@@ -68,7 +68,7 @@ export const ACHIEVEMENTS: AchievementDef[] = [
     id: 'easy_all_clear',
     code: 'EASY_ALL_CLEAR',
     title: '워밍업 완료',
-    description: '내장 곡의 쉬움(EASY) 난이도를 모두 클리어하세요.',
+    description: '쉬움(EASY) 난이도 곡을 3곡 이상 클리어하세요.',
     xpReward: 250,
     icon: 'Award',
     category: 'play',
@@ -126,8 +126,9 @@ export function evaluateNewAchievements(ctx: AchievementEvalContext): Achievemen
 
   check(
     'easy_all_clear',
-    ctx.requiredEasyBuiltinIds.length > 0 &&
-      ctx.requiredEasyBuiltinIds.every((id) => ctx.clearedEasyBuiltinIds.includes(id))
+    ctx.requiredEasyBuiltinIds.length > 0
+      ? ctx.requiredEasyBuiltinIds.every((id) => ctx.clearedEasyBuiltinIds.includes(id))
+      : ctx.clearedEasyBuiltinIds.length >= 3
   );
   check('publish_map', ctx.publishedChartsCount >= 1);
 

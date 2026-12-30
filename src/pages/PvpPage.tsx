@@ -283,6 +283,10 @@ export function PvpPage({
       : nickname.trim() || profile.username || 'Player';
 
   const handleStartLadderQueue = () => {
+    if (chartPoolPayload.length === 0) {
+      pushToast('warning', '대전 가능한 곡이 없습니다', '스튜디오에서 먼저 곡을 게시해 주세요.');
+      return;
+    }
     unlockGlobalMobileAudio();
     sharedAudioEngine.playClickSfx(true);
     onJoinQueue({
@@ -297,6 +301,10 @@ export function PvpPage({
   };
 
   const handleInstantAiLadder = (botTier: AiRivalTierKey) => {
+    if (chartPoolPayload.length === 0) {
+      pushToast('warning', '대전 가능한 곡이 없습니다', '스튜디오에서 먼저 곡을 게시해 주세요.');
+      return;
+    }
     unlockGlobalMobileAudio();
     sharedAudioEngine.playMatchFoundSfx();
     const chosenKey: KeyCount = preferredKeys === 'all' ? 4 : preferredKeys;
@@ -316,7 +324,10 @@ export function PvpPage({
     e.preventDefault();
     if (creatingRoom) return;
     const chosen = pvpEligibleCharts.find((c) => c.id === selectedChartId) ?? defaultChart;
-    if (!chosen) return;
+    if (!chosen) {
+      pushToast('warning', '선택 가능한 곡이 없습니다', '스튜디오에서 먼저 곡을 게시해 주세요.');
+      return;
+    }
     setCreatingRoom(true);
     unlockGlobalMobileAudio();
     sharedAudioEngine.playClickSfx(true);
@@ -1128,12 +1139,16 @@ export function PvpPage({
             ) : (
               <Button
                 size="lg"
-                disabled={!connected}
+                disabled={!connected || chartPoolPayload.length === 0}
                 className="h-14 w-full text-base font-black tracking-wide"
                 icon={<Swords className="h-5 w-5" />}
                 onClick={handleStartLadderQueue}
               >
-                {connected ? '매칭 시작' : '서버 연결 중...'}
+                {!connected
+                  ? '서버 연결 중...'
+                  : chartPoolPayload.length === 0
+                    ? '게시된 곡이 없습니다'
+                    : '매칭 시작'}
               </Button>
             )}
           </Card>
@@ -1188,12 +1203,12 @@ export function PvpPage({
 
             <Button
               variant="secondary"
-              disabled={!connected}
+              disabled={!connected || chartPoolPayload.length === 0}
               className="w-full"
               icon={<Play className="h-4 w-4 fill-current" />}
               onClick={() => handleInstantAiLadder(selectedBotTier)}
             >
-              선택한 AI 라이벌과 즉시 대전
+              {chartPoolPayload.length === 0 ? '게시된 곡이 없습니다' : '선택한 AI 라이벌과 즉시 대전'}
             </Button>
           </Card>
         </div>
@@ -1322,11 +1337,11 @@ export function PvpPage({
                 <Button
                   type="submit"
                   loading={creatingRoom}
-                  disabled={!connected || creatingRoom}
+                  disabled={!connected || creatingRoom || pvpEligibleCharts.length === 0}
                   className="w-full"
                   icon={<Plus className="h-4 w-4" />}
                 >
-                  오픈 매치 방 생성
+                  {pvpEligibleCharts.length === 0 ? '게시된 곡이 없습니다' : '오픈 매치 방 생성'}
                 </Button>
               </form>
             </Card>

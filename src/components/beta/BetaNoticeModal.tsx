@@ -42,7 +42,7 @@ export function BetaNoticeModal({
               로그인 없이 바로 이용 가능
             </div>
             <ul className="space-y-1 text-[11px]">
-              <li>• 공식 오리지널 4곡 (4K/6K/7K/8K) 플레이</li>
+              <li>• 등록된 공식 오리지널 · 유저 채보 플레이</li>
               <li>• 스튜디오 수동 채보 편집 &amp; JSON 저장</li>
               <li>• 오디오 파일 DSP 분석 &amp; 로컬 테스트 플레이</li>
               <li>• 키 설정·노트 속도·오디오 싱크 측정</li>

@@ -215,9 +215,6 @@ export default function App() {
   const [playingTestMode, setPlayingTestMode] = useState<boolean>(false);
   const [activeMission, setActiveMission] = useState<ArcadeMissionDef | null>(null);
   const [playResult, setPlayResult] = useState<PlayResult | null>(null);
-  const [clearedMissionIds, setClearedMissionIds] = useState<string[]>(() =>
-    loadClearedMissions()
-  );
   const [claimedQuestKeys, setClaimedQuestKeys] = useState<string[]>(() => loadClaimedQuests());
 
   // Open Beta modals
@@ -652,8 +649,7 @@ export default function App() {
           const check = evaluateMissionAttempt(activeMission, saved.result);
           if (check.passed) {
             const wasAlreadyCleared = loadClearedMissions().includes(activeMission.id);
-            const nextCleared = markMissionCleared(activeMission.id);
-            setClearedMissionIds(nextCleared);
+            markMissionCleared(activeMission.id);
             if (!wasAlreadyCleared) {
               const bonusXp = loadLocalTotalXp() + activeMission.rewardXp;
               saveLocalTotalXp(bonusXp);
@@ -783,6 +779,10 @@ export default function App() {
       .filter((c) => !c.id.startsWith('draft_'))
       .slice(0, 20)
       .map((c) => toPvpChartSummary(c, false));
+    if (eligible.length === 0) {
+      pushToast('warning', '대전 가능한 곡이 없습니다', '스튜디오에서 먼저 곡을 게시해 주세요.');
+      return;
+    }
     pvpClientRef.current?.queueVsAi({
       username: profile.username,
       level: profile.level,
@@ -793,7 +793,7 @@ export default function App() {
       preferredKeys: 4,
       chartPool: eligible,
     });
-  }, [profile.level, profile.username, settings.djPlateId, settings.djTitleId]);
+  }, [profile.level, profile.username, pushToast, settings.djPlateId, settings.djTitleId]);
 
   const handleOpenStudioAi = useCallback(() => {
     setStudioInitialChart(null);
@@ -914,12 +914,9 @@ export default function App() {
 
               {route === 'mission' && (
                 <MissionPage
-                  charts={charts}
                   recentRecords={recentRecords}
                   pvpHistory={pvpHistory}
-                  clearedMissionIds={clearedMissionIds}
                   claimedQuestKeys={claimedQuestKeys}
-                  onStartMission={(mission, chart) => handleStartPlay(chart, null, mission)}
                   onClaimQuest={handleClaimQuest}
                 />
               )}
@@ -930,7 +927,7 @@ export default function App() {
                   recentRecords={recentRecords}
                   pvpHistory={pvpHistory}
                   ladderLp={ladderLp}
-                  clearedMissionCount={clearedMissionIds.length}
+                  claimedQuestCount={claimedQuestKeys.length}
                   onQuickPlay={(c) => handleStartPlay(c)}
                 />
               )}

@@ -3,6 +3,7 @@ import { motion } from 'framer-motion';
 import {
   Award,
   Check,
+  CheckCircle2,
   Disc3,
   Flame,
   Headphones,
@@ -15,10 +16,10 @@ import {
   Trophy,
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
+import { usePreviewPlayer } from '../contexts/PreviewPlayerContext';
 import { useSettings } from '../contexts/SettingsContext';
 import { useToast } from '../contexts/ToastContext';
-import { BeatverseAudioEngine, sharedAudioEngine } from '../lib/audioSynth';
-import { BUILTIN_SONGS } from '../lib/builtinCharts';
+import { sharedAudioEngine } from '../lib/audioSynth';
 import {
   DJ_PLATES,
   DJ_TITLES,
@@ -26,34 +27,60 @@ import {
   getTierByLp,
 } from '../lib/pvpLadder';
 import { formatNumber } from '../lib/utils';
-import type { Chart, KeyCount, PlayResult, Song } from '../types/game';
+import { isOfficialChart, type Chart, type KeyCount, type PlayResult } from '../types/game';
 import type { PvpLocalRecord } from '../types/pvp';
 import { Button } from '../components/ui/Button';
 import { Card } from '../components/ui/Card';
+import { ChartArtwork } from '../components/ui/ChartArtwork';
 
 export function CollectionPage({
   charts,
   recentRecords,
   pvpHistory,
   ladderLp,
-  clearedMissionCount,
+  claimedQuestCount = 0,
   onQuickPlay,
 }: {
   charts: Chart[];
   recentRecords: PlayResult[];
   pvpHistory: PvpLocalRecord[];
   ladderLp: number;
-  clearedMissionCount: number;
+  claimedQuestCount?: number;
   onQuickPlay: (chart: Chart) => void;
 }) {
   const { profile, user, unlockedAchievements } = useAuth();
   const { settings, updateSettings, persistToRemote } = useSettings();
   const { pushToast } = useToast();
+  const {
+    currentChart: previewChart,
+    isPlaying: previewPlaying,
+    togglePreviewChart,
+    stopPreview,
+  } = usePreviewPlayer();
 
   const [tab, setTab] = useState<'radar' | 'plates' | 'jukebox'>('radar');
-  const [playingSongId, setPlayingSongId] = useState<string | null>(null);
-  const jukeboxAudioRef = useRef<BeatverseAudioEngine | null>(null);
   const eqCanvasRef = useRef<HTMLCanvasElement | null>(null);
+
+  const officialTracks = useMemo(() => {
+    const bySong = new Map<string, Chart>();
+    for (const c of charts) {
+      if (!isOfficialChart(c)) continue;
+      const key = c.songId || c.id;
+      const prev = bySong.get(key);
+      if (!prev || (c.keyCount === 4 && c.difficulty === 'normal' && prev.difficulty !== 'normal')) {
+        bySong.set(key, c);
+      }
+    }
+    return Array.from(bySong.values());
+  }, [charts]);
+
+  const activeJukeboxTrack = useMemo(
+    () =>
+      previewPlaying && previewChart && officialTracks.some((t) => t.id === previewChart.id)
+        ? previewChart
+        : null,
+    [officialTracks, previewChart, previewPlaying]
+  );
 
   const achSet = useMemo(() => new Set(unlockedAchievements), [unlockedAchievements]);
   const tierInfo = useMemo(() => getTierByLp(ladderLp), [ladderLp]);
@@ -137,19 +164,10 @@ export function CollectionPage({
     };
   }, [ladderLp, profile.averageAccuracy, profile.maxComboEver, pvpHistory, recentRecords]);
 
-  // Jukebox audio lifecycle & 60fps spectrum animation
-  useEffect(() => {
-    return () => {
-      jukeboxAudioRef.current?.dispose();
-      jukeboxAudioRef.current = null;
-    };
-  }, []);
-
   useEffect(() => {
     if (tab !== 'jukebox') return;
     let raf = 0;
-    const activeSong = BUILTIN_SONGS.find((s) => s.id === playingSongId);
-    const bpm = activeSong?.bpm ?? 128;
+    const bpm = activeJukeboxTrack?.bpm ?? 128;
 
     const draw = (now: number) => {
       const canvas = eqCanvasRef.current;
@@ -173,7 +191,7 @@ export function CollectionPage({
           const beatFreq = (bpm / 60) * Math.PI * 2;
 
           for (let i = 0; i < bars; i++) {
-            const amp = playingSongId
+            const amp = activeJukeboxTrack
               ? 0.22 +
                 0.45 * Math.abs(Math.sin((now / 1000) * beatFreq * 0.5 + i * 0.36)) +
                 0.3 * Math.abs(Math.cos(now * 0.006 + i * 0.7))
@@ -193,27 +211,13 @@ export function CollectionPage({
     };
     raf = requestAnimationFrame(draw);
     return () => cancelAnimationFrame(raf);
-  }, [playingSongId, tab]);
-
-  const toggleJukeboxSong = (song: Song) => {
-    if (!song.synthSpec) return;
-    if (playingSongId === song.id) {
-      jukeboxAudioRef.current?.stop();
-      setPlayingSongId(null);
-      return;
-    }
-    if (!jukeboxAudioRef.current) {
-      jukeboxAudioRef.current = new BeatverseAudioEngine();
-    }
-    jukeboxAudioRef.current.setVolumes(settings.musicVolume, settings.sfxVolume);
-    jukeboxAudioRef.current.startSynth(song.synthSpec, 0);
-    setPlayingSongId(song.id);
-  };
+  }, [activeJukeboxTrack, tab]);
 
   const isTitleUnlocked = (t: (typeof DJ_TITLES)[number]) => {
     if (t.minLevel && profile.level >= t.minLevel) return true;
     if (t.achievementId && achSet.has(t.achievementId)) return true;
-    if (t.missionCount && clearedMissionCount >= t.missionCount) return true;
+    if (t.questCount && claimedQuestCount >= t.questCount) return true;
+    if (t.missionCount && claimedQuestCount >= t.missionCount) return true;
     if (t.minLp && ladderLp >= t.minLp) return true;
     return false;
   };
@@ -269,9 +273,8 @@ export function CollectionPage({
                   type="button"
                   onClick={() => {
                     sharedAudioEngine.playClickSfx(false);
-                    if (item.id !== 'jukebox' && playingSongId) {
-                      jukeboxAudioRef.current?.stop();
-                      setPlayingSongId(null);
+                    if (item.id !== 'jukebox' && activeJukeboxTrack) {
+                      stopPreview();
                     }
                     setTab(item.id);
                   }}
@@ -485,7 +488,7 @@ export function CollectionPage({
         </div>
       )}
 
-      {/* TAB 3: OST JUKEBOX & SPECTRUM VISUALIZER */}
+      {/* TAB 3: OFFICIAL ORIGINAL OST JUKEBOX & SPECTRUM VISUALIZER */}
       {tab === 'jukebox' && (
         <div className="space-y-5">
           <Card className="space-y-3 p-5">
@@ -493,20 +496,17 @@ export function CollectionPage({
               <div className="flex items-center gap-2">
                 <Music className="h-5 w-5 text-[#00D9FF]" />
                 <span className="text-sm font-extrabold text-[var(--bv-text)]">
-                  {playingSongId
-                    ? `NOW PLAYING — ${BUILTIN_SONGS.find((s) => s.id === playingSongId)?.title}`
-                    : 'BEATVERSE ORIGINAL SOUNDTRACK JUKEBOX'}
+                  {activeJukeboxTrack
+                    ? `NOW PLAYING — ${activeJukeboxTrack.title}`
+                    : 'BEATVERSE OFFICIAL ORIGINAL JUKEBOX'}
                 </span>
               </div>
-              {playingSongId && (
+              {activeJukeboxTrack && (
                 <Button
                   size="sm"
                   variant="secondary"
                   icon={<Pause className="h-3.5 w-3.5" />}
-                  onClick={() => {
-                    jukeboxAudioRef.current?.stop();
-                    setPlayingSongId(null);
-                  }}
+                  onClick={() => stopPreview()}
                 >
                   재생 정지
                 </Button>
@@ -515,62 +515,70 @@ export function CollectionPage({
             <canvas ref={eqCanvasRef} className="block h-[88px] w-full rounded-xl bg-black/35 p-2" />
           </Card>
 
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            {BUILTIN_SONGS.map((song) => {
-              const isPlaying = playingSongId === song.id;
-              const playTarget =
-                charts.find((c) => c.songId === song.id && c.keyCount === 4 && c.difficulty === 'normal') ??
-                charts.find((c) => c.songId === song.id);
-              return (
-                <motion.div key={song.id} whileHover={{ y: -3 }}>
-                  <Card className="flex h-full flex-col overflow-hidden p-0">
-                    <div className="relative aspect-[16/10] w-full overflow-hidden">
-                      <img src={song.coverUrl} alt={song.title} className="h-full w-full object-cover" />
-                      <div className="absolute inset-0 bg-gradient-to-t from-[#0B0B12] via-transparent to-transparent" />
-                      <button
-                        type="button"
-                        onClick={() => toggleJukeboxSong(song)}
-                        className="absolute bottom-3 right-3 flex h-9 w-9 items-center justify-center rounded-full bg-white text-[#090B10] shadow-lg transition hover:scale-105"
-                      >
-                        {isPlaying ? (
-                          <Pause className="h-4 w-4" />
-                        ) : (
-                          <Play className="ml-0.5 h-4 w-4 fill-current" />
-                        )}
-                      </button>
-                    </div>
-                    <div className="flex flex-1 flex-col justify-between p-4">
-                      <div>
-                        <div className="flex items-center justify-between gap-2">
-                          <h3 className="font-extrabold text-[var(--bv-text)]">{song.title}</h3>
-                          <span className="font-display text-xs font-bold text-[#00D9FF]">
-                            {song.bpm} BPM
-                          </span>
-                        </div>
-                        <p className="mt-0.5 text-xs text-[var(--bv-text-muted)]">{song.artist}</p>
+          {officialTracks.length === 0 ? (
+            <Card className="p-10 text-center text-sm text-[var(--bv-text-muted)]">
+              아직 등록된 공식 오리지널 곡이 없습니다. 관리자가 스튜디오에서 곡을 게시하면 이곳에
+              표시됩니다.
+            </Card>
+          ) : (
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+              {officialTracks.map((track) => {
+                const isPlaying = activeJukeboxTrack?.id === track.id;
+                return (
+                  <motion.div key={track.id} whileHover={{ y: -3 }}>
+                    <Card className="flex h-full flex-col overflow-hidden p-0">
+                      <div className="relative aspect-[16/10] w-full overflow-hidden">
+                        <ChartArtwork chart={track} className="h-full w-full" />
+                        <div className="absolute inset-0 bg-gradient-to-t from-[#0B0B12] via-transparent to-transparent" />
+                        <button
+                          type="button"
+                          onClick={() => togglePreviewChart(track)}
+                          className="absolute bottom-3 right-3 flex h-9 w-9 items-center justify-center rounded-full bg-white text-[#090B10] shadow-lg transition hover:scale-105"
+                        >
+                          {isPlaying ? (
+                            <Pause className="h-4 w-4" />
+                          ) : (
+                            <Play className="ml-0.5 h-4 w-4 fill-current" />
+                          )}
+                        </button>
                       </div>
+                      <div className="flex flex-1 flex-col justify-between p-4">
+                        <div>
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex min-w-0 items-center gap-1.5">
+                              <CheckCircle2 className="h-3.5 w-3.5 shrink-0 fill-[#34D399] text-[#081018]" />
+                              <h3 className="truncate font-extrabold text-[var(--bv-text)]">
+                                {track.song?.title || track.title}
+                              </h3>
+                            </div>
+                            <span className="shrink-0 font-display text-xs font-bold text-[#00D9FF]">
+                              {track.bpm} BPM
+                            </span>
+                          </div>
+                          <p className="mt-0.5 truncate text-xs text-[var(--bv-text-muted)]">
+                            {track.song?.artist || track.creatorName}
+                          </p>
+                        </div>
 
-                      {playTarget && (
                         <Button
                           size="sm"
                           variant="outline"
                           className="mt-4 w-full"
                           icon={<Disc3 className="h-3.5 w-3.5" />}
                           onClick={() => {
-                            jukeboxAudioRef.current?.stop();
-                            setPlayingSongId(null);
-                            onQuickPlay(playTarget);
+                            stopPreview();
+                            onQuickPlay(track);
                           }}
                         >
                           이 곡 플레이하기
                         </Button>
-                      )}
-                    </div>
-                  </Card>
-                </motion.div>
-              );
-            })}
-          </div>
+                      </div>
+                    </Card>
+                  </motion.div>
+                );
+              })}
+            </div>
+          )}
         </div>
       )}
     </div>

@@ -1602,9 +1602,9 @@ export class PvpRoomManager {
     );
 
     return {
-      chartId: String(c.chartId || 'chart_neon-horizon_4k_normal').slice(0, 120),
-      title: sanitizeSensitiveText(c.title || 'Neon Horizon').slice(0, 140),
-      artist: sanitizeSensitiveText(c.artist || 'BEATVERSE Sound Lab').slice(0, 120),
+      chartId: String(c.chartId || '').slice(0, 120),
+      title: sanitizeSensitiveText(c.title || 'Untitled Track').slice(0, 140),
+      artist: sanitizeSensitiveText(c.artist || 'BEATVERSE').slice(0, 120),
       difficulty: ['easy', 'normal', 'hard', 'expert'].includes(c.difficulty) ? c.difficulty : 'normal',
       keyCount: [4, 6, 7, 8].includes(Number(c.keyCount)) ? Number(c.keyCount) : 4,
       bpm: Math.max(40, Math.min(300, Number(c.bpm) || 128)),

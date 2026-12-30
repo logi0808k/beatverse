@@ -1,27 +1,68 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { BUILTIN_CHARTS } from '../src/lib/builtinCharts';
+import { BUILTIN_CHARTS, BUILTIN_SONGS } from '../src/lib/builtinCharts';
+import { generateChartFromAnalysis } from '../src/lib/chartGenerator';
 import { validateAndRepairChart } from '../src/lib/chartValidator';
 import { calculateAccuracy, calculateGrade, calculateScore, countTotalJudgements } from '../src/engine/scoring';
 import { extractYouTubeId } from '../src/lib/youtube';
+import { isOfficialChart, type Chart } from '../src/types/game';
+import { matchesSourceScope, scoreSearchRelevance } from '../src/lib/recommendations';
 
 describe('Phase 2 regression & stress tests', () => {
-  it('validates all 28 built-in charts across 4K/6K/7K/8K with zero critical errors', () => {
-    expect(BUILTIN_CHARTS.length).toBe(28);
-    for (const chart of BUILTIN_CHARTS) {
-      const { report } = validateAndRepairChart(
-        chart.notes,
-        {
-          keyCount: chart.keyCount,
-          durationMs: (chart.endTimeSec - chart.startTimeSec) * 1000,
-          bpm: chart.bpm,
-          difficulty: chart.difficulty,
-        },
-        false
-      );
-      expect(report.valid, `Chart ${chart.id} failed validation: ${JSON.stringify(report.errors)}`).toBe(true);
-      expect(report.noteCount).toBeGreaterThan(20);
-      expect(chart.notes.every((n) => n.lane >= 0 && n.lane < chart.keyCount)).toBe(true);
-    }
+  it('removes legacy pre-seeded built-in songs and marks admin-published charts as official & verified', () => {
+    expect(BUILTIN_SONGS.length).toBe(0);
+    expect(BUILTIN_CHARTS.length).toBe(0);
+
+    const base: Chart = {
+      id: '11111111-1111-4111-8111-111111111111',
+      songId: '22222222-2222-4222-8222-222222222222',
+      creatorId: '33333333-3333-4333-8333-333333333333',
+      creatorName: 'admin',
+      creatorIsAdmin: true,
+      isOfficial: true,
+      isVerified: true,
+      isBuiltin: false,
+      title: 'Admin Original Track',
+      description: 'Official release',
+      difficulty: 'normal',
+      levelRating: 8,
+      keyCount: 4,
+      bpm: 132,
+      startTimeSec: 0,
+      endTimeSec: 60,
+      source: 'ai',
+      visibility: 'public',
+      version: 1,
+      thumbnailUrl: '',
+      tags: ['pop'],
+      notes: [],
+      noteCount: 120,
+      playCount: 10,
+      likeCount: 5,
+      favoriteCount: 2,
+      commentCount: 1,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+
+    const communityChart: Chart = {
+      ...base,
+      id: '44444444-4444-4444-8444-444444444444',
+      creatorName: 'user1',
+      creatorIsAdmin: false,
+      isOfficial: false,
+      isVerified: false,
+    };
+
+    expect(isOfficialChart(base)).toBe(true);
+    expect(matchesSourceScope(base, 'official')).toBe(true);
+    expect(matchesSourceScope(base, 'community')).toBe(false);
+    expect(scoreSearchRelevance(base, '공식 오리지널 인증')).toBeGreaterThan(100);
+
+    expect(isOfficialChart(communityChart)).toBe(false);
+    expect(matchesSourceScope(communityChart, 'official')).toBe(false);
+    expect(matchesSourceScope(communityChart, 'community')).toBe(true);
   });
 
   it('handles high-density 1200-note Expert stress chart quickly', () => {
@@ -63,15 +104,54 @@ describe('Phase 2 regression & stress tests', () => {
     expect(extractYouTubeId('https://youtube-nocookie.com/embed/5qap5aO4i9A')).toBe('5qap5aO4i9A');
   });
 
-  it('verifies generated built-in synth notes align cleanly with their BPM grid', () => {
-    const chart = BUILTIN_CHARTS.find((c) => c.id === 'chart_neon-horizon_4k_normal')!;
-    const beatMs = 60000 / chart.bpm;
+  it('verifies generated charts align cleanly with their BPM grid', () => {
+    const bpm = 128;
+    const beatMs = 60000 / bpm;
+    const beats = Array.from({ length: 64 }, (_, i) => Math.round(i * beatMs));
+    const gen = generateChartFromAnalysis(
+      {
+        fileName: 'grid.wav',
+        durationSec: 32,
+        durationMs: 32000,
+        sampleRate: 44100,
+        estimatedBpm: bpm,
+        bpmConfidence: 0.95,
+        timeSignature: '4/4',
+        musicStartMs: 0,
+        musicEndMs: 31000,
+        averageEnergy: 0.72,
+        peakEnergy: 1,
+        beatTimesMs: beats,
+        strongBeatsMs: beats.filter((_, i) => i % 4 === 0),
+        weakBeatsMs: beats.filter((_, i) => i % 4 !== 0),
+        onsets: beats.map((t, i) => ({
+          timeMs: t,
+          strength: i % 4 === 0 ? 0.9 : 0.65,
+          band: i % 2 === 0 ? 'kick' : 'snare',
+        })),
+        sections: [{ name: 'climax', startMs: 0, endMs: 32000, energy: 0.78, mood: '고조' }],
+        energyEnvelope: Array(32).fill(0.75),
+        repeatRegions: [],
+      },
+      4,
+      'normal'
+    );
     const quarter = beatMs / 4;
     let aligned = 0;
-    for (const n of chart.notes) {
+    for (const n of gen.notes) {
       const rem = n.timeMs % quarter;
-      if (Math.min(rem, quarter - rem) <= 10) aligned++;
+      if (Math.min(rem, quarter - rem) <= 15) aligned++;
     }
-    expect(aligned / chart.notes.length).toBeGreaterThan(0.95);
+    expect(gen.notes.length).toBeGreaterThan(20);
+    expect(aligned / gen.notes.length).toBeGreaterThan(0.9);
+  });
+
+  it('removes 공식 DJ 라이선스 승급 시험 section from MissionPage while keeping daily quests', () => {
+    const src = fs.readFileSync(
+      path.resolve(__dirname, '../src/pages/MissionPage.tsx'),
+      'utf8'
+    );
+    expect(src).not.toContain('공식 DJ 라이선스 승급 시험');
+    expect(src).toContain('오늘의 일일 리듬 퀘스트');
   });
 });

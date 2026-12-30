@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import {
   ArrowLeft,
   Bookmark,
+  CheckCircle2,
   Clock,
   Download,
   Edit3,
@@ -37,7 +38,7 @@ import { adminDeleteCommentApi, submitCommentReportApi } from '../services/apiCl
 import { COMMENT_REPORT_REASON_LABELS, type CommentReportReason } from '../types/beta';
 import { formatRelativeDate, formatTime } from '../lib/utils';
 import type { ChartVersionItem, CommentItem } from '../types/database';
-import type { Chart, PlayResult } from '../types/game';
+import { isOfficialChart, type Chart, type PlayResult } from '../types/game';
 import { Button } from '../components/ui/Button';
 import { Card } from '../components/ui/Card';
 import { ChartArtwork } from '../components/ui/ChartArtwork';
@@ -229,14 +230,22 @@ export function SongDetailPage({
                 <span className="rounded-lg bg-[var(--bv-secondary-soft)] px-2.5 py-0.5 font-display text-xs font-bold text-[var(--bv-secondary)]">
                   {chart.keyCount}K
                 </span>
-                <SourceBadge source={chart.source} />
+                <SourceBadge source={chart.source} isOfficial={isOfficialChart(chart)} />
                 <span className="rounded-lg bg-white/6 px-2 py-0.5 text-[11px] text-[var(--bv-text-subtle)]">
                   v{chart.version}
                 </span>
               </div>
 
               <div>
-                <h1 className="text-3xl font-black text-[var(--bv-text)]">{chart.title}</h1>
+                <div className="flex items-center gap-2">
+                  {isOfficialChart(chart) && (
+                    <CheckCircle2
+                      aria-label="인증된 공식 오리지널"
+                      className="h-6 w-6 shrink-0 fill-[#34D399] text-[#081018]"
+                    />
+                  )}
+                  <h1 className="text-3xl font-black text-[var(--bv-text)]">{chart.title}</h1>
+                </div>
                 <p className="mt-1 flex flex-wrap items-center gap-2 text-sm text-[var(--bv-text-muted)]">
                   <Music2 className="h-4 w-4 text-[var(--bv-primary)]" />
                   <span>{chart.song?.artist || 'BEATVERSE Artist'}</span>

@@ -1,4 +1,4 @@
-import type { Chart, KeyCount, PlayResult } from '../types/game';
+import { isOfficialChart, type Chart, type KeyCount, type PlayResult } from '../types/game';
 import { extractHangulChosung, scoreChartSearchRelevance } from './searchEngine';
 
 export { extractHangulChosung };
@@ -75,6 +75,7 @@ export interface SongGroupItem {
   artist: string;
   creatorId: string;
   creatorName: string;
+  isOfficial: boolean;
   isBuiltin: boolean;
   durationSec: number;
   keyCounts: KeyCount[];
@@ -105,9 +106,10 @@ function computeHoldRatio(chart: Chart): number {
 
 export function matchesSourceScope(chart: Chart, scope: SourceScope): boolean {
   if (scope === 'all') return true;
-  if (scope === 'official') return Boolean(chart.isBuiltin || chart.source === 'builtin');
+  const official = isOfficialChart(chart);
+  if (scope === 'official') return official;
   if (scope === 'ai') return chart.source === 'ai' || chart.source === 'dsp';
-  if (scope === 'community') return !chart.isBuiltin && chart.source !== 'builtin';
+  if (scope === 'community') return !official;
   return true;
 }
 
@@ -125,7 +127,7 @@ function extractChartFeatureTags(chart: Chart): string[] {
     raw.add(chart.song.synthSpec.style.toLowerCase());
   }
   if (chart.source === 'ai' || chart.source === 'dsp') raw.add('ai');
-  if (chart.isBuiltin || chart.source === 'builtin') raw.add('official');
+  if (isOfficialChart(chart)) raw.add('official');
   else raw.add('community');
   return Array.from(raw);
 }
@@ -178,9 +180,10 @@ export function applyRecommendationDiversity(
       const tCount = primaryTag ? (tagCounts.get(primaryTag) ?? 0) : 0;
 
       let penalty = 0;
+      const isOff = isOfficialChart(c);
       if (sCount >= 1) penalty += 28 * sCount; // Keep distinct songs in top slots
-      if (!c.isBuiltin && crCount >= 2) penalty += 14 * (crCount - 1); // Prevent single-creator monopoly
-      if (c.isBuiltin && crCount >= 3) penalty += 8 * (crCount - 2);
+      if (!isOff && crCount >= 2) penalty += 14 * (crCount - 1); // Prevent single-creator monopoly
+      if (isOff && crCount >= 3) penalty += 8 * (crCount - 2);
       if (tCount >= 3) penalty += 5 * (tCount - 2); // Gentle genre variety nudge
 
       const adjusted = cand.rawScore - penalty;
@@ -508,7 +511,7 @@ export function buildPersonalizedRecommendations(opts: {
           text: `최근 플레이한 ${chart.song?.artist}의 다른 트랙이에요`,
         });
       }
-      if (creatorAffinity.has(chart.creatorId) && !chart.isBuiltin) {
+      if (creatorAffinity.has(chart.creatorId) && !isOfficialChart(chart)) {
         creatorArtistScore += 4.5;
         reasons.push({
           weight: 18,
@@ -554,12 +557,14 @@ export function buildPersonalizedRecommendations(opts: {
       (Date.now() - new Date(chart.createdAt).getTime()) / (1000 * 60 * 60 * 24)
     );
     let freshness = 0;
-    if (qualityPass && !chart.isBuiltin && ageDays <= 14) {
+    if (qualityPass && ageDays <= 14) {
       freshness += Math.round((7 * Math.exp(-ageDays / 10)) * 10) / 10;
       if (ageDays <= 7) {
         reasons.push({
           weight: 16.5,
-          text: '새롭게 등록된 검증 채보예요',
+          text: isOfficialChart(chart)
+            ? '새롭게 등록된 공식 오리지널 채보예요'
+            : '새롭게 등록된 검증 채보예요',
         });
       }
     }
@@ -594,9 +599,9 @@ export function buildPersonalizedRecommendations(opts: {
     reasons.sort((a, b) => b.weight - a.weight);
     const orderedReasonTexts = Array.from(new Set(reasons.map((r) => r.text)));
     const fallbackReason = !personalizationEnabled
-      ? chart.isBuiltin
-        ? '검증된 공식 오리지널 추천 채보예요'
-        : `${chart.creatorName} 제작자의 검증된 채보예요`
+      ? isOfficialChart(chart)
+        ? '인증된 공식 오리지널 추천 채보예요'
+        : `${chart.creatorName} 제작자의 추천 채보예요`
       : hasRecentHistory && closestSeed
         ? `최근 플레이한 「${closestSeed.chart.title}」과 비슷해요`
         : `${dominantKey}K · Lv.${chart.levelRating} 추천 채보예요`;
@@ -823,10 +828,9 @@ export function groupChartsIntoSongSets(opts: {
   const groups = new Map<string, Chart[]>();
 
   for (const c of charts) {
-    const groupKey =
-      c.isBuiltin || c.source === 'builtin'
-        ? `official::${c.songId}`
-        : `creator::${c.creatorId}::${c.youtubeId || c.songId || c.title.trim().toLowerCase()}`;
+    const groupKey = isOfficialChart(c)
+      ? `official::${c.songId}`
+      : `creator::${c.creatorId}::${c.youtubeId || c.songId || c.title.trim().toLowerCase()}`;
     const bucket = groups.get(groupKey);
     if (bucket) bucket.push(c);
     else groups.set(groupKey, [c]);
@@ -883,7 +887,8 @@ export function groupChartsIntoSongSets(opts: {
       artist: representative.song?.artist || representative.creatorName,
       creatorId: representative.creatorId,
       creatorName: representative.creatorName,
-      isBuiltin: Boolean(representative.isBuiltin || representative.source === 'builtin'),
+      isOfficial: isOfficialChart(representative),
+      isBuiltin: isOfficialChart(representative),
       durationSec: Math.max(1, representative.endTimeSec - representative.startTimeSec),
       keyCounts,
       minLevel: Math.min(...levels),

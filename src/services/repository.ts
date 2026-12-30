@@ -1,4 +1,4 @@
-import { BUILTIN_CHARTS, getRequiredEasyBuiltinChartIds } from '../lib/builtinCharts';
+import { getRequiredEasyBuiltinChartIds, isLegacyBuiltinId } from '../lib/builtinCharts';
 import { evaluateNewAchievements } from '../lib/achievements';
 import { calculatePlayXp, getLevelStateFromTotalXp } from '../lib/progression';
 import { getUnlockedSkinIds } from '../lib/skins';
@@ -47,6 +47,9 @@ function mapDbChartRow(row: Record<string, unknown>, notes: ChartNote[] = []): C
       youtubeId || youtubeUrl
     ) || generateCoverDataUrl(title, '#9B6CFF', '#00D9FF');
 
+  const creatorIsAdmin = Boolean(creatorRow.is_admin);
+  const isOfficial = creatorIsAdmin || row.source === 'builtin';
+
   return {
     id: String(row.id),
     songId: String(row.song_id),
@@ -65,6 +68,7 @@ function mapDbChartRow(row: Record<string, unknown>, notes: ChartNote[] = []): C
     creatorId: String(row.creator_id),
     creatorName: String(creatorRow.username ?? 'Creator'),
     creatorAvatarUrl: (creatorRow.avatar_url as string | undefined) ?? undefined,
+    creatorIsAdmin,
     title,
     description: String(row.description ?? ''),
     difficulty: (row.difficulty as DifficultyKey) ?? 'normal',
@@ -86,7 +90,9 @@ function mapDbChartRow(row: Record<string, unknown>, notes: ChartNote[] = []): C
     likeCount: Number(row.like_count ?? 0),
     favoriteCount: Number(row.favorite_count ?? 0),
     commentCount: Number(row.comment_count ?? 0),
-    featured: Boolean(row.featured),
+    featured: Boolean(row.featured) || isOfficial,
+    isOfficial,
+    isVerified: isOfficial,
     isBuiltin: false,
     createdAt: String(row.created_at ?? new Date().toISOString()),
     updatedAt: String(row.updated_at ?? new Date().toISOString()),
@@ -100,29 +106,31 @@ export async function fetchAllPlayableCharts(): Promise<{
 }> {
   const localDrafts = loadDraftCharts();
   if (!isSupabaseConfigured || !supabase) {
-    return { charts: [...BUILTIN_CHARTS, ...localDrafts], fromSupabase: false };
+    return { charts: [...localDrafts], fromSupabase: false };
   }
 
   try {
     const { data, error } = await supabase
       .from('charts')
-      .select('*, songs!charts_song_id_fkey(*), profiles!charts_creator_id_fkey(username, avatar_url)')
+      .select(
+        '*, songs!charts_song_id_fkey(*), profiles!charts_creator_id_fkey(username, avatar_url, is_admin)'
+      )
       .order('created_at', { ascending: false })
-      .limit(120);
+      .limit(160);
 
     if (error) {
       return {
-        charts: [...BUILTIN_CHARTS, ...localDrafts],
+        charts: [...localDrafts],
         fromSupabase: false,
-        error: `커뮤니티 맵을 불러오지 못했습니다: ${error.message}`,
+        error: `곡 목록을 불러오지 못했습니다: ${error.message}`,
       };
     }
 
     const remoteCharts = (data ?? []).map((row) => mapDbChartRow(row as Record<string, unknown>, []));
-    return { charts: [...remoteCharts, ...BUILTIN_CHARTS], fromSupabase: true };
+    return { charts: remoteCharts, fromSupabase: true };
   } catch (err) {
     return {
-      charts: [...BUILTIN_CHARTS, ...localDrafts],
+      charts: [...localDrafts],
       fromSupabase: false,
       error: err instanceof Error ? err.message : '네트워크 오류',
     };
@@ -139,7 +147,9 @@ export async function fetchCreatorStudioCharts(userId: string): Promise<{
   try {
     const { data, error } = await supabase
       .from('charts')
-      .select('*, songs!charts_song_id_fkey(*), profiles!charts_creator_id_fkey(username, avatar_url)')
+      .select(
+        '*, songs!charts_song_id_fkey(*), profiles!charts_creator_id_fkey(username, avatar_url, is_admin)'
+      )
       .eq('creator_id', userId)
       .order('updated_at', { ascending: false })
       .limit(200);
@@ -207,9 +217,6 @@ export async function updatePublishedChartMetadata(
 }
 
 export async function fetchChartWithNotes(chartId: string): Promise<Chart | null> {
-  const builtin = BUILTIN_CHARTS.find((c) => c.id === chartId);
-  if (builtin) return builtin;
-
   const draft = loadDraftCharts().find((c) => c.id === chartId);
   if (draft) return draft;
 
@@ -218,7 +225,9 @@ export async function fetchChartWithNotes(chartId: string): Promise<Chart | null
   const [{ data: chartRow, error: chartErr }, { data: noteRows }] = await Promise.all([
     supabase
       .from('charts')
-      .select('*, songs!charts_song_id_fkey(*), profiles!charts_creator_id_fkey(username, avatar_url)')
+      .select(
+        '*, songs!charts_song_id_fkey(*), profiles!charts_creator_id_fkey(username, avatar_url, is_admin)'
+      )
       .eq('id', chartId)
       .maybeSingle(),
     supabase.from('chart_notes').select('*').eq('chart_id', chartId).order('time_ms', { ascending: true }),
@@ -397,7 +406,11 @@ export async function publishChartToSupabase(
     {
       ...(chartRow as Record<string, unknown>),
       songs: songRow,
-      profiles: { username: chart.creatorName || 'Creator', avatar_url: chart.creatorAvatarUrl ?? null },
+      profiles: {
+        username: chart.creatorName || 'Creator',
+        avatar_url: chart.creatorAvatarUrl ?? null,
+        is_admin: Boolean(chart.creatorIsAdmin || chart.isOfficial),
+      },
     },
     chart.notes
   );
@@ -781,10 +794,15 @@ export async function fetchRecentPlayRecords(
     if (error || !data) return local;
 
     const chartMap = new Map<string, Chart>();
-    for (const c of BUILTIN_CHARTS) chartMap.set(c.id, c);
     for (const c of charts) chartMap.set(c.id, c);
 
-    const remote: PlayResult[] = data.map((r: Record<string, unknown>) => {
+    const remote: PlayResult[] = data
+      .filter((r: Record<string, unknown>) => {
+        const cid = String(r.chart_id ?? '');
+        const sid = String(r.song_id ?? '');
+        return r.source !== 'builtin' && !isLegacyBuiltinId(cid) && !isLegacyBuiltinId(sid);
+      })
+      .map((r: Record<string, unknown>) => {
       const cid = String(r.chart_id);
       const matched = chartMap.get(cid);
       const perfect = Number(r.perfect_count ?? 0);

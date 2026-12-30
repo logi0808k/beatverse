@@ -259,8 +259,8 @@ VITE_SUPABASE_ANON_KEY=YOUR_PUBLIC_ANON_KEY`}
             </div>
           </div>
           <p className="text-xs text-[var(--bv-text-muted)]">
-            연결 전에도 내장 오리지널 곡 플레이, YouTube 배경 연동, 스튜디오 채보 편집, 로컬 저장(브라우저)
-            체험은 정상적으로 가능합니다.
+            연결 전에도 스튜디오 채보 편집, 로컬 임시 저장(브라우저), 테스트 플레이 체험은
+            정상적으로 가능합니다.
           </p>
           <div className="flex justify-end">
             <Button variant="secondary" onClick={() => setAuthModalOpen(false)}>

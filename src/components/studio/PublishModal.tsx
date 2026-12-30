@@ -165,6 +165,16 @@ export function PublishModal({
         </div>
       ) : (
         <div className="space-y-4 text-xs">
+          {/* Admin Official Original Auto-Verification Notice */}
+          {profile.isAdmin && (
+            <div className="flex items-center gap-2 rounded-xl border border-[#34D399]/35 bg-[#34D399]/12 px-3 py-2 text-[#A7F3D0]">
+              <CheckCircle2 className="h-4 w-4 shrink-0 fill-[#34D399] text-[#081018]" />
+              <span>
+                관리자 계정으로 게시 시 <strong>공식 오리지널 · 인증 곡</strong>으로 자동 등록됩니다.
+              </span>
+            </div>
+          )}
+
           {/* Publish Mode Selector for existing published charts / new difficulty */}
           {isExistingPublished && (
             <div className="space-y-1.5 rounded-xl border border-white/10 bg-black/30 p-3">

@@ -314,6 +314,7 @@ export interface DjTitleDef {
   minLevel?: number;
   achievementId?: string;
   missionCount?: number;
+  questCount?: number;
   minLp?: number;
 }
 
@@ -322,7 +323,7 @@ export const DJ_TITLES: DjTitleDef[] = [
   { id: 'title_drifter', label: '네온 드리프터', requirementText: '레벨 3 달성', minLevel: 3 },
   { id: 'title_combo', label: '플로우 싱크로나이저', requirementText: '100 콤보 업적 달성', achievementId: 'combo_100' },
   { id: 'title_fc', label: '풀 콤보 헌터', requirementText: 'FULL COMBO 업적 달성', achievementId: 'full_combo' },
-  { id: 'title_mission', label: '라이선스 스페셜리스트', requirementText: '아케이드 미션 2개 클리어', missionCount: 2 },
+  { id: 'title_mission', label: '퀘스트 헌터', requirementText: '일일 퀘스트 2회 완료', questCount: 2 },
   { id: 'title_creator', label: '사운드 아키텍트', requirementText: '레벨 5 달성 또는 맵 게시', minLevel: 5 },
   { id: 'title_gold_arena', label: '아레나 골드 챌린저', requirementText: 'PvP 래더 1,350 LP 달성', minLp: 1350 },
   { id: 'title_overdrive', label: '오버드라이브 마스터', requirementText: 'EXPERT 클리어 또는 Lv.10', achievementId: 'expert_clear', minLevel: 10 },

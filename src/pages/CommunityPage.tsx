@@ -1,8 +1,8 @@
 import { useMemo, useState } from 'react';
-import { Bookmark, Cpu, Database, Heart, Play, TrendingUp, Users, Wrench } from 'lucide-react';
+import { Bookmark, CheckCircle2, Cpu, Database, Heart, Play, TrendingUp, Users, Wrench } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { formatTime } from '../lib/utils';
-import type { Chart } from '../types/game';
+import { isOfficialChart, type Chart } from '../types/game';
 import { Button } from '../components/ui/Button';
 import { Card } from '../components/ui/Card';
 import { DifficultyBadge, SourceBadge } from '../components/ui/Badge';
@@ -149,8 +149,16 @@ export function CommunityPage({
               </div>
               <div className="flex flex-1 flex-col p-3.5">
                 <div className="flex items-start justify-between gap-2">
-                  <h3 className="line-clamp-1 text-sm font-bold text-[var(--bv-text)]">{c.title}</h3>
-                  <SourceBadge source={c.source} />
+                  <div className="flex min-w-0 items-center gap-1.5">
+                    {isOfficialChart(c) && (
+                      <CheckCircle2
+                        aria-label="인증된 공식 오리지널"
+                        className="h-3.5 w-3.5 shrink-0 fill-[#34D399] text-[#081018]"
+                      />
+                    )}
+                    <h3 className="line-clamp-1 text-sm font-bold text-[var(--bv-text)]">{c.title}</h3>
+                  </div>
+                  <SourceBadge source={c.source} isOfficial={isOfficialChart(c)} />
                 </div>
                 <p className="mt-0.5 text-xs text-[var(--bv-text-muted)]">by {c.creatorName}</p>
                 <div className="mt-auto flex items-center justify-between pt-3 text-[11px] text-[var(--bv-text-subtle)]">

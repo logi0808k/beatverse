@@ -1,4 +1,5 @@
 import { DEFAULT_KEY_BINDINGS } from '../data/keyLayouts';
+import { isLegacyBuiltinId } from './builtinCharts';
 import {
   DEFAULT_JUDGEMENT_WINDOWS,
   type Chart,
@@ -210,7 +211,9 @@ export function deleteDraftChart(chartId: string): Chart[] {
 }
 
 export function loadLocalRecords(): PlayResult[] {
-  return readJson<PlayResult[]>(KEYS.localRecords, []);
+  return readJson<PlayResult[]>(KEYS.localRecords, []).filter(
+    (r) => r.source !== 'builtin' && !isLegacyBuiltinId(r.chartId) && !isLegacyBuiltinId(r.songId)
+  );
 }
 
 export function appendLocalRecord(record: PlayResult): PlayResult[] {

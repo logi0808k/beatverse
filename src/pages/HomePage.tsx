@@ -44,7 +44,7 @@ import {
   type SourceScope,
 } from '../lib/recommendations';
 import { cn, formatNumber, formatRelativeDate, formatTime } from '../lib/utils';
-import type { AppRoute, Chart, PlayResult } from '../types/game';
+import { isOfficialChart, type AppRoute, type Chart, type PlayResult } from '../types/game';
 import { Button } from '../components/ui/Button';
 import { Card } from '../components/ui/Card';
 import { ChartArtwork } from '../components/ui/ChartArtwork';
@@ -89,9 +89,7 @@ function WideSongBannerCard({
     e.currentTarget.style.setProperty('--spot-y', `${e.clientY - rect.top}px`);
   };
 
-  const isVerifiedOrOfficial = Boolean(
-    chart.isBuiltin || chart.source === 'builtin' || chart.featured
-  );
+  const isVerifiedOrOfficial = isOfficialChart(chart);
 
   return (
     <motion.div
@@ -128,7 +126,7 @@ function WideSongBannerCard({
           <div className="flex items-center gap-1.5">
             {isVerifiedOrOfficial && (
               <CheckCircle2
-                aria-label="공식 채보"
+                aria-label="인증된 공식 오리지널"
                 className="h-3.5 w-3.5 shrink-0 fill-[#34D399] text-[#081018]"
               />
             )}
@@ -405,7 +403,7 @@ export function HomePage({
     <div className="mx-auto max-w-[1180px] space-y-8">
       {/* Top Stage: Featured Banner + Player Summary */}
       <div className="grid gap-4 lg:grid-cols-12">
-        {featured && (
+        {featured ? (
           <section className="bv-glass relative flex min-h-[272px] flex-col justify-between overflow-hidden rounded-2xl p-6 sm:p-7 lg:col-span-8">
             <AnimatePresence mode="wait">
               <motion.div
@@ -428,6 +426,12 @@ export function HomePage({
 
             <div className="relative z-10 flex items-center justify-between gap-3">
               <div className="flex flex-wrap items-center gap-2">
+                {isOfficialChart(featured) && (
+                  <span className="inline-flex items-center gap-1 rounded-md border border-[#34D399]/40 bg-[#34D399]/16 px-2.5 py-0.5 text-[11px] font-bold text-[#6EE7B7] backdrop-blur-md">
+                    <CheckCircle2 className="h-3 w-3 fill-[#34D399] text-[#081018]" />
+                    공식 오리지널
+                  </span>
+                )}
                 <DifficultyBadge difficulty={featured.difficulty} rating={featured.levelRating} />
                 <span className="rounded-md border border-white/15 bg-black/55 px-2.5 py-0.5 font-display text-[11px] font-semibold text-white/85 backdrop-blur-md">
                   {featured.keyCount}K · {featured.bpm} BPM
@@ -541,6 +545,40 @@ export function HomePage({
                   })}
                 </div>
               )}
+            </div>
+          </section>
+        ) : (
+          <section className="bv-panel flex min-h-[272px] flex-col justify-between rounded-2xl p-6 sm:p-7 lg:col-span-8">
+            <div className="space-y-2">
+              <span className="inline-flex items-center gap-1.5 rounded-md border border-white/12 bg-white/[0.05] px-2.5 py-1 text-[11px] font-semibold text-white/75">
+                BEATVERSE STAGE
+              </span>
+              <h1 className="text-2xl font-extrabold tracking-tight text-white sm:text-3xl">
+                아직 등록된 곡이 없습니다
+              </h1>
+              <p className="max-w-lg text-xs leading-relaxed text-white/60 sm:text-sm">
+                스튜디오에서 첫 번째 채보를 제작해 게시해 보세요. 관리자 계정이 게시한 곡은
+                자동으로 공식 오리지널 인증 곡으로 등록됩니다.
+              </p>
+            </div>
+            <div className="mt-6 flex flex-wrap items-center gap-2.5">
+              <Button
+                size="lg"
+                variant="play"
+                icon={<Wrench className="h-4 w-4" />}
+                onClick={() => onNavigate('studio')}
+                className="rounded-full px-6"
+              >
+                스튜디오에서 곡 만들기
+              </Button>
+              <Button
+                size="lg"
+                variant="secondary"
+                onClick={() => onNavigate('play')}
+                className="rounded-full"
+              >
+                곡 선택 보기
+              </Button>
             </div>
           </section>
         )}

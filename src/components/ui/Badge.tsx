@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { CheckCircle2 } from 'lucide-react';
 import { DIFFICULTY_META } from '../../data/keyLayouts';
 import { cn } from '../../lib/utils';
 import type { ChartSource, DifficultyKey } from '../../types/game';
@@ -47,7 +48,21 @@ export function DifficultyBadge({
   );
 }
 
-export function SourceBadge({ source }: { source: ChartSource }) {
+export function SourceBadge({
+  source,
+  isOfficial = false,
+}: {
+  source: ChartSource;
+  isOfficial?: boolean;
+}) {
+  if (isOfficial || source === 'builtin') {
+    return (
+      <Badge className="border border-[#34D399]/35 bg-[#34D399]/14 text-[#6EE7B7]">
+        <CheckCircle2 className="h-3 w-3 fill-[#34D399] text-[#081018]" />
+        <span>공식 오리지널</span>
+      </Badge>
+    );
+  }
   if (source === 'ai') {
     return (
       <Badge className="border border-white/12 bg-white/[0.06] text-white/80">
@@ -59,13 +74,6 @@ export function SourceBadge({ source }: { source: ChartSource }) {
     return (
       <Badge className="border border-white/12 bg-white/[0.06] text-white/75">
         DSP
-      </Badge>
-    );
-  }
-  if (source === 'builtin') {
-    return (
-      <Badge className="border border-[#2DD4BF]/30 bg-[#2DD4BF]/12 text-[#5EEAD4]">
-        공식
       </Badge>
     );
   }

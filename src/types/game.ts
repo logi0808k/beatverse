@@ -57,6 +57,7 @@ export interface Chart {
   creatorId: string;
   creatorName: string;
   creatorAvatarUrl?: string;
+  creatorIsAdmin?: boolean;
   title: string;
   description: string;
   difficulty: DifficultyKey;
@@ -79,9 +80,24 @@ export interface Chart {
   favoriteCount: number;
   commentCount: number;
   featured?: boolean;
+  isOfficial?: boolean;
+  isVerified?: boolean;
   isBuiltin?: boolean;
   updatedAt: string;
   createdAt: string;
+}
+
+export function isOfficialChart(
+  chart?: Pick<Chart, 'isOfficial' | 'isVerified' | 'creatorIsAdmin' | 'isBuiltin' | 'source'> | null
+): boolean {
+  if (!chart) return false;
+  return Boolean(
+    chart.isOfficial ||
+      chart.isVerified ||
+      chart.creatorIsAdmin ||
+      chart.isBuiltin ||
+      chart.source === 'builtin'
+  );
 }
 
 export interface JudgementWindows {

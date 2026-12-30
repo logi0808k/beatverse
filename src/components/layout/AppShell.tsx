@@ -57,7 +57,7 @@ const PRIMARY_HUBS: {
 
 const ARENA_SUB_TABS: { id: AppRoute; label: string; icon: typeof Swords }[] = [
   { id: 'pvp', label: '1:1 대전', icon: Swords },
-  { id: 'mission', label: '미션 & 라이선스', icon: Target },
+  { id: 'mission', label: '미션', icon: Target },
   { id: 'ranking', label: '랭킹', icon: Trophy },
 ];
 

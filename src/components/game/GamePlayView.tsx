@@ -58,7 +58,7 @@ import {
 import type { HudSnapshot } from '../../engine/types';
 import { formatNumber, formatTime } from '../../lib/utils';
 import { extractYouTubeId } from '../../lib/youtube';
-import type { Chart, GaugeMode, LaneEffector } from '../../types/game';
+import { isOfficialChart, type Chart, type GaugeMode, type LaneEffector } from '../../types/game';
 import type {
   PvpJudgeMode,
   PvpPlayerProgress,
@@ -1832,7 +1832,12 @@ export function GamePlayView({
                   <h1 className="truncate text-2xl font-bold tracking-tight text-white drop-shadow sm:text-3xl">
                     {chart.title}
                   </h1>
-                  <CheckCircle2 className="h-5 w-5 shrink-0 fill-[#4ADE80] text-[#08080F]" />
+                  {isOfficialChart(chart) && (
+                    <CheckCircle2
+                      aria-label="인증된 공식 오리지널"
+                      className="h-5 w-5 shrink-0 fill-[#4ADE80] text-[#08080F]"
+                    />
+                  )}
                 </div>
                 <p className="mt-0.5 truncate text-sm font-normal text-white/70 sm:text-base">
                   {chart.song?.artist || chart.creatorName}

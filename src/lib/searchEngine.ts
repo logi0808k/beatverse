@@ -1,4 +1,4 @@
-import type { Chart, DifficultyKey, KeyCount } from '../types/game';
+import { isOfficialChart, type Chart, type DifficultyKey, type KeyCount } from '../types/game';
 import type { PlayCatalogTab, SourceScope } from './recommendations';
 
 export type SearchResultCategory = 'all' | 'songs' | 'charts' | 'creators';
@@ -398,12 +398,11 @@ export function scoreChartSearchRelevance(chart: Chart, rawQuery: string): numbe
     }
 
     // Source & Difficulty aliases
+    const official = isOfficialChart(chart);
     if (
-      (['오리지널', '공식', 'official', 'builtin'].includes(tok) &&
-        (chart.isBuiltin || chart.source === 'builtin')) ||
-      (['커뮤니티', '유저', '플레이어', 'community', 'custom'].includes(tok) &&
-        !chart.isBuiltin &&
-        chart.source !== 'builtin') ||
+      (['오리지널', '공식', '인증', 'official', 'verified', 'builtin'].includes(tok) &&
+        official) ||
+      (['커뮤니티', '유저', '플레이어', 'community', 'custom'].includes(tok) && !official) ||
       (['ai', '제미나이', 'gemini', 'dsp'].includes(tok) &&
         (chart.source === 'ai' || chart.source === 'dsp'))
     ) {
@@ -472,7 +471,7 @@ export function buildCreatorSearchResults(
       totalPlays: nextPlays,
       totalLikes: nextLikes,
       latestCreatedAt,
-      isOfficial: Boolean(c.isBuiltin || c.source === 'builtin'),
+      isOfficial: isOfficialChart(c),
       relevanceScore: 0,
     });
   }
