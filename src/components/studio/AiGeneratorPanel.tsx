@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import {
   AlertCircle,
   Cpu,
@@ -9,41 +9,22 @@ import {
   RotateCcw,
   SlidersHorizontal,
   Wrench,
+  X,
   Youtube,
 } from 'lucide-react';
 import { DIFFICULTY_META, KEY_COUNT_OPTIONS } from '../../data/keyLayouts';
-import { analyzeAudioFile } from '../../lib/audioAnalyzer';
-import { generateChartFromAnalysis } from '../../lib/chartGenerator';
 import {
   extractYouTubeId,
-  fetchYouTubeMetadata,
   getYouTubeThumbnailUrl,
   loadYouTubeIframeApi,
 } from '../../lib/youtube';
-import { fetchBackendHealth, requestGeminiChartGeneration } from '../../services/apiClient';
 import { formatTime } from '../../lib/utils';
-import type {
-  AiChartGenerationResponse,
-  AudioAnalysisSummary,
-  AudioSection,
-  BackendHealth,
-} from '../../types/ai';
+import type { AudioSection } from '../../types/ai';
 import type { ChartNote, DifficultyKey, KeyCount } from '../../types/game';
-import { useToast } from '../../contexts/ToastContext';
+import { useAiGeneration } from '../../contexts/AiGenerationContext';
 import { Button } from '../ui/Button';
 import { Badge, DifficultyBadge } from '../ui/Badge';
 import { ProgressBar } from '../ui/ProgressBar';
-
-async function fileToBase64(file: File): Promise<string> {
-  const buf = await file.arrayBuffer();
-  const bytes = new Uint8Array(buf);
-  let binary = '';
-  const chunk = 0x8000;
-  for (let i = 0; i < bytes.length; i += chunk) {
-    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
-  }
-  return btoa(binary);
-}
 
 /**
  * Non-destructively shifts base AI notes by `offsetMs` so the user can fine-tune
@@ -343,90 +324,65 @@ export function AiGeneratorPanel({
     audioBuffer?: AudioBuffer | null;
   }) => void;
 }) {
-  const { pushToast } = useToast();
+  const {
+    inputMode,
+    setInputMode,
+    health,
+    checkingHealth,
+    refreshHealth,
+    title,
+    setTitle,
+    artist,
+    setArtist,
+    youtubeUrl,
+    youtubeId,
+    ytThumb,
+    ytDurationSec,
+    ytDurationDetected,
+    manualBpm,
+    setManualBpm,
+    loadingYt,
+    handleYoutubeInputChange,
+    loadYoutubeInfo,
+    setManualYoutubeDuration,
+    setDetectedYoutubeDuration,
+    keyCount,
+    setKeyCount,
+    difficulty,
+    setDifficulty,
+    audioFile,
+    audioBuffer,
+    rightsConfirmed,
+    setRightsConfirmed,
+    analyzing,
+    analyzeProgress: progress,
+    analyzeProgressLabel: progressLabel,
+    analysis,
+    handleFilePick,
+    generating,
+    genProgress,
+    genStepIdx,
+    genError,
+    setGenError,
+    result,
+    syncOffsetMs,
+    setSyncOffsetMs,
+    startGeminiGeneration: handleGenerateGemini,
+    cancelGeneration,
+    generateLocalDsp: handleGenerateLocalDsp,
+    setAiTabVisible,
+  } = useAiGeneration();
 
-  // Default to YouTube direct multimodal listening mode (no MP3 needed!)
-  const [inputMode, setInputMode] = useState<'youtube' | 'audio'>('youtube');
-
-  const [health, setHealth] = useState<BackendHealth | null>(null);
-  const [checkingHealth, setCheckingHealth] = useState(false);
-
-  const [title, setTitle] = useState('');
-  const [artist, setArtist] = useState('');
-  const [youtubeUrl, setYoutubeUrl] = useState('');
-  const [youtubeId, setYoutubeId] = useState<string | null>(null);
-  const [ytThumb, setYtThumb] = useState<string | undefined>(undefined);
-  const [ytDurationSec, setYtDurationSec] = useState<number>(180);
-  const [ytDurationDetected, setYtDurationDetected] = useState(false);
-  const [manualBpm, setManualBpm] = useState<string>('');
-  const [loadingYt, setLoadingYt] = useState(false);
   const tapTimesRef = useRef<number[]>([]);
 
-  const [keyCount, setKeyCount] = useState<KeyCount>(4);
-  const [difficulty, setDifficulty] = useState<DifficultyKey>('normal');
-
-  // Optional Audio File Precision mode state
-  const [audioFile, setAudioFile] = useState<File | null>(null);
-  const [audioBuffer, setAudioBuffer] = useState<AudioBuffer | null>(null);
-  const [rightsConfirmed, setRightsConfirmed] = useState(false);
-  const [analyzing, setAnalyzing] = useState(false);
-  const [progress, setProgress] = useState(0);
-  const [progressLabel, setProgressLabel] = useState('');
-  const [analysis, setAnalysis] = useState<AudioAnalysisSummary | null>(null);
-
-  const [generating, setGenerating] = useState(false);
-  const [genProgress, setGenProgress] = useState(0);
-  const [genStepIdx, setGenStepIdx] = useState(0);
-  const [genError, setGenError] = useState<string | null>(null);
-  const [result, setResult] = useState<AiChartGenerationResponse | null>(null);
-  const [syncOffsetMs, setSyncOffsetMs] = useState<number>(0);
-
-  const refreshHealth = async () => {
-    setCheckingHealth(true);
-    const h = await fetchBackendHealth();
-    setHealth(h);
-    setCheckingHealth(false);
-  };
-
+  // Register panel visibility so background jobs know whether to raise unread status
+  // without ever aborting when switching inner tabs or top-level routes.
   useEffect(() => {
-    refreshHealth();
-  }, []);
-
-  const loadYoutubeInfo = async (rawUrl: string) => {
-    const id = extractYouTubeId(rawUrl);
-    setYoutubeId(id);
-    if (!id) {
-      setYtDurationDetected(false);
-      return;
-    }
-    setYtThumb(getYouTubeThumbnailUrl(id, 'hq'));
-    setLoadingYt(true);
-    setGenError(null);
-    try {
-      const meta = await fetchYouTubeMetadata(rawUrl);
-      setTitle(meta.title);
-      setArtist(meta.authorName);
-      setYtThumb(meta.thumbnailUrl);
-      setYoutubeId(meta.videoId);
-      pushToast('success', 'YouTube 영상 연결 완료', meta.title);
-    } catch {
-      setTitle((prev) => prev || `YouTube Track (${id})`);
-    } finally {
-      setLoadingYt(false);
-    }
-  };
-
-  const handleYoutubeInputChange = (val: string) => {
-    setYoutubeUrl(val);
-    const id = extractYouTubeId(val);
-    if (id && id !== youtubeId) {
-      setYtDurationDetected(false);
-      loadYoutubeInfo(val);
-    } else if (!id) {
-      setYoutubeId(null);
-      setYtDurationDetected(false);
-    }
-  };
+    setAiTabVisible(true);
+    return () => {
+      setAiTabVisible(false);
+    };
+  }, [setAiTabVisible]);
 
   const handleTapBpm = () => {
     const now = performance.now();
@@ -442,194 +398,6 @@ export function AiGeneratorPanel({
         setManualBpm(String(bpm));
       }
     }
-  };
-
-  const handleFilePick = async (file: File | null) => {
-    setGenError(null);
-    setResult(null);
-    setSyncOffsetMs(0);
-    setAnalysis(null);
-    setAudioBuffer(null);
-    setAudioFile(file);
-    if (!file) return;
-
-    if (!title) {
-      setTitle(file.name.replace(/\.[^.]+$/, ''));
-    }
-
-    setAnalyzing(true);
-    setProgress(5);
-    setProgressLabel('분석 준비 중...');
-    try {
-      const { buffer, summary } = await analyzeAudioFile(file, (p, lbl) => {
-        setProgress(p);
-        setProgressLabel(lbl);
-      });
-      setAudioBuffer(buffer);
-      setAnalysis(summary);
-      pushToast(
-        'success',
-        '오디오 신호 분석 완료',
-        `추정 BPM ${summary.estimatedBpm} · 비트 ${summary.beatTimesMs.length}개 · 온셋 ${summary.onsets.length}개`
-      );
-    } catch (err) {
-      setGenError(
-        err instanceof Error
-          ? `오디오 디코딩 실패: ${err.message}`
-          : '지원되는 오디오 형식(MP3, WAV, OGG, M4A, FLAC)인지 확인해 주세요.'
-      );
-    } finally {
-      setAnalyzing(false);
-    }
-  };
-
-  const handleGenerateGemini = async () => {
-    setGenError(null);
-    if (!health?.geminiConfigured) {
-      setGenError(
-        '현재 서버에 GEMINI_API_KEY가 설정되지 않아 Gemini AI 기능을 사용할 수 없습니다.'
-      );
-      return;
-    }
-
-    if (inputMode === 'youtube') {
-      const id = extractYouTubeId(youtubeUrl);
-      if (!id) {
-        setGenError('먼저 올바른 YouTube 영상 링크를 붙여넣어 주세요.');
-        return;
-      }
-    } else {
-      if (!analysis || !audioFile) {
-        setGenError('먼저 오디오 파일(MP3/WAV)을 업로드해 분석해 주세요.');
-        return;
-      }
-      if (!rightsConfirmed) {
-        setGenError('오디오 분석 권한 확인 체크박스에 동의해 주세요.');
-        return;
-      }
-    }
-
-    setGenerating(true);
-    setGenProgress(10);
-    setGenStepIdx(0);
-    setSyncOffsetMs(0);
-
-    const progTimer = window.setInterval(() => {
-      setGenProgress((p) => {
-        const next = Math.min(93, p + 5);
-        setGenStepIdx(next < 32 ? 0 : next < 56 ? 1 : next < 80 ? 2 : 3);
-        return next;
-      });
-    }, 1050);
-
-    try {
-      let res: AiChartGenerationResponse;
-
-      if (inputMode === 'youtube') {
-        const id = extractYouTubeId(youtubeUrl)!;
-        const parsedBpm = Number(manualBpm);
-        res = await requestGeminiChartGeneration({
-          mode: 'youtube_url',
-          title: title.trim() || `YouTube Track (${id})`,
-          artist: artist.trim() || 'Unknown Artist',
-          youtubeUrl: youtubeUrl.trim(),
-          youtubeId: id,
-          durationSec: Math.max(15, Math.min(600, Math.round(ytDurationSec || 180))),
-          durationKnown: ytDurationDetected,
-          bpm:
-            Number.isFinite(parsedBpm) && parsedBpm >= 55 && parsedBpm <= 240
-              ? parsedBpm
-              : undefined,
-          keyCount,
-          difficulty,
-        });
-      } else {
-        let audioBase64: string | undefined;
-        let audioMimeType: string | undefined;
-        if (audioFile && audioFile.size <= 6 * 1024 * 1024) {
-          audioBase64 = await fileToBase64(audioFile);
-          audioMimeType = audioFile.type || 'audio/mpeg';
-        }
-        res = await requestGeminiChartGeneration({
-          mode: 'audio_analysis',
-          title: title.trim() || analysis!.fileName,
-          artist: artist.trim() || 'Unknown Artist',
-          youtubeUrl: youtubeUrl.trim() || undefined,
-          keyCount,
-          difficulty,
-          analysis: analysis!,
-          audioBase64,
-          audioMimeType,
-          rightsConfirmed: true,
-        });
-      }
-
-      setGenProgress(100);
-      setResult(res);
-      if (res.model) {
-        setHealth((prev) => (prev ? { ...prev, geminiModel: res.model! } : prev));
-      }
-      pushToast(
-        'success',
-        '채보 생성 완료',
-        `${res.notes.length}개 노트 · ${res.metadata.bpm} BPM`
-      );
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Gemini AI 생성 오류';
-      setGenError(msg);
-      pushToast('error', 'Gemini AI 호출 실패', msg);
-    } finally {
-      window.clearInterval(progTimer);
-      setGenerating(false);
-    }
-  };
-
-  const handleGenerateLocalDsp = () => {
-    setGenError(null);
-    setSyncOffsetMs(0);
-    if (!analysis) {
-      setGenError('로컬 DSP 생성은 오디오 파일(MP3/WAV) 업로드 후 이용할 수 있습니다.');
-      return;
-    }
-    const { notes, validation } = generateChartFromAnalysis(analysis, keyCount, difficulty, 7);
-    const climax = analysis.sections.find((s) => s.name === 'climax') ?? analysis.sections[0];
-    const brk = analysis.sections.find((s) => s.name === 'break') ?? null;
-
-    setResult({
-      provider: 'dsp',
-      listeningMode: 'inline_audio_dsp',
-      energyEnvelope: analysis.energyEnvelope,
-      sections: analysis.sections,
-      metadata: {
-        title: title.trim() || analysis.fileName,
-        artist: artist.trim() || 'Unknown Artist',
-        bpm: analysis.estimatedBpm,
-        durationSec: analysis.durationSec,
-        difficulty,
-        timeSignature: analysis.timeSignature,
-        styleSummary: `Web Audio DSP 온셋/에너지 기반 독립 ${DIFFICULTY_META[difficulty].label} 채보`,
-      },
-      musicalAnalysis: {
-        mood: analysis.averageEnergy > 0.55 ? '에너지 넘침' : '밸런스/감성',
-        drumCharacter: `킥/스네어/하이햇 온셋 총 ${analysis.onsets.length}개 감지`,
-        melodyShiftSummary: `구간 ${analysis.sections.length}개 에너지 변화 반영`,
-        climaxRangeMs: climax
-          ? [climax.startMs, climax.endMs]
-          : [Math.round(analysis.durationMs * 0.45), Math.round(analysis.durationMs * 0.72)],
-        breakRangeMs: brk ? [brk.startMs, brk.endMs] : null,
-      },
-      notes,
-      validation,
-      retried: false,
-      warnings: [
-        '이 결과는 Gemini AI가 아니라 브라우저의 로컬 DSP 신호 분석기(베타)로 생성되었습니다.',
-      ],
-    });
-    pushToast(
-      'info',
-      '로컬 DSP 자동 채보 완료 (베타)',
-      `노트 ${notes.length}개 · 품질 점수 ${validation.score}점`
-    );
   };
 
   const adjustedNotes = useMemo(() => {
@@ -794,12 +562,7 @@ export function AiGeneratorPanel({
                     min={15}
                     max={600}
                     value={ytDurationSec}
-                    onChange={(e) => {
-                      setYtDurationSec(
-                        Math.max(15, Math.min(600, Number(e.target.value) || 180))
-                      );
-                      setYtDurationDetected(true);
-                    }}
+                    onChange={(e) => setManualYoutubeDuration(Number(e.target.value) || 180)}
                     className="w-full rounded-xl border border-white/10 bg-black/35 px-3 py-2 font-display text-sm text-white outline-none focus:border-white/25"
                   />
                 </label>
@@ -950,13 +713,23 @@ export function AiGeneratorPanel({
 
           {generating && (
             <div className="space-y-2 rounded-xl border border-white/12 bg-black/40 p-3.5 text-xs">
-              <div className="flex justify-between gap-2">
-                <span className="font-medium text-white/85">
+              <div className="flex items-center justify-between gap-2">
+                <span className="min-w-0 truncate font-medium text-white/85">
                   {activeSteps[genStepIdx] ?? activeSteps[0]}
                 </span>
-                <span className="shrink-0 font-display font-bold text-white bv-tabular">
-                  {genProgress}%
-                </span>
+                <div className="flex shrink-0 items-center gap-2">
+                  <span className="font-display font-bold text-white bv-tabular">
+                    {genProgress}%
+                  </span>
+                  <button
+                    type="button"
+                    onClick={cancelGeneration}
+                    className="inline-flex items-center gap-1 rounded-md border border-white/12 bg-white/[0.06] px-2 py-0.5 text-[11px] font-medium text-white/75 transition hover:border-white/25 hover:bg-white/[0.12] hover:text-white"
+                  >
+                    <X className="h-3 w-3" />
+                    취소
+                  </button>
+                </div>
               </div>
               <ProgressBar value={genProgress} max={100} heightClass="h-1.5" />
             </div>
@@ -984,7 +757,7 @@ export function AiGeneratorPanel({
               <Button
                 size="lg"
                 variant="secondary"
-                disabled={!analysis}
+                disabled={!analysis || generating}
                 onClick={handleGenerateLocalDsp}
               >
                 로컬 DSP 생성
@@ -1003,10 +776,7 @@ export function AiGeneratorPanel({
               {youtubeId ? (
                 <YouTubeDurationPreview
                   videoId={youtubeId}
-                  onDurationDetected={(sec) => {
-                    setYtDurationSec(sec);
-                    setYtDurationDetected(true);
-                  }}
+                  onDurationDetected={setDetectedYoutubeDuration}
                 />
               ) : (
                 <div className="flex aspect-video flex-col items-center justify-center rounded-xl border border-dashed border-white/12 bg-black/30 p-6 text-center text-xs text-white/50">

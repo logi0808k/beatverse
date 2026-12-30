@@ -19,19 +19,41 @@ const API_BASE = import.meta.env.VITE_API_BASE_URL?.replace(/\/$/, '') || '';
 async function fetchWithTimeout(
   url: string,
   init: RequestInit = {},
-  timeoutMs = 20000
+  timeoutMs = 20000,
+  externalSignal?: AbortSignal
 ): Promise<Response> {
   const controller = new AbortController();
-  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+  let timedOut = false;
+  const timer = window.setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
+  const onExternalAbort = () => controller.abort();
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      window.clearTimeout(timer);
+      throw new DOMException('Request cancelled by user.', 'AbortError');
+    }
+    externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+  }
   try {
     return await fetch(url, { ...init, signal: controller.signal });
   } catch (err) {
-    if (err instanceof DOMException && err.name === 'AbortError') {
+    if (externalSignal?.aborted) {
+      throw new DOMException('Request cancelled by user.', 'AbortError');
+    }
+    if (err instanceof DOMException && err.name === 'AbortError' && timedOut) {
       throw new Error('서버 응답 시간이 초과되었습니다. 네트워크 연결을 확인한 뒤 다시 시도해 주세요.');
+    }
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      throw err;
     }
     throw new Error('서버에 연결할 수 없습니다. 인터넷 연결 또는 서버 실행 상태를 확인해 주세요.');
   } finally {
     window.clearTimeout(timer);
+    if (externalSignal) {
+      externalSignal.removeEventListener('abort', onExternalAbort);
+    }
   }
 }
 
@@ -103,7 +125,8 @@ export async function fetchBackendHealth(): Promise<BackendHealth> {
 }
 
 export async function requestGeminiChartGeneration(
-  payload: AiChartGenerationRequest | YouTubeAiChartGenerationRequest
+  payload: AiChartGenerationRequest | YouTubeAiChartGenerationRequest,
+  signal?: AbortSignal
 ): Promise<AiChartGenerationResponse> {
   const res = await fetchWithTimeout(
     `${API_BASE}/api/ai/analyze-and-chart`,
@@ -112,7 +135,8 @@ export async function requestGeminiChartGeneration(
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
     },
-    180000
+    180000,
+    signal
   );
 
   const data = await res.json().catch(() => null);

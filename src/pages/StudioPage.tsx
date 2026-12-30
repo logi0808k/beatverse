@@ -11,6 +11,7 @@ import {
   FlipHorizontal2,
   FolderOpen,
   Hand,
+  Loader2,
   MousePointer2,
   Music2,
   Pause,
@@ -29,6 +30,7 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
+import { useAiGeneration } from '../contexts/AiGenerationContext';
 import { useAuth } from '../contexts/AuthContext';
 import { useSettings } from '../contexts/SettingsContext';
 import { useToast } from '../contexts/ToastContext';
@@ -84,16 +86,26 @@ function createBlankChart(): Chart {
 
 export function StudioPage({
   initialChart,
+  aiTabNonce = 0,
+  onConsumeInitialChart,
   onTestPlay,
   onPublished,
 }: {
   initialChart?: Chart | null;
+  aiTabNonce?: number;
+  onConsumeInitialChart?: () => void;
   onTestPlay: (chart: Chart, audioBuffer?: AudioBuffer | null) => void;
   onPublished: (chart: Chart) => void;
 }) {
   const { user, profile } = useAuth();
   const { settings } = useSettings();
   const { pushToast } = useToast();
+  const {
+    generating: aiGenerating,
+    genProgress: aiGenProgress,
+    hasUnreadResult: aiHasUnreadResult,
+    hasUnreadError: aiHasUnreadError,
+  } = useAiGeneration();
 
   const [tab, setTab] = useState<'ai' | 'editor' | 'drafts'>(initialChart ? 'editor' : 'ai');
   const [chart, setChart] = useState<Chart>(() =>
@@ -133,8 +145,15 @@ export function StudioPage({
       setRedoStack([]);
       setSelectedIds([]);
       setTab('editor');
+      onConsumeInitialChart?.();
     }
-  }, [initialChart]);
+  }, [initialChart, onConsumeInitialChart]);
+
+  useEffect(() => {
+    if (aiTabNonce > 0) {
+      setTab('ai');
+    }
+  }, [aiTabNonce]);
 
   const durationMs = Math.max(5000, (chart.endTimeSec - chart.startTimeSec) * 1000);
 
@@ -659,6 +678,18 @@ export function StudioPage({
                   )}
                   <Icon className="relative z-10 h-3.5 w-3.5" />
                   <span className="relative z-10">{t.label}</span>
+                  {t.id === 'ai' && aiGenerating && (
+                    <span className="relative z-10 inline-flex items-center gap-1 rounded-full bg-white/10 px-1.5 py-0.5 font-display text-[10px] font-bold text-white bv-tabular">
+                      <Loader2 className="h-2.5 w-2.5 animate-spin" />
+                      {aiGenProgress}%
+                    </span>
+                  )}
+                  {t.id === 'ai' && !aiGenerating && aiHasUnreadResult && (
+                    <span className="relative z-10 h-1.5 w-1.5 rounded-full bg-[#34D399]" />
+                  )}
+                  {t.id === 'ai' && !aiGenerating && !aiHasUnreadResult && aiHasUnreadError && (
+                    <span className="relative z-10 h-1.5 w-1.5 rounded-full bg-[#F43F5E]" />
+                  )}
                 </button>
               );
             })}

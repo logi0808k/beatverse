@@ -206,6 +206,7 @@ export default function App() {
   const [selectedChart, setSelectedChart] = useState<Chart | null>(null);
   const [ambientChart, setAmbientChart] = useState<Chart | null>(null);
   const [studioInitialChart, setStudioInitialChart] = useState<Chart | null>(null);
+  const [openStudioAiNonce, setOpenStudioAiNonce] = useState(0);
   const [playSearchIntent, setPlaySearchIntent] = useState<PlaySearchIntent | null>(null);
 
   // Solo & Mission gameplay state
@@ -785,6 +786,16 @@ export default function App() {
     });
   }, [profile.level, profile.username, settings.djPlateId, settings.djTitleId]);
 
+  const handleOpenStudioAi = useCallback(() => {
+    setStudioInitialChart(null);
+    setOpenStudioAiNonce((n) => n + 1);
+    navigate('studio');
+  }, [navigate]);
+
+  const handleConsumeStudioInitialChart = useCallback(() => {
+    setStudioInitialChart(null);
+  }, []);
+
   return (
     <PreviewPlayerProvider
       suspended={Boolean(playingChart || pvpPlayingChart || route === 'studio')}
@@ -798,6 +809,7 @@ export default function App() {
         onCancelQueue={() => pvpClientRef.current?.leaveQueue()}
         onInstantAiMatch={handleGlobalInstantAiMatch}
         onNavigate={(r) => navigate(r)}
+        onOpenStudioAi={handleOpenStudioAi}
         onQuickSearch={() => handleSearchNavigate({ tab: 'recommend' })}
         onOpenBugReport={() => setBugReportOpen(true)}
         onOpenBetaNotice={() => setBetaNoticeOpen(true)}
@@ -942,6 +954,8 @@ export default function App() {
               {route === 'studio' && (
                 <StudioPage
                   initialChart={studioInitialChart}
+                  aiTabNonce={openStudioAiNonce}
+                  onConsumeInitialChart={handleConsumeStudioInitialChart}
                   onTestPlay={(c, buf) => handleStartPlay(c, buf)}
                   onPublished={(published) => {
                     loadCatalog();

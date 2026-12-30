@@ -1,6 +1,7 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { MotionConfig } from 'framer-motion';
+import { AiGenerationProvider } from './contexts/AiGenerationContext';
 import { AuthProvider } from './contexts/AuthContext';
 import { SettingsProvider } from './contexts/SettingsContext';
 import { ToastProvider } from './contexts/ToastContext';
@@ -15,7 +16,9 @@ createRoot(document.getElementById('root')!).render(
         <ToastProvider>
           <SettingsProvider>
             <AuthProvider>
-              <App />
+              <AiGenerationProvider>
+                <App />
+              </AiGenerationProvider>
             </AuthProvider>
           </SettingsProvider>
         </ToastProvider>

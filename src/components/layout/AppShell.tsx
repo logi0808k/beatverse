@@ -10,6 +10,7 @@ import {
   Globe,
   Headphones,
   Home,
+  Loader2,
   LogIn,
   Maximize2,
   Minimize2,
@@ -24,7 +25,9 @@ import {
   Volume2,
   VolumeX,
   Wrench,
+  X,
 } from 'lucide-react';
+import { useAiGeneration } from '../../contexts/AiGenerationContext';
 import { useAuth } from '../../contexts/AuthContext';
 import { useSettings } from '../../contexts/SettingsContext';
 import { sharedAudioEngine } from '../../lib/audioSynth';
@@ -83,6 +86,7 @@ export function AppShell({
   onCancelQueue,
   onInstantAiMatch,
   onNavigate,
+  onOpenStudioAi,
   onQuickSearch,
   onOpenBugReport,
   onOpenBetaNotice,
@@ -96,6 +100,7 @@ export function AppShell({
   onCancelQueue?: () => void;
   onInstantAiMatch?: () => void;
   onNavigate: (r: AppRoute) => void;
+  onOpenStudioAi?: () => void;
   onQuickSearch?: () => void;
   onOpenBugReport: () => void;
   onOpenBetaNotice: () => void;
@@ -103,6 +108,15 @@ export function AppShell({
 }) {
   const { profile, user, session, isConfigured, setAuthModalOpen } = useAuth();
   const { settings, updateSettings } = useSettings();
+  const {
+    generating: aiGenerating,
+    genProgress: aiGenProgress,
+    jobMeta: aiJobMeta,
+    hasUnreadResult: aiHasUnreadResult,
+    hasUnreadError: aiHasUnreadError,
+    cancelGeneration: cancelAiGeneration,
+    dismissUnreadStatus: dismissAiUnreadStatus,
+  } = useAiGeneration();
 
   const [volumePopoverOpen, setVolumePopoverOpen] = useState(false);
   const [noticePopoverOpen, setNoticePopoverOpen] = useState(false);
@@ -584,6 +598,77 @@ export function AppShell({
           )}
         </AnimatePresence>
       </header>
+
+      {/* Background AI Chart Generation Status Bar (survives route switches) */}
+      {route !== 'studio' && (aiGenerating || aiHasUnreadResult || aiHasUnreadError) && (
+        <div className="relative z-10 mx-auto w-full max-w-[1440px] px-4 pt-4 sm:px-6">
+          <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-white/12 bg-[#11151E]/92 px-3.5 py-2 text-xs backdrop-blur-xl">
+            <div className="flex min-w-0 flex-1 items-center gap-2.5">
+              {aiGenerating ? (
+                <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-white/80" />
+              ) : (
+                <span
+                  className={cn(
+                    'h-2 w-2 shrink-0 rounded-full',
+                    aiHasUnreadResult ? 'bg-[#34D399]' : 'bg-[#F43F5E]'
+                  )}
+                />
+              )}
+              <span className="truncate font-medium text-white">
+                {aiGenerating
+                  ? `채보 생성 중 · ${aiJobMeta?.title || 'AI 채보'}`
+                  : aiHasUnreadResult
+                    ? `채보 생성 완료 · ${aiJobMeta?.title || 'AI 채보'}`
+                    : `채보 생성 실패 · ${aiJobMeta?.title || 'AI 채보'}`}
+              </span>
+              {aiGenerating && (
+                <>
+                  <div className="hidden h-1 w-24 overflow-hidden rounded-full bg-white/10 sm:block">
+                    <div
+                      className="h-full rounded-full bg-white transition-all duration-300"
+                      style={{ width: `${aiGenProgress}%` }}
+                    />
+                  </div>
+                  <span className="shrink-0 font-display font-bold text-white/80 bv-tabular">
+                    {aiGenProgress}%
+                  </span>
+                </>
+              )}
+            </div>
+            <div className="flex shrink-0 items-center gap-1.5">
+              <Button
+                size="sm"
+                variant={aiHasUnreadResult ? 'secondary' : 'ghost'}
+                onClick={() => {
+                  sharedAudioEngine.playUiNavSfx();
+                  if (onOpenStudioAi) onOpenStudioAi();
+                  else onNavigate('studio');
+                }}
+              >
+                {aiGenerating ? '보기' : aiHasUnreadResult ? '결과 보기' : '확인'}
+              </Button>
+              {aiGenerating ? (
+                <button
+                  type="button"
+                  onClick={cancelAiGeneration}
+                  className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-white/[0.04] px-2.5 py-1.5 text-[11px] font-medium text-white/70 transition hover:border-white/25 hover:text-white"
+                >
+                  취소
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={dismissAiUnreadStatus}
+                  aria-label="상태 알림 닫기"
+                  className="rounded-lg p-1.5 text-white/50 transition hover:bg-white/10 hover:text-white"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Global Live PvP Ladder Matchmaking Radar Bar */}
       {pvpQueued && route !== 'pvp' && (
