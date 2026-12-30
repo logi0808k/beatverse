@@ -229,6 +229,7 @@ const AiRequestSchema = z.object({
       .max(30)
       .default([]),
     energyEnvelope: z.array(z.number()).max(200).default([]),
+    isRepetitiveTrack: z.boolean().optional(),
     repeatRegions: z
       .array(
         z.object({

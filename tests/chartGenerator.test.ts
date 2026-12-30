@@ -48,6 +48,9 @@ describe('independent multi-difficulty chartGenerator', () => {
     expect(easy.notes.length).toBeLessThan(normal.notes.length);
     expect(normal.notes.length).toBeLessThan(hard.notes.length);
     expect(hard.notes.length).toBeLessThan(expert.notes.length);
+    // Hard & Expert must deliver much higher, tighter note density
+    expect(hard.validation.densityPerSec).toBeGreaterThanOrEqual(7.0);
+    expect(expert.validation.densityPerSec).toBeGreaterThanOrEqual(11.0);
   });
 
   it('supports 6K, 7K, and 8K lane ranges safely', () => {

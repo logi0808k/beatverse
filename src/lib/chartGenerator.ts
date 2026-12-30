@@ -38,12 +38,13 @@ export function generateChartFromAnalysis(
   let patternDir = 1;
   const lastEndByLane = new Array<number>(keyCount).fill(-9999);
 
-  const pickFreeLane = (preferred: number, timeMs: number): number => {
+  const minLaneGap = difficulty === 'expert' ? 40 : difficulty === 'hard' ? 54 : 60;
+  const pickFreeLane = (preferred: number, timeMs: number, avoid = -1): number => {
     const norm = ((preferred % keyCount) + keyCount) % keyCount;
-    if (timeMs >= lastEndByLane[norm] + 60) return norm;
+    if (norm !== avoid && timeMs >= lastEndByLane[norm] + minLaneGap) return norm;
     for (let offset = 1; offset < keyCount; offset++) {
       const alt = (norm + offset) % keyCount;
-      if (timeMs >= lastEndByLane[alt] + 60) return alt;
+      if (alt !== avoid && timeMs >= lastEndByLane[alt] + minLaneGap) return alt;
     }
     return -1;
   };
@@ -51,7 +52,7 @@ export function generateChartFromAnalysis(
   const placeNote = (timeMs: number, lane: number, durationMs = 0, accent = false) => {
     if (lane < 0 || lane >= keyCount) return;
     if (timeMs < analysis.musicStartMs || timeMs > analysis.durationMs - 300) return;
-    if (timeMs < lastEndByLane[lane] + 60) return;
+    if (timeMs < lastEndByLane[lane] + minLaneGap) return;
     const isHold = durationMs >= 160 && timeMs + durationMs < analysis.durationMs - 220;
     rawNotes.push({
       id: uid('dsp'),
@@ -63,6 +64,25 @@ export function generateChartFromAnalysis(
     });
     lastEndByLane[lane] = timeMs + (isHold ? durationMs : 0);
     prevLane = lane;
+  };
+
+  const chordPairs: [number, number][] = [];
+  for (let a = 0; a < keyCount; a++) {
+    for (let b = a + 1; b < keyCount; b++) chordPairs.push([a, b]);
+  }
+  let lastPairKey = '';
+  let lastBarArch = -1;
+  let barArch = 0;
+  const pickChordPair = (seedIdx: number): [number, number] => {
+    for (let k = 0; k < chordPairs.length; k++) {
+      const pair = chordPairs[(seedIdx + k) % chordPairs.length];
+      const pk = `${pair[0]},${pair[1]}`;
+      if (pk !== lastPairKey) {
+        lastPairKey = pk;
+        return pair;
+      }
+    }
+    return chordPairs[0] ?? [0, keyCount - 1];
   };
 
   // Start beat grid aligned to analysis beats
@@ -146,89 +166,140 @@ export function generateChartFromAnalysis(
       }
     }
   } else if (difficulty === 'hard') {
-    // HARD (elevated to former EXPERT): dense streams, alternating trills, 2-3 note chords, rapid transitions
+    // HARD (upgraded): tightly packed 16th jumpstreams, varied bar archetypes, split holds, 2-3 chords & 24th fills
     for (let b = 0; b < totalBeats; b++) {
       const t = startBeat + b * beatMs;
       const { energy, name } = getSectionEnergy(t);
-      const isClimax = name === 'climax';
+      const isClimax = name === 'climax' || energy >= 0.72;
+      const isBreak = name === 'break';
+      const barPos = b % 4;
 
-      if (name === 'break') {
-        const l1 = pickFreeLane((b * 2) % keyCount, t);
-        const l2 = pickFreeLane((b * 2 + 1) % keyCount, t + beatMs * 0.5);
-        placeNote(t, l1, b % 4 === 0 ? beatMs * 0.5 : 0, b % 4 === 0);
-        placeNote(t + beatMs * 0.5, l2, 0, false);
+      if (barPos === 0) {
+        let nextArch = Math.floor(rand() * 6);
+        if (nextArch === lastBarArch) nextArch = (nextArch + 1 + Math.floor(rand() * 4)) % 6;
+        barArch = nextArch;
+        lastBarArch = nextArch;
+      }
+
+      if (barArch === 4 && barPos === 0 && !isClimax) {
+        const holdL = pickFreeLane(b % 8 === 0 ? 0 : keyCount - 1, t);
+        placeNote(t, holdL, beatMs * 0.9, true);
+        for (let s = 0; s < 4; s++) {
+          const st = t + (beatMs * s) / 4;
+          placeNote(st, pickFreeLane((holdL + 1 + s + (s % 2)) % keyCount, st, holdL), 0, s === 0);
+        }
         continue;
       }
 
-      const subdiv = isClimax || energy > 0.7 ? 4 : 2;
-      const startL = Math.floor(rand() * keyCount);
+      const subdiv = isBreak ? 2 : isClimax || energy > 0.42 || barPos >= 1 ? 4 : 2;
+      const anchor = (b + barArch + Math.floor(rand() * keyCount)) % keyCount;
       for (let s = 0; s < subdiv; s++) {
         const st = t + (beatMs * s) / subdiv;
-        const seqLane =
-          s % 2 === 0
-            ? (startL + s) % keyCount
-            : (keyCount - 1 - ((startL + s) % keyCount));
-        const lane = pickFreeLane(seqLane, st);
-        const accent = s === 0 && (b % 2 === 0 || isClimax);
-        placeNote(st, lane, 0, accent);
+        let pref = (anchor + s) % keyCount;
+        if (barArch === 1) pref = keyCount - 1 - ((anchor + s) % keyCount);
+        else if (barArch === 2) pref = s % 2 === 0 ? anchor : (anchor + 2 + (barPos % 2)) % keyCount;
+        else if (barArch === 3) pref = [0, keyCount - 1, 1, Math.max(0, keyCount - 2)][s % 4];
+        else if (barArch === 5) pref = (prevLane + (s % 2 === 0 ? 1 : 2)) % keyCount;
 
-        if (s === 0 && (b % 2 === 0 || isClimax)) {
-          const opp = pickFreeLane(keyCount - 1 - lane, st);
-          if (opp !== lane) placeNote(st, opp, 0, true);
-          if (isClimax && b % 4 === 0 && keyCount >= 6) {
-            const mid = pickFreeLane(Math.floor(keyCount / 2), st);
-            if (mid !== lane && mid !== opp) placeNote(st, mid, 0, true);
+        const lane = pickFreeLane(pref, st);
+        placeNote(st, lane, 0, s === 0 && (barPos % 2 === 0 || isClimax));
+
+        if (s === 0 && (barPos % 2 === 0 || isClimax || snareNear(st))) {
+          const [pA, pB] = pickChordPair(b * 3 + barArch + s);
+          const pair = pickFreeLane(pA === lane ? pB : pA, st, lane);
+          if (pair >= 0) placeNote(st, pair, 0, true);
+          if (isClimax && barPos === 0 && keyCount >= 4) {
+            const third = pickFreeLane((lane + pair + 1) % keyCount, st, lane);
+            if (third >= 0 && third !== pair) placeNote(st, third, 0, true);
           }
+        } else if (s === 2 && isClimax && barPos % 2 === 1) {
+          const offPair = pickFreeLane((lane + 2) % keyCount, st, lane);
+          if (offPair >= 0) placeNote(st, offPair, 0, true);
+        }
+      }
+
+      if (isClimax && barPos === 3 && beatMs / 6 >= 56) {
+        for (let k = 1; k <= 2; k++) {
+          const ft = t + beatMs * 0.5 + (beatMs / 6) * k;
+          placeNote(ft, pickFreeLane(prevLane + k, ft), 0, false);
         }
       }
     }
   } else {
-    // EXPERT (Master Overdrive): relentless 16th streams, complex mirror trills, heavy 2-4 chords even outside climax
+    // EXPERT (Master Overdrive): relentless close-packed 16th jump/handstreams, chordjacks, split holds & 24th/32nd rolls
     for (let b = 0; b < totalBeats; b++) {
       const t = startBeat + b * beatMs;
       const { energy, name } = getSectionEnergy(t);
-      const isClimax = name === 'climax';
+      const isClimax = name === 'climax' || energy >= 0.72;
       const isBreak = name === 'break';
+      const barPos = b % 4;
 
-      if (isBreak) {
-        // High-intensity 8th/16th arpeggio during breaks
-        for (let s = 0; s < 2; s++) {
-          const st = t + beatMs * s * 0.5;
-          const lane = pickFreeLane((b * 2 + s) % keyCount, st);
-          placeNote(st, lane, 0, s === 0);
-          if (s === 0 && b % 2 === 0) {
-            const opp = pickFreeLane(keyCount - 1 - lane, st);
-            if (opp !== lane) placeNote(st, opp, 0, true);
+      if (barPos === 0) {
+        let nextArch = Math.floor(rand() * 6);
+        if (nextArch === lastBarArch) nextArch = (nextArch + 1 + Math.floor(rand() * 4)) % 6;
+        barArch = nextArch;
+        lastBarArch = nextArch;
+      }
+
+      if (barArch === 4 && barPos === 0 && !isBreak) {
+        const holdL = pickFreeLane((b + barArch) % keyCount, t);
+        placeNote(t, holdL, beatMs * 0.85, true);
+        for (let s = 0; s < 4; s++) {
+          const st = t + (beatMs * s) / 4;
+          const l1 = pickFreeLane((holdL + 1 + s) % keyCount, st, holdL);
+          placeNote(st, l1, 0, s === 0);
+          if (s === 0 || (isClimax && s === 2)) {
+            const l2 = pickFreeLane((l1 + 2) % keyCount, st, holdL);
+            if (l2 >= 0 && l2 !== l1) placeNote(st, l2, 0, true);
           }
         }
         continue;
       }
 
-      const subdiv = isClimax || energy > 0.52 || b % 2 === 0 ? 4 : 2;
-      const startL = (b + Math.floor(rand() * keyCount)) % keyCount;
+      const subdiv = isBreak && energy < 0.36 ? 3 : 4;
+      const anchor = (b * 3 + barArch + Math.floor(rand() * keyCount)) % keyCount;
       for (let s = 0; s < subdiv; s++) {
         const st = t + (beatMs * s) / subdiv;
-        const seqLane =
-          b % 2 === 0
-            ? (startL + s) % keyCount
-            : keyCount - 1 - ((startL + s) % keyCount);
-        const lane = pickFreeLane(seqLane, st);
-        placeNote(st, lane, 0, s === 0);
+        let pref = (anchor + s) % keyCount;
+        if (barArch === 1) pref = keyCount - 1 - ((anchor + s) % keyCount);
+        else if (barArch === 2) {
+          pref = s % 2 === 0 ? anchor : (anchor + 1 + ((b + s) % Math.max(1, keyCount - 1))) % keyCount;
+        } else if (barArch === 3) {
+          pref = [0, keyCount - 1, 1, Math.max(0, keyCount - 2)][s % 4];
+        } else if (barArch === 5) {
+          pref = (prevLane + (s % 2 === 0 ? 1 : 2)) % keyCount;
+        }
+        const lane = pickFreeLane(pref, st);
+        placeNote(st, lane, 0, s === 0 || s === 2);
 
-        if (s === 0) {
-          const opp = pickFreeLane(keyCount - 1 - lane, st);
-          if (opp !== lane) placeNote(st, opp, 0, true);
-          if (isClimax && b % 2 === 0) {
-            const third = pickFreeLane((lane + 1) % keyCount, st);
-            if (third !== lane && third !== opp) placeNote(st, third, 0, true);
+        const wantsChord =
+          s === 0 ||
+          (s === 2 && (isClimax || barArch === 5 || !isBreak)) ||
+          (isClimax && barArch === 5 && s === 1 && beatMs / 4 >= 88);
+
+        if (wantsChord) {
+          const [pA, pB] = pickChordPair(b * 5 + s * 2 + barArch);
+          const second = pickFreeLane(pA === lane ? pB : pA, st, lane);
+          if (second >= 0) placeNote(st, second, 0, true);
+          if (s === 0 && (isClimax || barPos % 2 === 0)) {
+            const third = pickFreeLane((lane + Math.max(0, second) + 1) % keyCount, st, lane);
+            if (third >= 0 && third !== second) placeNote(st, third, 0, true);
           }
-          if (isClimax && b % 4 === 0 && keyCount >= 6) {
-            const fourth = pickFreeLane((opp + 1) % keyCount, st);
-            if (fourth !== lane && fourth !== opp) placeNote(st, fourth, 0, true);
+          if (s === 0 && isClimax && barPos === 0 && keyCount >= 6) {
+            const fourth = pickFreeLane((Math.max(0, second) + 1) % keyCount, st, lane);
+            if (fourth >= 0 && fourth !== second) placeNote(st, fourth, 0, true);
           }
-        } else if (s === 2 && (isClimax || energy > 0.72)) {
-          const pair = pickFreeLane((lane + 2) % keyCount, st);
-          if (pair !== lane) placeNote(st, pair, 0, true);
+        }
+      }
+
+      if (barPos === 3 && (isClimax || energy > 0.56)) {
+        const fineStep = Math.max(44, beatMs / (isClimax && beatMs / 8 >= 44 ? 8 : 6));
+        const count = Math.min(3, Math.floor(beatMs / fineStep) - 2);
+        for (let k = 1; k <= count; k++) {
+          const ft = t + beatMs * 0.5 + fineStep * k;
+          if (ft < t + beatMs - 38) {
+            placeNote(ft, pickFreeLane((prevLane + (k % 2 === 0 ? 2 : 1)) % keyCount, ft), 0, false);
+          }
         }
       }
     }

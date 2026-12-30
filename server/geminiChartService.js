@@ -35,9 +35,496 @@ const SUPPORTED_INLINE_AUDIO_MIMES = new Set([
 const TARGET_DENSITY = {
   easy: { min: 2.0, max: 3.6 },
   normal: { min: 3.4, max: 5.8 },
-  hard: { min: 5.2, max: 8.6 },
-  expert: { min: 7.6, max: 13.0 },
+  hard: { min: 7.8, max: 12.2 },
+  expert: { min: 11.5, max: 18.0 },
 };
+
+const CHUNK_ARCHETYPES_HIGH = [
+  '상/하향 롤링 계단 + 박자별 2동시 입력 전환',
+  '지그재그 서펜타인 16분 스트림 + 역방향 꺾기',
+  '교대 앵커 트릴(한 손 고정 연타) + 반대 손 이동 패턴',
+  '점프스트림(16분 단타 흐름 위 강박 2~3동시 입력 교차)',
+  '분할 롱노트(한 레인 유지) + 나머지 레인 16분 콤보 연타',
+  '코드잭/브로큰 아르페지오(모양이 매번 바뀌는 연속 동시 입력)',
+  '신코페이션 크로스오버 + 프레이즈 끝 24분/32분 짧은 버스트',
+];
+
+const CHUNK_ARCHETYPES_STANDARD = [
+  '정박 중심 계단과 좌우 대칭 이동',
+  '부드러운 파형 흐름과 선택적 롱노트 연결',
+  '싱코페이션 8분음표 교대와 악센트 강조',
+];
+
+function isTimeInRepeatRegion(timeMs, repeatRegions) {
+  if (!Array.isArray(repeatRegions) || repeatRegions.length === 0) return false;
+  return repeatRegions.some((r) => timeMs >= Number(r.startMs || 0) && timeMs <= Number(r.endMs || 0));
+}
+
+function isChunkMusicallyRepetitive(analysis, chunk) {
+  if (analysis?.isRepetitiveTrack) return true;
+  const regions = Array.isArray(analysis?.repeatRegions) ? analysis.repeatRegions : [];
+  if (regions.length === 0) return false;
+  const chunkLen = Math.max(1, chunk.endMs - chunk.startMs);
+  let overlapMs = 0;
+  for (const r of regions) {
+    const s = Math.max(chunk.startMs, Number(r.startMs || 0));
+    const e = Math.min(chunk.endMs, Number(r.endMs || 0));
+    if (e > s) overlapMs += e - s;
+  }
+  return overlapMs / chunkLen >= 0.45;
+}
+
+/**
+ * Deterministic lane-choreography diversifier that eliminates mechanical verbatim
+ * pattern loops (e.g. 0-1-2-3-0-1-2-3 or stuck 0+3 chords) outside regions flagged
+ * as genuinely repetitive music. Preserves every note's exact `timeMs`, `durationMs`,
+ * `type`, and `accent` so audio sync stays 100% intact.
+ */
+export function diversifyRepetitivePatterns(notes, opts = {}) {
+  if (!Array.isArray(notes) || notes.length < 8) {
+    return { notes: Array.isArray(notes) ? notes : [], mutatedCount: 0 };
+  }
+  const keyCount = Math.max(4, Math.min(8, Number(opts.keyCount) || 4));
+  const difficulty = DIFFICULTY_DENSITY_BOUNDS[opts.difficulty] ? opts.difficulty : 'normal';
+  const bounds = DIFFICULTY_DENSITY_BOUNDS[difficulty];
+  const repeatRegions = Array.isArray(opts.repeatRegions) ? opts.repeatRegions : [];
+  const isRepetitiveTrack = Boolean(opts.isRepetitiveTrack);
+
+  // Respect intentionally repetitive songs completely
+  if (isRepetitiveTrack) {
+    return { notes: [...notes], mutatedCount: 0 };
+  }
+
+  const tapOverlapGapMs = difficulty === 'expert' ? 34 : 45;
+  const sorted = notes
+    .map((n) => ({ ...n }))
+    .sort((a, b) => a.timeMs - b.timeMs || a.lane - b.lane);
+
+  // Group into simultaneous chord slots (within 22ms)
+  const slots = [];
+  for (const n of sorted) {
+    const last = slots[slots.length - 1];
+    if (last && Math.abs(n.timeMs - last.timeMs) <= 22) {
+      last.notes.push(n);
+    } else {
+      slots.push({ timeMs: n.timeMs, notes: [n] });
+    }
+  }
+  if (slots.length < 3) {
+    return { notes: sorted, mutatedCount: 0 };
+  }
+
+  const sigOf = (slot) =>
+    [...slot.notes]
+      .map((n) => n.lane)
+      .sort((a, b) => a - b)
+      .join(',');
+
+  // Check slot safety against all other notes in the timeline before mutating a motif
+  const laneClearFor = (targetLane, timeMs, durationMs, ignoreSet) => {
+    const endMs = timeMs + (durationMs || 0);
+    const isHold = durationMs > 0;
+    for (const other of sorted) {
+      if (ignoreSet.has(other) || other.lane !== targetLane) continue;
+      const otherIsHold = other.type === 'hold' && other.durationMs > 0;
+      const otherEnd = other.timeMs + (other.durationMs || 0);
+      const startGap = Math.abs(other.timeMs - timeMs);
+      if (startGap < bounds.minSameLaneGapMs) return false;
+      if (other.timeMs <= timeMs) {
+        const req = otherIsHold ? 45 : tapOverlapGapMs;
+        if (timeMs < otherEnd + req) return false;
+      } else {
+        const req = isHold ? 45 : tapOverlapGapMs;
+        if (other.timeMs < endMs + req) return false;
+      }
+    }
+    return true;
+  };
+
+  // Distinct reversible lane permutations (mirror, shifts, half-swaps, pair-swaps)
+  const buildTransforms = () => {
+    const list = [(l) => keyCount - 1 - l];
+    for (let s = 1; s < keyCount; s++) {
+      list.push((l) => (l + s) % keyCount);
+    }
+    // Pairwise adjacent swap (0<->1, 2<->3, ...)
+    list.push((l) => (l % 2 === 0 ? Math.min(keyCount - 1, l + 1) : l - 1));
+    // Inner-outer swap / rotated mirror
+    list.push((l) => (keyCount - 1 - l + 1) % keyCount);
+    list.push((l) => (keyCount - 1 - l + keyCount - 1) % keyCount);
+    return list;
+  };
+  const transforms = buildTransforms();
+
+  const tryApplyLaneMap = (slotSlice, laneFn) => {
+    const ignoreSet = new Set();
+    for (const sl of slotSlice) {
+      for (const n of sl.notes) ignoreSet.add(n);
+    }
+    const plan = [];
+    for (const sl of slotSlice) {
+      const usedInSlot = new Set();
+      for (const n of sl.notes) {
+        const mapped = ((laneFn(n.lane) % keyCount) + keyCount) % keyCount;
+        if (usedInSlot.has(mapped)) return false;
+        usedInSlot.add(mapped);
+        if (!laneClearFor(mapped, n.timeMs, n.durationMs || 0, ignoreSet)) return false;
+        plan.push([n, mapped]);
+      }
+    }
+    // Verify we don't accidentally violate clearance between notes INSIDE slotSlice itself
+    const laneTrack = new Map();
+    for (const [n, mapped] of plan) {
+      const arr = laneTrack.get(mapped) || [];
+      arr.push({ timeMs: n.timeMs, endMs: n.timeMs + (n.durationMs || 0), isHold: n.type === 'hold' && n.durationMs > 0 });
+      laneTrack.set(mapped, arr);
+    }
+    for (const arr of laneTrack.values()) {
+      arr.sort((a, b) => a.timeMs - b.timeMs);
+      for (let i = 1; i < arr.length; i++) {
+        const prev = arr[i - 1];
+        const cur = arr[i];
+        if (cur.timeMs - prev.timeMs < bounds.minSameLaneGapMs) return false;
+        if (cur.timeMs < prev.endMs + (prev.isHold ? 45 : tapOverlapGapMs)) return false;
+      }
+    }
+    for (const [n, mapped] of plan) {
+      n.lane = mapped;
+    }
+    return true;
+  };
+
+  let mutatedCount = 0;
+
+  // Pass 1: Break consecutive identical motif loops of length L = 8, 6, 4, 3, 2
+  const sigs = slots.map(sigOf);
+  const motifLengths = [8, 6, 4, 3, 2];
+  for (const len of motifLengths) {
+    const maxAllowedConsecutive = len >= 4 ? 1 : len === 3 ? 1 : 2;
+    let i = 0;
+    while (i + len * (maxAllowedConsecutive + 1) <= slots.length) {
+      const basePattern = sigs.slice(i, i + len).join('|');
+      let repeats = 1;
+      while (
+        i + len * (repeats + 1) <= slots.length &&
+        sigs.slice(i + len * repeats, i + len * (repeats + 1)).join('|') === basePattern
+      ) {
+        repeats += 1;
+      }
+
+      if (repeats > maxAllowedConsecutive) {
+        for (let r = maxAllowedConsecutive; r < repeats; r++) {
+          const startIdx = i + len * r;
+          const endIdx = startIdx + len;
+          const midTime = slots[Math.floor((startIdx + endIdx - 1) / 2)].timeMs;
+          if (isTimeInRepeatRegion(midTime, repeatRegions)) continue;
+
+          const slice = slots.slice(startIdx, endIdx);
+          const beforeSig = sigs.slice(startIdx, endIdx).join('|');
+          let applied = false;
+
+          // First try rotating through distinct lane transforms
+          for (let t = 0; t < transforms.length; t++) {
+            const fn = transforms[(startIdx + r * 3 + t) % transforms.length];
+            const previewSig = slice
+              .map((sl) =>
+                sl.notes
+                  .map((n) => ((fn(n.lane) % keyCount) + keyCount) % keyCount)
+                  .sort((a, b) => a - b)
+                  .join(',')
+              )
+              .join('|');
+            if (previewSig === beforeSig) continue;
+            if (tryApplyLaneMap(slice, fn)) {
+              for (let k = startIdx; k < endIdx; k++) {
+                sigs[k] = sigOf(slots[k]);
+              }
+              mutatedCount += slice.reduce((acc, sl) => acc + sl.notes.length, 0);
+              applied = true;
+              break;
+            }
+          }
+
+          // Fallback: reverse lane assignments within slice when all slots are single taps
+          if (!applied && slice.every((sl) => sl.notes.length === 1 && sl.notes[0].type !== 'hold')) {
+            const reversed = slice.map((sl) => sl.notes[0].lane).reverse();
+            const ignoreSet = new Set(slice.map((sl) => sl.notes[0]));
+            let ok = reversed.join(',') !== slice.map((sl) => sl.notes[0].lane).join(',');
+            if (ok) {
+              for (let k = 0; k < slice.length; k++) {
+                const n = slice[k].notes[0];
+                if (!laneClearFor(reversed[k], n.timeMs, 0, ignoreSet)) {
+                  ok = false;
+                  break;
+                }
+              }
+            }
+            if (ok) {
+              for (let k = 0; k < slice.length; k++) {
+                slice[k].notes[0].lane = reversed[k];
+                sigs[startIdx + k] = sigOf(slice[k]);
+              }
+              mutatedCount += slice.length;
+            }
+          }
+        }
+        i += len * repeats;
+      } else {
+        i += 1;
+      }
+    }
+  }
+
+  // Pass 2: Break excessive non-adjacent verbatim 4-slot repeats in a rolling 24-slot window
+  const recentFour = new Map();
+  for (let i = 0; i + 4 <= slots.length; i++) {
+    const midTime = slots[i + 2].timeMs;
+    if (isTimeInRepeatRegion(midTime, repeatRegions)) continue;
+    const key = sigs.slice(i, i + 4).join('|');
+    const seenAt = (recentFour.get(key) || []).filter((idx) => i - idx <= 24);
+    if (seenAt.length >= 2) {
+      const slice = slots.slice(i, i + 4);
+      for (let t = 0; t < transforms.length; t++) {
+        const fn = transforms[(i + t) % transforms.length];
+        const preview = slice
+          .map((sl) =>
+            sl.notes
+              .map((n) => ((fn(n.lane) % keyCount) + keyCount) % keyCount)
+              .sort((a, b) => a - b)
+              .join(',')
+          )
+          .join('|');
+        if (preview === key) continue;
+        if (tryApplyLaneMap(slice, fn)) {
+          for (let k = i; k < i + 4; k++) {
+            sigs[k] = sigOf(slots[k]);
+          }
+          mutatedCount += slice.reduce((acc, sl) => acc + sl.notes.length, 0);
+          break;
+        }
+      }
+      const nextKey = sigs.slice(i, i + 4).join('|');
+      recentFour.set(nextKey, [...(recentFour.get(nextKey) || []), i]);
+    } else {
+      recentFour.set(key, [...seenAt, i]);
+    }
+  }
+
+  // Pass 3: Break 3+ consecutive identical chord shapes (e.g. 0+3, 0+3, 0+3)
+  let chordRun = 1;
+  for (let i = 1; i < slots.length; i++) {
+    if (slots[i].notes.length >= 2 && sigs[i] === sigs[i - 1]) {
+      chordRun += 1;
+      if (chordRun >= 3 && !isTimeInRepeatRegion(slots[i].timeMs, repeatRegions)) {
+        for (let t = 0; t < transforms.length; t++) {
+          const fn = transforms[(i + chordRun + t) % transforms.length];
+          const preview = slots[i].notes
+            .map((n) => ((fn(n.lane) % keyCount) + keyCount) % keyCount)
+            .sort((a, b) => a - b)
+            .join(',');
+          if (preview === sigs[i]) continue;
+          if (tryApplyLaneMap([slots[i]], fn)) {
+            sigs[i] = sigOf(slots[i]);
+            mutatedCount += slots[i].notes.length;
+            chordRun = 1;
+            break;
+          }
+        }
+      }
+    } else {
+      chordRun = 1;
+    }
+  }
+
+  const finalNotes = sorted.sort((a, b) => a.timeMs - b.timeMs || a.lane - b.lane);
+  return { notes: finalNotes, mutatedCount };
+}
+
+/**
+ * Tightens abnormally sparse intervals ONLY for `hard` and `expert` charts so notes
+ * sit closer together and feel authentically challenging even if Gemini generated a
+ * conservative draft. Never touches `easy` or `normal`, and respects deliberate `break_stop` gaps.
+ */
+export function densifySparseHighDifficultyChart(notes, { analysis, keyCount, difficulty }) {
+  if (difficulty !== 'hard' && difficulty !== 'expert') {
+    return { notes: [...notes], addedCount: 0 };
+  }
+  const safeKeys = Math.max(4, Math.min(8, Number(keyCount) || 4));
+  const durationMs = Math.max(5000, Math.round(Number(analysis?.durationMs) || 60000));
+  const bpm = Math.max(55, Math.min(240, Number(analysis?.estimatedBpm) || 126));
+  const beatMs = 60000 / bpm;
+  const activeStartMs = Math.max(0, Math.round(Number(analysis?.musicStartMs) || 0));
+  const rawEnd = Math.round(Number(analysis?.musicEndMs) || durationMs - 250);
+  const activeEndMs = Math.max(
+    activeStartMs + 4000,
+    Math.min(durationMs - 250, rawEnd > activeStartMs + 2000 ? rawEnd : durationMs - 250)
+  );
+  const activeSec = Math.max(1, (activeEndMs - activeStartMs) / 1000);
+  const currentDensity = notes.length / activeSec;
+
+  const targetFloor = difficulty === 'expert' ? 11.5 : 7.8;
+  const bounds = DIFFICULTY_DENSITY_BOUNDS[difficulty];
+  const minInsertedStepMs = Math.max(beatMs * 0.25, difficulty === 'expert' ? 62 : 82);
+  const maxAllowedGapMs =
+    difficulty === 'expert'
+      ? Math.max(minInsertedStepMs * 1.45, beatMs * 0.36)
+      : Math.max(minInsertedStepMs * 1.45, beatMs * 0.56);
+
+  const sorted = [...notes].sort((a, b) => a.timeMs - b.timeMs || a.lane - b.lane);
+  const stopMoments = Array.isArray(analysis?.keyMoments)
+    ? analysis.keyMoments.filter((m) => m.kind === 'break_stop')
+    : [];
+  const inStopWindow = (t) =>
+    stopMoments.some((m) => t > m.timeMs && t <= m.timeMs + beatMs * 1.6);
+
+  const laneEnd = new Array(safeKeys).fill(-9999);
+  const laneStart = new Array(safeKeys).fill(-9999);
+  const laneWasHold = new Array(safeKeys).fill(false);
+
+  // Build quick slot view to spot gaps
+  const slotTimes = [];
+  for (const n of sorted) {
+    if (slotTimes.length === 0 || n.timeMs - slotTimes[slotTimes.length - 1] > 24) {
+      slotTimes.push(Math.round(n.timeMs));
+    }
+  }
+
+  // Register existing notes for lane conflict checking
+  const added = [];
+  let cursorLane = Math.floor(safeKeys / 2);
+  let patternStep = 0;
+
+  const allOccupied = [...sorted];
+  const canPlaceAt = (lane, timeMs) => {
+    for (const o of allOccupied) {
+      if (o.lane !== lane) continue;
+      if (Math.abs(o.timeMs - timeMs) < bounds.minSameLaneGapMs) return false;
+      const oHold = o.type === 'hold' && o.durationMs > 0;
+      const oEnd = o.timeMs + (o.durationMs || 0);
+      if (o.timeMs <= timeMs && timeMs < oEnd + (oHold ? 45 : difficulty === 'expert' ? 34 : 45)) {
+        return false;
+      }
+      if (o.timeMs > timeMs && o.timeMs < timeMs + (difficulty === 'expert' ? 34 : 45)) {
+        return false;
+      }
+    }
+    return true;
+  };
+
+  // Pick a varied non-repeating next lane
+  const nextVariedLane = (timeMs, avoidLane = -1) => {
+    const seq = [
+      (cursorLane + 1) % safeKeys,
+      (cursorLane + safeKeys - 1) % safeKeys,
+      safeKeys - 1 - cursorLane,
+      (cursorLane + 2) % safeKeys,
+      (cursorLane + 3) % safeKeys,
+    ];
+    const startOff = patternStep % seq.length;
+    patternStep += 1;
+    for (let k = 0; k < seq.length; k++) {
+      const cand = seq[(startOff + k) % seq.length];
+      if (cand !== avoidLane && canPlaceAt(cand, timeMs)) return cand;
+    }
+    for (let alt = 0; alt < safeKeys; alt++) {
+      if (alt !== avoidLane && canPlaceAt(alt, timeMs)) return alt;
+    }
+    return -1;
+  };
+
+  // 1. Tighten sparse time gaps between existing consecutive slots
+  const alreadyDenseEnough =
+    currentDensity >= (difficulty === 'expert' ? 14.5 : 10.2);
+  const gapFloorToFill = alreadyDenseEnough ? 950 : maxAllowedGapMs;
+
+  for (let i = 1; i < slotTimes.length; i++) {
+    const prevT = slotTimes[i - 1];
+    const nextT = slotTimes[i];
+    const gap = nextT - prevT;
+    if (gap <= gapFloorToFill || gap > 5500) continue; // giant gaps handled by ensureFullSongCoverage
+
+    const subCount = Math.min(
+      8,
+      Math.floor(gap / minInsertedStepMs) - 1
+    );
+    if (subCount <= 0) continue;
+
+    for (let s = 1; s <= subCount; s++) {
+      const t = Math.round(prevT + (gap * s) / (subCount + 1));
+      if (t < activeStartMs || t > activeEndMs - 160 || inStopWindow(t)) continue;
+      // Snap cleanly to 1/4 beat (16th) grid when nearby so rhythm stays tight
+      const quarter = beatMs / 4;
+      const phase = ((t - activeStartMs) % quarter + quarter) % quarter;
+      const snappedT =
+        Math.min(phase, quarter - phase) <= 22
+          ? Math.round(t - (phase <= quarter / 2 ? phase : phase - quarter))
+          : t;
+      if (snappedT <= prevT + 42 || snappedT >= nextT - 42) continue;
+
+      const lane = nextVariedLane(snappedT);
+      if (lane < 0) continue;
+      const n = {
+        lane,
+        timeMs: snappedT,
+        durationMs: 0,
+        type: 'tap',
+        accent: false,
+      };
+      added.push(n);
+      allOccupied.push(n);
+      cursorLane = lane;
+
+      // Add occasional chord layer on Expert if still below density target
+      if (difficulty === 'expert' && currentDensity < targetFloor && s % 2 === 1) {
+        const pair = nextVariedLane(snappedT, lane);
+        if (pair >= 0) {
+          const pn = { lane: pair, timeMs: snappedT, durationMs: 0, type: 'tap', accent: true };
+          added.push(pn);
+          allOccupied.push(pn);
+        }
+      }
+    }
+  }
+
+  // 2. If overall density is still below floor, layer tasteful chords on existing strong slots
+  const projectedDensity = (sorted.length + added.length) / activeSec;
+  if (projectedDensity < targetFloor) {
+    const bySlot = new Map();
+    for (const n of sorted) {
+      const b = Math.round(n.timeMs / 24) * 24;
+      const list = bySlot.get(b) || [];
+      list.push(n);
+      bySlot.set(b, list);
+    }
+    const maxChord =
+      difficulty === 'expert' ? (safeKeys >= 6 ? 4 : 3) : 2;
+    let slotIdx = 0;
+    for (const list of bySlot.values()) {
+      slotIdx += 1;
+      const t = list[0].timeMs;
+      if (inStopWindow(t) || list.length >= maxChord) continue;
+      const shouldLayer =
+        difficulty === 'expert' ? slotIdx % 2 === 0 : slotIdx % 3 === 0;
+      if (!shouldLayer) continue;
+      const pair = nextVariedLane(t, list[0].lane);
+      if (pair >= 0 && !list.some((x) => x.lane === pair)) {
+        const pn = { lane: pair, timeMs: t, durationMs: 0, type: 'tap', accent: true };
+        added.push(pn);
+        allOccupied.push(pn);
+      }
+      if ((sorted.length + added.length) / activeSec >= targetFloor * 1.05) break;
+    }
+  }
+
+  void laneEnd;
+  void laneStart;
+  void laneWasHold;
+
+  return {
+    notes: [...sorted, ...added].sort((a, b) => a.timeMs - b.timeMs || a.lane - b.lane),
+    addedCount: added.length,
+  };
+}
 
 export function normalizeAudioMimeType(mime) {
   const clean = String(mime || '').split(';')[0].trim().toLowerCase();
@@ -190,15 +677,15 @@ const CHUNK_NOTES_SCHEMA = {
 const DIFFICULTY_GUIDE = {
   easy: '기존 보통급 이상 밀도(2.0~3.6 노트/초), 정박 중심의 경쾌한 계단·교대 패턴, 클라이맥스와 스네어에서 간헐적 2동시 입력 및 8분음표 픽업.',
   normal: '기존 어려움급 밀도(3.4~5.8 노트/초), 역동적인 웨이브·계단, 8분음표 싱코페이션, 잦은 2동시 입력, 클라이맥스 짧은 16분음표 연타.',
-  hard: '기존 전문가급 고난도 밀도(5.2~8.6 노트/초), 고속 8분/16분음표 스트림, 트릴, 빠른 방향 전환, 지속적인 2~3동시 입력.',
-  expert: '초고난도 마스터 밀도(7.6~13.0 노트/초), 폭발적인 16분음표 풀스트림, 복합 계단·미러 트릴·고속 잭, 브레이크 구간에서도 끊임없는 아르페지오, 클라이맥스 2~4동시 입력.',
+  hard: '고난도 아케이드 밀도(7.8~12.2 노트/초). 노트 간격을 촘촘하게 붙여 대부분의 구간을 16분음표 연속 스트림·점프스트림·트릴·2~3동시 입력으로 채우세요. 전환부와 드럼 필인에는 짧은 16~24분 연타를 배치하세요.',
+  expert: '최상위 마스터 오버드라이브 밀도(11.5~18.0 노트/초). 노트 사이 빈 공간을 최소화하고 매우 가까이 붙여 16분음표 연속 점프스트림·핸드스트림·코드잭(연속 2~3동시 입력)·분할 롱노트+타격·24분/32분 버스트·클라이맥스 3~4동시 입력(6K 이상 최대 5동시)을 쉴 틈 없이 구성하세요. 브레이크 구간에도 고속 아르페지오를 유지하세요.',
 };
 
 /**
- * Splits a full-length song into ~35-42s musical chunks so Gemini generates complete
- * note coverage from intro through outro without truncating long songs.
+ * Splits a full-length song into musical chunks sized safely below the output token limit.
+ * Hard & Expert use tighter windows so high-density 16th/24th/32nd patterns never truncate.
  */
-export function planSongChunks(analysis) {
+export function planSongChunks(analysis, difficulty = 'normal') {
   const durationMs = Math.max(5000, Math.round(Number(analysis.durationMs) || 60000));
   const rawStart = Math.max(0, Math.round(Number(analysis.musicStartMs) || 0));
   const rawEnd = Math.round(Number(analysis.musicEndMs) || durationMs - 250);
@@ -209,11 +696,17 @@ export function planSongChunks(analysis) {
   );
   const activeLenMs = activeEndMs - activeStartMs;
 
-  if (activeLenMs <= 50000) {
+  const isExpert = difficulty === 'expert';
+  const isHard = difficulty === 'hard';
+  const singleThresholdMs = isExpert ? 24000 : isHard ? 32000 : 50000;
+  const targetWindowMs = isExpert ? 19000 : isHard ? 25000 : 38000;
+  const maxChunks = isExpert || isHard ? 12 : 8;
+
+  if (activeLenMs <= singleThresholdMs) {
     return [{ index: 0, total: 1, startMs: activeStartMs, endMs: activeEndMs }];
   }
 
-  const chunkCount = Math.min(8, Math.max(2, Math.ceil(activeLenMs / 38000)));
+  const chunkCount = Math.min(maxChunks, Math.max(2, Math.ceil(activeLenMs / targetWindowMs)));
   const stepMs = activeLenMs / chunkCount;
   const chunks = [];
   for (let i = 0; i < chunkCount; i++) {
@@ -266,10 +759,20 @@ function buildChunkPrompt({
 }) {
   const bounds = DIFFICULTY_DENSITY_BOUNDS[difficulty] || DIFFICULTY_DENSITY_BOUNDS.normal;
   const target = TARGET_DENSITY[difficulty] || TARGET_DENSITY.normal;
+  const isHighDiff = difficulty === 'hard' || difficulty === 'expert';
+  const isRepetitive = isChunkMusicallyRepetitive(analysis, chunk);
+  const archetypes = isHighDiff ? CHUNK_ARCHETYPES_HIGH : CHUNK_ARCHETYPES_STANDARD;
+  const chunkArchetype = archetypes[chunk.index % archetypes.length];
   const chunkSec = Math.max(4, (chunk.endMs - chunk.startMs) / 1000);
   const targetMinNotes = Math.max(8, Math.round(chunkSec * target.min));
   const targetMaxNotes = Math.max(targetMinNotes + 8, Math.round(chunkSec * target.max));
   const data = sampleChunkData(analysis, chunk.startMs, chunk.endMs);
+  const maxChordForKeys =
+    difficulty === 'expert' && keyCount >= 6
+      ? Math.min(keyCount, 5)
+      : difficulty === 'hard' && keyCount === 4
+        ? 3
+        : Math.min(keyCount, bounds.maxChord);
 
   const lines = [
     '당신은 전문 리듬게임 채보 디자이너(BEATVERSE Chart AI)입니다.',
@@ -283,7 +786,8 @@ function buildChunkPrompt({
     `- 전체 곡 길이: ${analysis.durationMs}ms (${analysis.durationSec}초)`,
     `- 추정 BPM: ${analysis.estimatedBpm} (신뢰도: ${Math.round((analysis.bpmConfidence || 0.7) * 100)}%)`,
     `- 박자표: ${analysis.timeSignature || '4/4'}`,
-    `- 허용 동일 레인 최소 간격: ${bounds.minSameLaneGapMs}ms / 최대 동시 입력: ${bounds.maxChord}개`,
+    `- 허용 동일 레인 최소 간격: ${bounds.minSameLaneGapMs}ms / 최대 동시 입력: ${maxChordForKeys}개`,
+    `- 이 파트 핵심 패턴 스타일: ${chunkArchetype}`,
     '',
     `[이번 생성 구간 — 파트 ${chunk.index + 1}/${chunk.total} (필수 범위!)]`,
     `- 생성 시간 범위: ${chunk.startMs}ms ~ ${chunk.endMs}ms (길이 ${chunkSec.toFixed(1)}초)`,
@@ -308,11 +812,16 @@ function buildChunkPrompt({
     '[채보 제작 핵심 원칙]',
     '1. 난이도에 맞는 완전히 독립적인 채보를 설계하세요. (단순 축소 금지)',
     '2. 강한 킥 드럼에는 주요 노트, 스네어에는 강조 노트(accent: true), 하이햇/클라이맥스에는 난이도별 추가 노트를 배치하세요.',
-    '3. 조용한 break/intro/outro 구간에서는 노트 밀도를 낮추고 여운 있는 롱 노트를 활용하세요.',
-    `4. 모든 노트의 timeMs는 반드시 ${chunk.startMs} 이상, ${chunk.endMs} 이하이어야 합니다.`,
-    '5. 같은 레인의 롱 노트 종료 시간 이후 최소 80ms 이내에 다른 노트를 배치하지 마세요.',
-    '6. hold 노트의 durationMs는 160ms 이상 4500ms 이하로 설정하고 tap 노트는 반드시 durationMs: 0으로 설정하세요.',
-    '7. 구간 끝부분까지 빠짐없이 채워 원곡이 끝까지 이어지도록 구성하세요.'
+    isHighDiff
+      ? `3. [고난도 촘촘한 간격 필수] 노트 간격이 멀어져 쉬워지지 않도록 16분음표(${Math.round(60000 / Math.max(55, analysis.estimatedBpm || 126) / 4)}ms) 기준의 촘촘한 스트림·점프·핸드·코드잭을 연속 배치하고, 조용한 구간에서도 성긴 4분음표 공백 없이 밀도를 높게 유지하세요.`
+      : '3. 조용한 break/intro/outro 구간에서는 노트 밀도를 낮추고 여운 있는 롱 노트를 활용하세요.',
+    isRepetitive
+      ? '4. [반복 리듬 유지] 이 구간은 실제 음악 자체가 반복되는 루프/후렴 구간입니다. 핵심 리듬 모티프를 살리되 프레이즈 끝부분에는 미러나 짧은 필인으로 단조로움을 완화하세요.'
+      : '4. [반복 패턴 금지 — 최우선] 이 곡(또는 이 구간)은 반복 루프 비트가 아닙니다! 똑같은 4음/8음 레인 시퀀스(예: 0-1-2-3-0-1-2-3, 0-2-1-3-0-2-1-3, 1-2-1-2)를 연속 2회 이상 복사하지 마세요. 매 마디마다 시작 레인, 진행 방향(상향/하향/지그재그/대칭), 동시 입력 조합(0+2, 1+3, 0+1, 2+3, 1+2 등), 리듬 분할(16분·24분·싱코페이션)을 다채롭게 변주하세요.',
+    `5. 모든 노트의 timeMs는 반드시 ${chunk.startMs} 이상, ${chunk.endMs} 이하이어야 합니다.`,
+    `6. 같은 레인의 이전 노트(특히 롱 노트 종료) 이후 최소 ${isHighDiff ? bounds.minSameLaneGapMs : 80}ms 이내에는 겹치는 노트를 배치하지 마세요.`,
+    '7. hold 노트의 durationMs는 160ms 이상 4500ms 이하로 설정하고 tap 노트는 반드시 durationMs: 0으로 설정하세요.',
+    '8. 구간 끝부분까지 빠짐없이 채워 원곡이 끝까지 이어지도록 구성하세요.'
   );
 
   if (previousErrors?.length) {
@@ -366,13 +875,13 @@ function synthesizeWindowNotes({ analysis, keyCount, difficulty, windowStartMs, 
   const laneEnd = new Array(keyCount).fill(-9999);
   const notes = [];
 
-  const minLaneGap = difficulty === 'expert' ? 52 : difficulty === 'hard' ? 68 : 75;
-  const pickLane = (pref, t) => {
+  const minLaneGap = difficulty === 'expert' ? 40 : difficulty === 'hard' ? 54 : 75;
+  const pickLane = (pref, t, avoid = -1) => {
     const base = ((pref % keyCount) + keyCount) % keyCount;
-    if (t >= laneEnd[base] + minLaneGap) return base;
+    if (base !== avoid && t >= laneEnd[base] + minLaneGap) return base;
     for (let o = 1; o < keyCount; o++) {
       const alt = (base + o) % keyCount;
-      if (t >= laneEnd[alt] + minLaneGap) return alt;
+      if (alt !== avoid && t >= laneEnd[alt] + minLaneGap) return alt;
     }
     return -1;
   };
@@ -393,14 +902,44 @@ function synthesizeWindowNotes({ analysis, keyCount, difficulty, windowStartMs, 
     prevLane = lane;
   };
 
+  // Precomputed chord shapes so consecutive chords never spam the exact same pair
+  const chordPairs = [];
+  for (let a = 0; a < keyCount; a++) {
+    for (let b = a + 1; b < keyCount; b++) {
+      chordPairs.push([a, b]);
+    }
+  }
+  let lastPairKey = '';
+  let lastBarArchetype = -1;
+  let barArchetype = 0;
+
+  const pickChordPair = (seedIdx) => {
+    for (let k = 0; k < chordPairs.length; k++) {
+      const pair = chordPairs[(seedIdx + k) % chordPairs.length];
+      const pk = `${pair[0]},${pair[1]}`;
+      if (pk !== lastPairKey) {
+        lastPairKey = pk;
+        return pair;
+      }
+    }
+    return chordPairs[0] || [0, keyCount - 1];
+  };
+
   for (let i = 0; i < grid.length; i++) {
     const t = grid[i];
     const sec = getSection(t);
+    const barPos = i % 4;
+    if (barPos === 0) {
+      let nextArch = Math.floor(rand() * 6);
+      if (nextArch === lastBarArchetype) nextArch = (nextArch + 1 + Math.floor(rand() * 4)) % 6;
+      barArchetype = nextArch;
+      lastBarArchetype = nextArch;
+    }
     const hasKick = onsets.some((o) => o.band === 'kick' && Math.abs(o.timeMs - t) <= 75);
     const hasSnare = onsets.some((o) => o.band === 'snare' && Math.abs(o.timeMs - t) <= 75);
 
     if (difficulty === 'easy') {
-      // Elevated to former NORMAL
+      // Elevated to former NORMAL (unchanged by Hard/Expert patch)
       let next = prevLane + dir;
       if (next < 0 || next >= keyCount) {
         dir *= -1;
@@ -417,7 +956,7 @@ function synthesizeWindowNotes({ analysis, keyCount, difficulty, windowStartMs, 
         push(ht, pickLane(prevLane + dir, ht), 0, false);
       }
     } else if (difficulty === 'normal') {
-      // Elevated to former HARD
+      // Elevated to former HARD (unchanged by Hard/Expert patch)
       const lane = pickLane(prevLane + dir, t);
       if (lane === 0 || lane === keyCount - 1) dir *= -1;
       push(t, lane, i % 8 === 0 && sec.energy < 0.7 ? beatMs * 0.75 : 0, i % 4 === 0 || hasSnare);
@@ -434,36 +973,124 @@ function synthesizeWindowNotes({ analysis, keyCount, difficulty, windowStartMs, 
         push(t + beatMs * 0.75, pickLane((lane + 2) % keyCount, t + beatMs * 0.75), 0, false);
       }
     } else if (difficulty === 'hard') {
-      // Elevated to former EXPERT
-      const subdiv = sec.name === 'climax' || sec.energy > 0.7 ? 4 : 2;
+      // HARD (tightened & non-repetitive): continuous 16th jumpstreams, trills, hands, split holds & 24th fills
+      const isClimax = sec.name === 'climax' || sec.energy >= 0.72;
+      const isBreak = sec.name === 'break';
+      const anchor = (i + barArchetype) % keyCount;
+
+      if (barArchetype === 4 && barPos === 0 && !isClimax) {
+        // Split hold-stream: hold outer lane while streaming 16ths on other lanes
+        const holdLane = i % 8 === 0 ? 0 : keyCount - 1;
+        push(t, holdLane, beatMs * 0.9, true);
+        for (let s = 0; s < 4; s++) {
+          const st = t + (beatMs * s) / 4;
+          const freeLane = pickLane((holdLane + 1 + s + (s % 2)) % keyCount, st, holdLane);
+          push(st, freeLane, 0, s === 0);
+        }
+        continue;
+      }
+
+      const subdiv = isBreak ? 2 : isClimax || sec.energy > 0.42 || barPos >= 2 ? 4 : 2;
       for (let s = 0; s < subdiv; s++) {
         const st = t + (beatMs * s) / subdiv;
-        const lane = pickLane(prevLane + (s % 2 === 0 ? 1 : 2), st);
-        push(st, lane, 0, s === 0 && i % 2 === 0);
-        if (s === 0 && (sec.name === 'climax' || i % 2 === 0)) {
-          const opp = pickLane(keyCount - 1 - lane, st);
-          if (opp !== lane) push(st, opp, 0, true);
+        let pref = prevLane + 1;
+        if (barArchetype === 0) pref = (anchor + s) % keyCount;
+        else if (barArchetype === 1) pref = keyCount - 1 - ((anchor + s) % keyCount);
+        else if (barArchetype === 2) pref = s % 2 === 0 ? anchor : (anchor + 2 + (barPos % 2)) % keyCount;
+        else if (barArchetype === 3) pref = s % 2 === 0 ? (prevLane + 1) % keyCount : (prevLane + keyCount - 1) % keyCount;
+        else pref = Math.floor(rand() * keyCount);
+
+        const lane = pickLane(pref, st);
+        push(st, lane, 0, s === 0 && (barPos % 2 === 0 || isClimax));
+
+        if (s === 0 && (hasKick || hasSnare || isClimax || barPos === 2)) {
+          const [pA, pB] = pickChordPair(i * 3 + barArchetype + s);
+          const second = pA === lane ? pB : pA;
+          const chordL = pickLane(second, st, lane);
+          if (chordL >= 0) push(st, chordL, 0, true);
+          if (isClimax && barPos === 0 && keyCount >= 4) {
+            const third = pickLane((lane + chordL + 1) % keyCount, st, lane);
+            if (third >= 0 && third !== chordL) push(st, third, 0, true);
+          }
+        } else if (s === 2 && isClimax && barPos % 2 === 1) {
+          const offPair = pickLane((lane + 2) % keyCount, st, lane);
+          if (offPair >= 0) push(st, offPair, 0, true);
+        }
+      }
+
+      // Tight 24th mini-burst fill on climax bar ends
+      if (isClimax && barPos === 3 && beatMs / 6 >= 58) {
+        const fillStart = t + beatMs * 0.5;
+        for (let k = 1; k <= 2; k++) {
+          const ft = fillStart + (beatMs / 6) * k;
+          push(ft, pickLane(prevLane + (k % 2 === 0 ? 2 : 1), ft), 0, false);
         }
       }
     } else {
-      // EXPERT: Master Overdrive (16th streams, heavy 2-4 chords, mirror trills)
-      const subdiv = sec.name === 'break' ? 2 : sec.name === 'climax' || sec.energy > 0.5 || i % 2 === 0 ? 4 : 2;
-      const base = (i + Math.floor(rand() * keyCount)) % keyCount;
+      // EXPERT (Master Overdrive — ultra-close non-repetitive jumpstream / handstream / chordjack / 24th-32nd bursts)
+      const isClimax = sec.name === 'climax' || sec.energy >= 0.72;
+      const isBreak = sec.name === 'break';
+      const anchor = (i * 3 + barArchetype + Math.floor(rand() * keyCount)) % keyCount;
+
+      if (barArchetype === 4 && barPos === 0 && !isBreak) {
+        const holdLane = (i + barArchetype) % keyCount;
+        push(t, holdLane, beatMs * 0.85, true);
+        for (let s = 0; s < 4; s++) {
+          const st = t + (beatMs * s) / 4;
+          const freeLane = pickLane((holdLane + 1 + s + (barPos % 2)) % keyCount, st, holdLane);
+          push(st, freeLane, 0, s === 0);
+          if (s === 0 || (isClimax && s === 2)) {
+            const p2 = pickLane((freeLane + 2) % keyCount, st, holdLane);
+            if (p2 >= 0 && p2 !== freeLane) push(st, p2, 0, true);
+          }
+        }
+        continue;
+      }
+
+      const subdiv = isBreak && sec.energy < 0.36 ? 3 : 4;
       for (let s = 0; s < subdiv; s++) {
         const st = t + (beatMs * s) / subdiv;
-        const seq = i % 2 === 0 ? (base + s) % keyCount : keyCount - 1 - ((base + s) % keyCount);
-        const lane = pickLane(seq, st);
-        push(st, lane, 0, s === 0);
-        if (s === 0) {
-          const opp = pickLane(keyCount - 1 - lane, st);
-          if (opp !== lane) push(st, opp, 0, true);
-          if (sec.name === 'climax' && i % 2 === 0) {
-            const third = pickLane((lane + 1) % keyCount, st);
-            if (third !== lane && third !== opp) push(st, third, 0, true);
+        let pref = (anchor + s) % keyCount;
+        if (barArchetype === 0) pref = (anchor + s) % keyCount;
+        else if (barArchetype === 1) pref = keyCount - 1 - ((anchor + s) % keyCount);
+        else if (barArchetype === 2) pref = s % 2 === 0 ? anchor : (anchor + 1 + ((i + s) % Math.max(1, keyCount - 1))) % keyCount;
+        else if (barArchetype === 3) pref = [0, keyCount - 1, 1, Math.max(0, keyCount - 2)][s % 4];
+        else if (barArchetype === 5) pref = (prevLane + (s % 2 === 0 ? 1 : 2)) % keyCount;
+
+        const lane = pickLane(pref, st);
+        push(st, lane, 0, s === 0 || s === 2);
+
+        // Dense chordjacks & handstreams
+        const wantsChord =
+          s === 0 ||
+          (s === 2 && (isClimax || barArchetype === 5 || !isBreak)) ||
+          (isClimax && barArchetype === 5 && s === 1 && beatMs / 4 >= 88);
+
+        if (wantsChord) {
+          const [pA, pB] = pickChordPair(i * 5 + s * 2 + barArchetype);
+          const second = pA === lane ? pB : pA;
+          const chordL = pickLane(second, st, lane);
+          if (chordL >= 0) push(st, chordL, 0, true);
+          if (s === 0 && (isClimax || barPos % 2 === 0)) {
+            const third = pickLane((lane + chordL + 1) % keyCount, st, lane);
+            if (third >= 0 && third !== chordL) push(st, third, 0, true);
           }
-        } else if (s === 2 && (sec.name === 'climax' || sec.energy > 0.72)) {
-          const pair = pickLane((lane + 2) % keyCount, st);
-          if (pair !== lane) push(st, pair, 0, true);
+          if (s === 0 && isClimax && barPos === 0 && (keyCount >= 6 || hasKick)) {
+            const fourth = pickLane((lane + 2) % keyCount, st, lane);
+            if (fourth >= 0 && fourth !== chordL) push(st, fourth, 0, true);
+          }
+        }
+      }
+
+      // Close-packed 24th / 32nd burst roll right before bar transitions in high energy
+      if (barPos === 3 && (isClimax || sec.energy > 0.58)) {
+        const fineStep = Math.max(46, beatMs / (isClimax && beatMs / 8 >= 46 ? 8 : 6));
+        const count = Math.min(3, Math.floor(beatMs / fineStep) - 2);
+        for (let k = 1; k <= count; k++) {
+          const ft = t + beatMs * 0.5 + fineStep * k;
+          if (ft < t + beatMs - 38) {
+            push(ft, pickLane((prevLane + (k % 2 === 0 ? 2 : 1)) % keyCount, ft), 0, false);
+          }
         }
       }
     }
@@ -489,19 +1116,23 @@ export function ensureFullSongCoverage(notes, { analysis, keyCount, difficulty }
   const added = [];
   let filledGaps = 0;
 
+  // Tighter dead-gap filling exclusively for Hard & Expert
+  const maxMidGapMs = difficulty === 'expert' ? 1400 : difficulty === 'hard' ? 2200 : 5500;
+  const maxTailGapMs = difficulty === 'expert' ? 1200 : difficulty === 'hard' ? 2000 : 4500;
+
   // Find uncovered intervals across [activeStartMs, activeEndMs]
   const gaps = [];
   let cursor = activeStartMs;
   for (const n of sorted) {
     const start = Math.max(activeStartMs, Math.round(n.timeMs));
     const end = Math.min(activeEndMs, Math.round(n.timeMs + (n.durationMs || 0)));
-    if (start - cursor > 5500) {
-      gaps.push([cursor + 300, start - 300]);
+    if (start - cursor > maxMidGapMs) {
+      gaps.push([cursor + 200, start - 200]);
     }
     if (end > cursor) cursor = end;
   }
-  if (activeEndMs - cursor > 4500) {
-    gaps.push([cursor + (sorted.length > 0 ? 400 : 0), activeEndMs]);
+  if (activeEndMs - cursor > maxTailGapMs) {
+    gaps.push([cursor + (sorted.length > 0 ? 250 : 0), activeEndMs]);
   }
 
   for (let i = 0; i < gaps.length; i++) {
@@ -537,6 +1168,7 @@ async function callSingleGeminiModel({
   audioMimeType,
   youtubeFileUri,
   useSchema = true,
+  temperature,
   fetchImpl = fetch,
 }) {
   const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
@@ -566,9 +1198,11 @@ async function callSingleGeminiModel({
     });
   }
 
+  const resolvedTemp =
+    typeof temperature === 'number' ? temperature : youtubeFileUri ? 0.35 : 0.78;
   const generationConfig = {
     responseMimeType: 'application/json',
-    temperature: youtubeFileUri ? 0.35 : 0.65,
+    temperature: resolvedTemp,
     maxOutputTokens: 16384,
   };
   if (useSchema && schema) {
@@ -644,6 +1278,7 @@ async function callGeminiWithFallback({
   youtubeFileUri,
   fallbackPromptWithoutYouTube,
   warnings,
+  temperature,
   fetchImpl = fetch,
 }) {
   const queue = buildCandidateModels(configuredModel);
@@ -666,6 +1301,7 @@ async function callGeminiWithFallback({
         audioMimeType,
         youtubeFileUri,
         useSchema: true,
+        temperature,
         fetchImpl,
       });
       cachedWorkingModel = candidate;
@@ -896,7 +1532,8 @@ export async function generateChartWithGemini(reqBody, config, fetchImpl = fetch
   const warnings = [];
   let retried = false;
   let activeModel = configuredModel;
-  const chunks = planSongChunks(analysis);
+  const chunks = planSongChunks(analysis, difficulty);
+  const chunkTemp = (chunk) => (isChunkMusicallyRepetitive(analysis, chunk) ? 0.62 : 0.78);
 
   // Step 1: Generate first chunk (with metadata & musicalAnalysis + optional inline audio)
   let primaryParsed = null;
@@ -925,6 +1562,7 @@ export async function generateChartWithGemini(reqBody, config, fetchImpl = fetch
         audioBase64: attempt === 0 ? audioBase64 : undefined,
         audioMimeType: attempt === 0 ? audioMimeType : undefined,
         warnings,
+        temperature: chunkTemp(chunks[0]),
         fetchImpl,
       });
       activeModel = modelUsed;
@@ -1002,6 +1640,7 @@ export async function generateChartWithGemini(reqBody, config, fetchImpl = fetch
           prompt,
           schema: CHUNK_NOTES_SCHEMA,
           warnings,
+          temperature: chunkTemp(chunk),
           fetchImpl,
         });
         activeModel = modelUsed;
@@ -1039,9 +1678,34 @@ export async function generateChartWithGemini(reqBody, config, fetchImpl = fetch
     );
   }
 
+  // Step 3.5: Tighter spacing & density floor ONLY for Hard & Expert
+  const densified = densifySparseHighDifficultyChart(covered.notes, {
+    analysis,
+    keyCount,
+    difficulty,
+  });
+  if (densified.addedCount > 0) {
+    warnings.push(
+      `${difficulty === 'expert' ? '전문가' : '어려움'} 난이도 밸런스에 맞춰 ${densified.addedCount}개의 밀집 노트를 추가 배치했습니다.`
+    );
+  }
+
+  // Step 3.8: Break overly repetitive lane loops outside genuinely repetitive music regions
+  const diversified = diversifyRepetitivePatterns(densified.notes, {
+    keyCount,
+    difficulty,
+    repeatRegions: analysis.repeatRegions || [],
+    isRepetitiveTrack: Boolean(analysis.isRepetitiveTrack),
+  });
+  if (diversified.mutatedCount > 0) {
+    warnings.push(
+      `반복되는 패턴 구간을 감지해 ${diversified.mutatedCount}개 노트의 레인 배치를 다양화했습니다.`
+    );
+  }
+
   // Step 4: Final guaranteed auto-repair pass over full song
   const repaired = validateAndRepairChart(
-    covered.notes,
+    diversified.notes,
     {
       keyCount,
       durationMs: analysis.durationMs,
@@ -1121,6 +1785,19 @@ const YOUTUBE_BLUEPRINT_SCHEMA = {
     drumCharacter: { type: 'STRING' },
     melodyShiftSummary: { type: 'STRING' },
     styleSummary: { type: 'STRING' },
+    isRepetitiveTrack: { type: 'BOOLEAN' },
+    repetitiveRanges: {
+      type: 'ARRAY',
+      items: {
+        type: 'OBJECT',
+        required: ['startSec', 'endSec'],
+        properties: {
+          startSec: { type: 'NUMBER' },
+          endSec: { type: 'NUMBER' },
+          reason: { type: 'STRING' },
+        },
+      },
+    },
     sections: {
       type: 'ARRAY',
       items: {
@@ -1168,6 +1845,8 @@ export function buildSyntheticAnalysisFromBlueprint({
   timeSignature,
   sections,
   keyMoments,
+  isRepetitiveTrack = false,
+  repetitiveRanges = [],
   directAudioListened = false,
 }) {
   const safeDurSec = Math.max(15, Math.min(600, Math.round(Number(durationSec) || 180)));
@@ -1393,6 +2072,17 @@ export function buildSyntheticAnalysisFromBlueprint({
     mood,
   }));
 
+  const repeatRegions = Array.isArray(repetitiveRanges)
+    ? repetitiveRanges
+        .map((r) => ({
+          startMs: Math.max(0, Math.min(durationMs, Math.round(Number(r?.startSec || 0) * 1000))),
+          endMs: Math.max(0, Math.min(durationMs, Math.round(Number(r?.endSec || 0) * 1000))),
+          label: String(r?.reason || '반복 루프 구간').slice(0, 60),
+        }))
+        .filter((r) => r.endMs > r.startMs + 2000)
+        .slice(0, 16)
+    : [];
+
   return {
     fileName: `${title || 'youtube_track'}.youtube`,
     durationSec: safeDurSec,
@@ -1419,8 +2109,10 @@ export function buildSyntheticAnalysisFromBlueprint({
     onsets: onsets.slice(0, 1950),
     sections: cleanSections,
     energyEnvelope,
-    repeatRegions: [],
+    isRepetitiveTrack: Boolean(isRepetitiveTrack),
+    repeatRegions,
     keyMomentsCount: normMoments.length,
+    keyMoments: normMoments,
   };
 }
 
@@ -1477,6 +2169,7 @@ export async function generateChartFromYouTubeWithGemini(reqBody, config, fetchI
     '4. detectedDurationSec: 영상 전체 재생 길이(초)를 기록하세요.',
     '5. sections: 실제 음악의 흐름에 맞춰 intro / verse / build / climax / break / outro 5~10개 구간으로 나누고, 각 구간의 startSec, endSec, energy(0.15~1.0), rhythmDensity(sparse / steady / driving / explosive / sustained_hold), mood를 기록하세요.',
     '6. keyMoments: 곡에서 실제로 들리는 핵심 타격·전환 포인트(강렬한 드랍 drop, 브레이크 정지 break_stop, 코러스 직전 드럼 필인 drum_fill, 강한 악센트 accent_hit, 길게 뻗는 보컬/신스 hold_swell)를 10~32개 찾아 정확한 timeSec와 intensity(0.3~1.0)로 기록하세요.',
+    '7. isRepetitiveTrack / repetitiveRanges: 이 곡이 테크노·하우스·루프 힙합처럼 비트 자체가 의도적으로 똑같이 반복되는 곡일 때만 isRepetitiveTrack: true로 설정하고, 일반 곡은 false로 설정하세요. 후렴이나 루프가 실제로 동일하게 반복되는 시간대만 repetitiveRanges에 기록하세요.',
   ].join('\n');
 
   const metadataFallbackPrompt = [
@@ -1546,6 +2239,8 @@ export async function generateChartFromYouTubeWithGemini(reqBody, config, fetchI
     timeSignature: blueprint?.timeSignature || '4/4',
     sections: blueprint?.sections,
     keyMoments: blueprint?.keyMoments,
+    isRepetitiveTrack: Boolean(blueprint?.isRepetitiveTrack),
+    repetitiveRanges: blueprint?.repetitiveRanges,
     directAudioListened: usedDirectYouTubeAudio,
   });
 

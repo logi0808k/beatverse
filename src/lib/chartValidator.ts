@@ -12,8 +12,8 @@ export const DIFFICULTY_DENSITY_BOUNDS: Record<
 > = {
   easy: { min: 1.0, max: 5.0, maxChord: 2, minSameLaneGapMs: 140, maxHoldMs: 5500 },
   normal: { min: 2.0, max: 7.8, maxChord: 3, minSameLaneGapMs: 95, maxHoldMs: 6000 },
-  hard: { min: 3.2, max: 11.8, maxChord: 3, minSameLaneGapMs: 70, maxHoldMs: 6500 },
-  expert: { min: 4.8, max: 17.5, maxChord: 4, minSameLaneGapMs: 52, maxHoldMs: 7000 },
+  hard: { min: 5.8, max: 16.0, maxChord: 4, minSameLaneGapMs: 56, maxHoldMs: 6500 },
+  expert: { min: 8.5, max: 24.0, maxChord: 4, minSameLaneGapMs: 42, maxHoldMs: 7000 },
 };
 
 export interface ValidateChartOptions {
@@ -163,9 +163,12 @@ export function validateAndRepairChart(
   const cleaned: ChartNote[] = [];
   const laneLastEnd = new Array<number>(keyCount).fill(-9999);
   const laneLastStart = new Array<number>(keyCount).fill(-9999);
+  const laneLastWasHold = new Array<boolean>(keyCount).fill(false);
+  const tapOverlapGapMs = difficulty === 'expert' ? 34 : 45;
 
   for (const note of working) {
-    const overlap = note.timeMs < laneLastEnd[note.lane] + 45;
+    const requiredEndGap = laneLastWasHold[note.lane] ? 45 : tapOverlapGapMs;
+    const overlap = note.timeMs < laneLastEnd[note.lane] + requiredEndGap;
     const tooFastJack = note.timeMs - laneLastStart[note.lane] < bounds.minSameLaneGapMs;
 
     if (overlap) {
@@ -191,8 +194,9 @@ export function validateAndRepairChart(
       if (repair) {
         let moved = false;
         for (let alt = 0; alt < keyCount; alt++) {
+          const altGap = laneLastWasHold[alt] ? 45 : tapOverlapGapMs;
           if (
-            note.timeMs >= laneLastEnd[alt] + 45 &&
+            note.timeMs >= laneLastEnd[alt] + altGap &&
             note.timeMs - laneLastStart[alt] >= bounds.minSameLaneGapMs
           ) {
             note.lane = alt;
@@ -210,8 +214,16 @@ export function validateAndRepairChart(
 
     laneLastStart[note.lane] = note.timeMs;
     laneLastEnd[note.lane] = note.timeMs + note.durationMs;
+    laneLastWasHold[note.lane] = note.type === 'hold' && note.durationMs > 0;
     cleaned.push(note);
   }
+
+  const maxChordForKeys =
+    difficulty === 'expert' && keyCount >= 6
+      ? Math.min(keyCount, 5)
+      : difficulty === 'hard' && keyCount === 4
+        ? 3
+        : Math.min(keyCount, bounds.maxChord);
 
   const byTime = new Map<number, ChartNote[]>();
   for (const n of cleaned) {
@@ -224,15 +236,15 @@ export function validateAndRepairChart(
   const finalNotes: ChartNote[] = [];
   let chordCount = 0;
   for (const group of byTime.values()) {
-    if (group.length > bounds.maxChord) {
+    if (group.length > maxChordForKeys) {
       warnings.push({
         code: 'EXCESSIVE_CHORD',
         severity: 'warning',
-        message: `${group[0].timeMs}ms에 동시 입력 ${group.length}개 (권장 최대 ${bounds.maxChord}개)`,
+        message: `${group[0].timeMs}ms에 동시 입력 ${group.length}개 (권장 최대 ${maxChordForKeys}개)`,
         timeMs: group[0].timeMs,
       });
       if (repair) {
-        const trimmed = group.slice(0, bounds.maxChord);
+        const trimmed = group.slice(0, maxChordForKeys);
         repairedCount += group.length - trimmed.length;
         finalNotes.push(...trimmed);
         if (trimmed.length >= 2) chordCount++;
@@ -272,11 +284,20 @@ export function validateAndRepairChart(
   }
 
   const quarterBeatMs = 60000 / bpm / 4;
+  const allowFineSubdiv = difficulty === 'hard' || difficulty === 'expert';
+  const sixthBeatMs = 60000 / bpm / 6;
+  const eighthBeatMs = 60000 / bpm / 8;
+  const gridDist = (t: number, step: number) => {
+    const phase = ((t % step) + step) % step;
+    return Math.min(phase, step - phase);
+  };
   let aligned = 0;
   for (const n of finalNotes) {
-    const phase = n.timeMs % quarterBeatMs;
-    const dist = Math.min(phase, quarterBeatMs - phase);
-    if (dist <= 35) aligned++;
+    const isAligned =
+      gridDist(n.timeMs, quarterBeatMs) <= 35 ||
+      (allowFineSubdiv &&
+        (gridDist(n.timeMs, sixthBeatMs) <= 24 || gridDist(n.timeMs, eighthBeatMs) <= 24));
+    if (isAligned) aligned++;
   }
   const bpmAlignmentRatio = finalNotes.length > 0 ? aligned / finalNotes.length : 1;
 

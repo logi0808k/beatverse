@@ -36,7 +36,7 @@ function buildDeterministicNotes(
   const add = (timeMs: number, lane: number, dur = 0, accent = false) => {
     const l = ((lane % keyCount) + keyCount) % keyCount;
     if (timeMs < startMs || timeMs > endMs) return;
-    const minGap = difficulty === 'expert' ? 54 : difficulty === 'hard' ? 68 : 75;
+    const minGap = difficulty === 'expert' ? 38 : difficulty === 'hard' ? 52 : 75;
     if (timeMs < laneEnd[l] + minGap) return;
     const isHold = dur >= 180 && timeMs + dur < endMs;
     notes.push({
@@ -51,13 +51,39 @@ function buildDeterministicNotes(
     lastLane = l;
   };
 
+  const chordPairs: [number, number][] = [];
+  for (let a = 0; a < keyCount; a++) {
+    for (let b = a + 1; b < keyCount; b++) chordPairs.push([a, b]);
+  }
+  let lastPairKey = '';
+  let lastArch = -1;
+  let barArch = 0;
+  const pickChordPair = (idx: number): [number, number] => {
+    for (let k = 0; k < chordPairs.length; k++) {
+      const p = chordPairs[(idx + k) % chordPairs.length];
+      const pk = `${p[0]},${p[1]}`;
+      if (pk !== lastPairKey) {
+        lastPairKey = pk;
+        return p;
+      }
+    }
+    return chordPairs[0] ?? [0, keyCount - 1];
+  };
+
   for (let b = 0; b < totalBeats; b++) {
     const t = startMs + b * beatMs;
     const energy = energyAt(t);
     const barPos = b % 4;
 
+    if (barPos === 0) {
+      let nextArch = Math.floor(rand() * 6);
+      if (nextArch === lastArch) nextArch = (nextArch + 1 + Math.floor(rand() * 4)) % 6;
+      barArch = nextArch;
+      lastArch = nextArch;
+    }
+
     if (difficulty === 'easy') {
-      // EASY (elevated to former NORMAL): full quarter-beat flow, alternating climbs, climax doubles & 8th pickups
+      // EASY (unchanged): full quarter-beat flow, alternating climbs, climax doubles & 8th pickups
       const dir = b % 8 < 4 ? 1 : -1;
       const lane = (lastLane + dir + keyCount) % keyCount;
       add(t, lane, barPos === 0 && energy < 0.55 ? beatMs * 1.2 : 0, barPos === 0 || barPos === 2);
@@ -68,7 +94,7 @@ function buildDeterministicNotes(
         add(t + beatMs * 0.5, (lane + 1) % keyCount, 0, false);
       }
     } else if (difficulty === 'normal') {
-      // NORMAL (elevated to former HARD): active stairs, syncopated 8ths, frequent 2-chords, climax 16th bursts
+      // NORMAL (unchanged): active stairs, syncopated 8ths, frequent 2-chords, climax 16th bursts
       const stair = b % (keyCount * 2 - 2);
       const l = stair < keyCount ? stair : keyCount * 2 - 2 - stair;
       add(t, l, barPos === 0 && energy < 0.58 ? beatMs : 0, barPos === 0);
@@ -83,41 +109,110 @@ function buildDeterministicNotes(
         add(t + beatMs * 0.75, (l + 3) % keyCount, 0, false);
       }
     } else if (difficulty === 'hard') {
-      // HARD (elevated to former EXPERT): fast 8th/16th streams, alternating trills, frequent 2-3 chords
-      const steps = energy > 0.72 ? 4 : 2;
-      const baseL = Math.floor(rand() * keyCount);
+      // HARD (upgraded): tightly packed 16th jumpstreams, varied bar archetypes, split holds, 2-3 chords & 24th fills
+      const anchor = (b + barArch + Math.floor(rand() * keyCount)) % keyCount;
+
+      if (barArch === 4 && barPos === 0 && energy < 0.88) {
+        const holdL = b % 8 === 0 ? 0 : keyCount - 1;
+        add(t, holdL, beatMs * 0.9, true);
+        for (let s = 0; s < 4; s++) {
+          const st = t + (beatMs * s) / 4;
+          const free = (holdL + 1 + s + (s % 2)) % keyCount;
+          if (free !== holdL) add(st, free, 0, s === 0);
+        }
+        continue;
+      }
+
+      const steps = energy > 0.42 || barPos >= 1 ? 4 : 2;
       for (let s = 0; s < steps; s++) {
         const st = t + (beatMs * s) / steps;
-        const lane = s % 2 === 0 ? (baseL + s) % keyCount : keyCount - 1 - ((baseL + s) % keyCount);
+        let lane = (anchor + s) % keyCount;
+        if (barArch === 1) lane = keyCount - 1 - ((anchor + s) % keyCount);
+        else if (barArch === 2) lane = s % 2 === 0 ? anchor : (anchor + 2 + (barPos % 2)) % keyCount;
+        else if (barArch === 3) lane = [0, keyCount - 1, 1, Math.max(0, keyCount - 2)][s % 4];
+        else if (barArch === 5) lane = (lastLane + (s % 2 === 0 ? 1 : 2)) % keyCount;
         add(st, lane, 0, s === 0 && barPos % 2 === 0);
-        if (s === 0 && barPos % 2 === 0 && energy > 0.6) {
-          add(st, keyCount - 1 - lane, 0, true);
-        }
-        if (s === 2 && energy > 0.85 && barPos === 2) {
+
+        if (s === 0 && (barPos % 2 === 0 || energy > 0.62)) {
+          const [pA, pB] = pickChordPair(b * 3 + barArch + s);
+          const second = pA === lane ? pB : pA;
+          add(st, second, 0, true);
+          if (energy > 0.8 && barPos === 0 && keyCount >= 4) {
+            add(st, (lane + second + 1) % keyCount, 0, true);
+          }
+        } else if (s === 2 && energy > 0.72 && barPos % 2 === 1) {
           add(st, (lane + 2) % keyCount, 0, true);
         }
       }
+
+      // Close-packed 24th fill burst on bar endings during high energy
+      if (barPos === 3 && energy > 0.74 && beatMs / 6 >= 56) {
+        for (let k = 1; k <= 2; k++) {
+          add(t + beatMs * 0.5 + (beatMs / 6) * k, (lastLane + k) % keyCount, 0, false);
+        }
+      }
     } else {
-      // EXPERT (Master Overdrive): relentless 16th streams, mirror trills, jack-chords, 2-4 simultaneous hits
-      const steps = energy > 0.48 ? 4 : 2;
-      const baseL = (b + Math.floor(rand() * keyCount)) % keyCount;
+      // EXPERT (Master Overdrive): relentless close-packed 16th jump/handstreams, chordjacks, split holds & 24th/32nd rolls
+      const anchor = (b * 3 + barArch + Math.floor(rand() * keyCount)) % keyCount;
+
+      if (barArch === 4 && barPos === 0 && energy < 0.94) {
+        const holdL = (b + barArch) % keyCount;
+        add(t, holdL, beatMs * 0.85, true);
+        for (let s = 0; s < 4; s++) {
+          const st = t + (beatMs * s) / 4;
+          const l1 = (holdL + 1 + s) % keyCount;
+          if (l1 !== holdL) add(st, l1, 0, s === 0);
+          if ((s === 0 || (energy > 0.7 && s === 2)) && l1 !== holdL) {
+            const l2 = (l1 + 2) % keyCount;
+            if (l2 !== holdL && l2 !== l1) add(st, l2, 0, true);
+          }
+        }
+        continue;
+      }
+
+      const steps = energy < 0.36 && barPos === 0 ? 3 : 4;
       for (let s = 0; s < steps; s++) {
         const st = t + (beatMs * s) / steps;
-        const wave = b % 2 === 0 ? (baseL + s) % keyCount : keyCount - 1 - ((baseL + s) % keyCount);
-        add(st, wave, 0, s === 0);
+        let lane = (anchor + s) % keyCount;
+        if (barArch === 1) lane = keyCount - 1 - ((anchor + s) % keyCount);
+        else if (barArch === 2) {
+          lane = s % 2 === 0 ? anchor : (anchor + 1 + ((b + s) % Math.max(1, keyCount - 1))) % keyCount;
+        } else if (barArch === 3) {
+          lane = [0, keyCount - 1, 1, Math.max(0, keyCount - 2)][s % 4];
+        } else if (barArch === 5) {
+          lane = (lastLane + (s % 2 === 0 ? 1 : 2)) % keyCount;
+        }
+        add(st, lane, 0, s === 0 || s === 2);
 
-        // Downbeat & offbeat heavy chord hits
-        if (s === 0 && energy > 0.45) {
-          const opp = keyCount - 1 - wave;
-          add(st, opp, 0, true);
-          if (energy > 0.82 && barPos % 2 === 0) {
-            add(st, (wave + 1) % keyCount, 0, true);
+        const wantsChord =
+          s === 0 ||
+          (s === 2 && (energy > 0.45 || barArch === 5)) ||
+          (barArch === 5 && energy > 0.78 && s === 1 && beatMs / 4 >= 88);
+
+        if (wantsChord) {
+          const [pA, pB] = pickChordPair(b * 5 + s * 2 + barArch);
+          const second = pA === lane ? pB : pA;
+          add(st, second, 0, true);
+          if (s === 0 && (energy > 0.65 || barPos % 2 === 0)) {
+            const third = (lane + second + 1) % keyCount;
+            if (third !== lane && third !== second) add(st, third, 0, true);
           }
-          if (energy > 0.92 && barPos === 0 && keyCount >= 6) {
-            add(st, (opp + 1) % keyCount, 0, true);
+          if (s === 0 && energy > 0.88 && barPos === 0 && keyCount >= 6) {
+            const fourth = (second + 1) % keyCount;
+            if (fourth !== lane && fourth !== second) add(st, fourth, 0, true);
           }
-        } else if (s === 2 && energy > 0.72) {
-          add(st, (wave + 2) % keyCount, 0, barPos === 2);
+        }
+      }
+
+      // Close-packed 24th/32nd burst roll on intense bar transitions
+      if (barPos === 3 && energy > 0.56) {
+        const fineStep = Math.max(44, beatMs / (energy > 0.86 && beatMs / 8 >= 44 ? 8 : 6));
+        const count = Math.min(3, Math.floor(beatMs / fineStep) - 2);
+        for (let k = 1; k <= count; k++) {
+          const ft = t + beatMs * 0.5 + fineStep * k;
+          if (ft < t + beatMs - 38) {
+            add(ft, (lastLane + (k % 2 === 0 ? 2 : 1)) % keyCount, 0, false);
+          }
         }
       }
     }
@@ -142,7 +237,7 @@ const SPECS: {
     featured: true,
     seed: 101,
     description: 'BEATVERSE 오리지널 신스웨이브 대표곡. 시원한 아르페지오와 안정적인 4비트 킥으로 입문자부터 고수까지 즐길 수 있습니다.',
-    ratings: { easy: 6, normal: 10, hard: 14, expert: 18 },
+    ratings: { easy: 6, normal: 10, hard: 15, expert: 19 },
     spec: {
       id: 'neon-horizon',
       bpm: 128,
@@ -167,7 +262,7 @@ const SPECS: {
   {
     seed: 202,
     description: '감성적인 코드 패드와 경쾌한 하이햇 바운스가 어우러진 퓨처 베이스 트랙입니다.',
-    ratings: { easy: 7, normal: 11, hard: 15, expert: 19 },
+    ratings: { easy: 7, normal: 11, hard: 16, expert: 20 },
     spec: {
       id: 'aurora-pulse',
       bpm: 140,
@@ -192,7 +287,7 @@ const SPECS: {
   {
     seed: 303,
     description: '강렬한 사이버펑크 베이스와 프리기안 스케일의 어두운 긴장감을 담은 챌린지 트랙입니다.',
-    ratings: { easy: 8, normal: 12, hard: 16, expert: 20 },
+    ratings: { easy: 8, normal: 12, hard: 17, expert: 20 },
     spec: {
       id: 'cyber-drift',
       bpm: 150,
@@ -217,7 +312,7 @@ const SPECS: {
   {
     seed: 404,
     description: '빠른 브레이크비트와 역동적인 리듬 전환이 매력적인 드럼 앤 베이스 트랙입니다.',
-    ratings: { easy: 9, normal: 13, hard: 17, expert: 20 },
+    ratings: { easy: 9, normal: 13, hard: 18, expert: 20 },
     spec: {
       id: 'quantum-rush',
       bpm: 172,

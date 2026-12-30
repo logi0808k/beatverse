@@ -3,6 +3,8 @@ import { validateAndRepairChart } from '../server/chartValidator.js';
 import { extractYouTubeId } from '../server/youtubeService.js';
 import {
   buildSyntheticAnalysisFromBlueprint,
+  densifySparseHighDifficultyChart,
+  diversifyRepetitivePatterns,
   ensureFullSongCoverage,
   extractSuggestedModelFromError,
   generateChartFromYouTubeWithGemini,
@@ -1154,5 +1156,173 @@ describe('server shared modules', () => {
       )
     ).rejects.toThrow(/API key not valid/);
     expect(badKeyCalls).toBe(1);
+  });
+
+  it('breaks repetitive Gemini lane loops outside repeatRegions while preserving timing and intentional loops', () => {
+    // 4 consecutive identical 0-1-2-3 staircase bars (16 notes)
+    const loopNotes = Array.from({ length: 16 }, (_, i) => ({
+      lane: i % 4,
+      timeMs: 1000 + i * 125,
+      durationMs: 0,
+      type: 'tap' as const,
+      accent: i % 4 === 0,
+    }));
+
+    const diversified = diversifyRepetitivePatterns(loopNotes, {
+      keyCount: 4,
+      difficulty: 'hard',
+      repeatRegions: [],
+      isRepetitiveTrack: false,
+    });
+    expect(diversified.mutatedCount).toBeGreaterThan(0);
+    // Exact timing sync MUST remain 100% unchanged
+    expect(diversified.notes.map((n) => n.timeMs)).toEqual(loopNotes.map((n) => n.timeMs));
+    // Verify the 4 bars are no longer identical verbatim copies of [0,1,2,3]
+    const barSigs = [0, 1, 2, 3].map((b) =>
+      diversified.notes
+        .slice(b * 4, b * 4 + 4)
+        .map((n) => n.lane)
+        .join(',')
+    );
+    expect(new Set(barSigs).size).toBeGreaterThan(1);
+
+    // Consecutive identical chords (0+3 x 4) must diversify on 3rd+ occurrence
+    const chordSpam = [0, 1, 2, 3].flatMap((i) => [
+      { lane: 0, timeMs: 1000 + i * 250, durationMs: 0, type: 'tap' as const },
+      { lane: 3, timeMs: 1000 + i * 250, durationMs: 0, type: 'tap' as const },
+    ]);
+    const chordDiv = diversifyRepetitivePatterns(chordSpam, {
+      keyCount: 4,
+      difficulty: 'expert',
+      repeatRegions: [],
+      isRepetitiveTrack: false,
+    });
+    expect(chordDiv.mutatedCount).toBeGreaterThan(0);
+
+    // Intentionally repetitive track must NOT be mutated
+    const keptTrack = diversifyRepetitivePatterns(loopNotes, {
+      keyCount: 4,
+      difficulty: 'hard',
+      repeatRegions: [],
+      isRepetitiveTrack: true,
+    });
+    expect(keptTrack.mutatedCount).toBe(0);
+    expect(keptTrack.notes.map((n) => n.lane)).toEqual(loopNotes.map((n) => n.lane));
+
+    // Explicit repeatRegion covering the whole span must preserve motif coherence
+    const keptRegion = diversifyRepetitivePatterns(loopNotes, {
+      keyCount: 4,
+      difficulty: 'hard',
+      repeatRegions: [{ startMs: 900, endMs: 4000, label: 'loop hook' }],
+      isRepetitiveTrack: false,
+    });
+    expect(keptRegion.mutatedCount).toBe(0);
+  });
+
+  it('tightens sparse gaps ONLY for hard and expert, leaves easy/normal untouched, and shrinks chunk windows for high density', async () => {
+    const analysis = {
+      durationMs: 20000,
+      durationSec: 20,
+      estimatedBpm: 128,
+      musicStartMs: 500,
+      musicEndMs: 19500,
+      beatTimesMs: Array.from({ length: 40 }, (_, i) => Math.round(500 + i * (60000 / 128))),
+      onsets: [],
+      sections: [{ name: 'climax', startMs: 0, endMs: 20000, energy: 0.9, mood: 'intense' }],
+      repeatRegions: [],
+      keyMoments: [{ timeMs: 9000, kind: 'break_stop', intensity: 0.9 }],
+    };
+
+    // Sparse quarter-note draft (only ~2 notes/sec)
+    const sparse = Array.from({ length: 38 }, (_, i) => ({
+      lane: i % 4,
+      timeMs: Math.round(600 + i * 470),
+      durationMs: 0,
+      type: 'tap' as const,
+    }));
+
+    const easyRes = densifySparseHighDifficultyChart(sparse, { analysis, keyCount: 4, difficulty: 'easy' });
+    const normalRes = densifySparseHighDifficultyChart(sparse, { analysis, keyCount: 4, difficulty: 'normal' });
+    const hardRes = densifySparseHighDifficultyChart(sparse, { analysis, keyCount: 4, difficulty: 'hard' });
+    const expertRes = densifySparseHighDifficultyChart(sparse, { analysis, keyCount: 4, difficulty: 'expert' });
+
+    expect(easyRes.addedCount).toBe(0);
+    expect(normalRes.addedCount).toBe(0);
+    expect(hardRes.addedCount).toBeGreaterThan(60);
+    expect(expertRes.addedCount).toBeGreaterThan(hardRes.addedCount);
+
+    // Ensure validated expert chart has zero errors and dense close spacing
+    const expertValid = validateAndRepairChart(
+      expertRes.notes,
+      { keyCount: 4, durationMs: 20000, bpm: 128, difficulty: 'expert' },
+      true
+    );
+    expect(expertValid.report.valid).toBe(true);
+    expect(expertValid.report.densityPerSec).toBeGreaterThanOrEqual(8.5);
+
+    // Verify chunk sizing gives tighter windows for hard/expert on long songs
+    const longAnalysis = { durationMs: 200000, musicStartMs: 0, musicEndMs: 199000 };
+    expect(planSongChunks(longAnalysis, 'expert').length).toBeGreaterThan(
+      planSongChunks(longAnalysis, 'hard').length
+    );
+    expect(planSongChunks(longAnalysis, 'hard').length).toBeGreaterThan(
+      planSongChunks(longAnalysis, 'normal').length
+    );
+
+    // Verify Gemini prompt instructs anti-repetition & tight spacing on non-repetitive expert song
+    let capturedPrompt = '';
+    const promptCaptureFetch = async (_url: string, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body || '{}'));
+      capturedPrompt = body?.contents?.[0]?.parts?.[0]?.text || '';
+      return new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  {
+                    text: JSON.stringify({
+                      metadata: {
+                        title: 'Hyper',
+                        artist: 'Tester',
+                        bpm: 128,
+                        durationSec: 20,
+                        difficulty: 'expert',
+                        timeSignature: '4/4',
+                        styleSummary: 'Dense',
+                      },
+                      musicalAnalysis: {
+                        mood: 'intense',
+                        drumCharacter: 'fast',
+                        melodyShiftSummary: 'evolving',
+                        climaxRangeMs: [5000, 18000],
+                      },
+                      notes: sparse,
+                    }),
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+        { status: 200 }
+      );
+    };
+
+    await generateChartWithGemini(
+      {
+        title: 'Hyper',
+        artist: 'Tester',
+        keyCount: 4,
+        difficulty: 'expert',
+        analysis,
+      },
+      { geminiApiKey: 'test-key', geminiModel: 'gemini-3.5-flash-lite' },
+      promptCaptureFetch as unknown as typeof fetch
+    );
+
+    expect(capturedPrompt).toContain('반복 패턴 금지');
+    expect(capturedPrompt).toContain('고난도 촘촘한 간격 필수');
+    expect(capturedPrompt).toContain('42ms');
   });
 });

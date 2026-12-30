@@ -32,14 +32,14 @@ export const DIFFICULTY_META: Record<
     labelEn: 'HARD',
     color: '#9B6CFF',
     bg: 'rgba(155, 108, 255, 0.16)',
-    targetDensity: [5.2, 8.6],
+    targetDensity: [7.8, 12.2],
   },
   expert: {
     label: '전문가',
     labelEn: 'EXPERT',
     color: '#FF4F7D',
     bg: 'rgba(255, 79, 125, 0.16)',
-    targetDensity: [7.6, 13.0],
+    targetDensity: [11.5, 18.0],
   },
 };
 
