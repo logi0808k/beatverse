@@ -4,10 +4,13 @@ import {
   Cpu,
   FileAudio,
   Hand,
+  Layers,
   Play,
   RefreshCw,
   RotateCcw,
+  Save,
   SlidersHorizontal,
+  Unlink,
   Wrench,
   X,
   Youtube,
@@ -20,11 +23,32 @@ import {
 } from '../../lib/youtube';
 import { formatTime } from '../../lib/utils';
 import type { AudioSection } from '../../types/ai';
-import type { ChartNote, DifficultyKey, KeyCount } from '../../types/game';
+import type { ChartNote, DifficultyKey, KeyCount, Song } from '../../types/game';
 import { useAiGeneration } from '../../contexts/AiGenerationContext';
 import { Button } from '../ui/Button';
 import { Badge, DifficultyBadge } from '../ui/Badge';
 import { ProgressBar } from '../ui/ProgressBar';
+
+export interface AiGeneratedChartPayload {
+  draftId?: string;
+  targetSongId?: string;
+  targetSong?: Song;
+  levelRating?: number;
+  startTimeSec?: number;
+  tags?: string[];
+  title: string;
+  artist: string;
+  bpm: number;
+  durationSec: number;
+  keyCount: KeyCount;
+  difficulty: DifficultyKey;
+  youtubeUrl?: string;
+  youtubeId?: string;
+  thumbnailUrl?: string;
+  notes: ChartNote[];
+  source: 'ai' | 'dsp';
+  audioBuffer?: AudioBuffer | null;
+}
 
 /**
  * Non-destructively shifts base AI notes by `offsetMs` so the user can fine-tune
@@ -293,40 +317,19 @@ const AUDIO_GEN_STEPS = [
 
 export function AiGeneratorPanel({
   onApplyToEditor,
+  onSaveDraft,
   onTestPlay,
 }: {
-  onApplyToEditor: (payload: {
-    title: string;
-    artist: string;
-    bpm: number;
-    durationSec: number;
-    keyCount: KeyCount;
-    difficulty: DifficultyKey;
-    youtubeUrl?: string;
-    youtubeId?: string;
-    thumbnailUrl?: string;
-    notes: ChartNote[];
-    source: 'ai' | 'dsp';
-    audioBuffer?: AudioBuffer | null;
-  }) => void;
-  onTestPlay: (payload: {
-    title: string;
-    artist: string;
-    bpm: number;
-    durationSec: number;
-    keyCount: KeyCount;
-    difficulty: DifficultyKey;
-    youtubeUrl?: string;
-    youtubeId?: string;
-    thumbnailUrl?: string;
-    notes: ChartNote[];
-    source: 'ai' | 'dsp';
-    audioBuffer?: AudioBuffer | null;
-  }) => void;
+  onApplyToEditor: (payload: AiGeneratedChartPayload) => void;
+  onSaveDraft?: (payload: AiGeneratedChartPayload) => void;
+  onTestPlay: (payload: AiGeneratedChartPayload) => void;
 }) {
   const {
     inputMode,
     setInputMode,
+    targetSongContext,
+    resultDraftId,
+    clearTargetSongContext,
     health,
     checkingHealth,
     refreshHealth,
@@ -410,10 +413,16 @@ export function AiGeneratorPanel({
     return Math.round(30000 / Math.max(55, bpm));
   }, [result?.metadata.bpm]);
 
-  const buildPayload = () => {
+  const buildPayload = (): AiGeneratedChartPayload | null => {
     if (!result) return null;
     const ytId = youtubeId || (youtubeUrl ? extractYouTubeId(youtubeUrl) ?? undefined : undefined);
     return {
+      draftId: resultDraftId,
+      targetSongId: targetSongContext?.songId,
+      targetSong: targetSongContext?.sourceSong,
+      levelRating: targetSongContext?.levelRating,
+      startTimeSec: targetSongContext?.startTimeSec ?? 0,
+      tags: targetSongContext?.tags,
       title: result.metadata.title,
       artist: result.metadata.artist,
       bpm: result.metadata.bpm,
@@ -422,9 +431,50 @@ export function AiGeneratorPanel({
       difficulty,
       youtubeUrl: youtubeUrl.trim() || undefined,
       youtubeId: ytId,
-      thumbnailUrl: ytThumb || (ytId ? getYouTubeThumbnailUrl(ytId, 'hq') : undefined),
+      thumbnailUrl:
+        ytThumb ||
+        targetSongContext?.thumbnailUrl ||
+        (ytId ? getYouTubeThumbnailUrl(ytId, 'hq') : undefined),
       notes: adjustedNotes,
       source: (result.provider === 'gemini' ? 'ai' : 'dsp') as 'ai' | 'dsp',
+      audioBuffer: inputMode === 'audio' ? audioBuffer : null,
+    };
+  };
+
+  const buildStubDraftPayload = (): AiGeneratedChartPayload | null => {
+    if (!targetSongContext) return null;
+    const ytId =
+      youtubeId ||
+      (youtubeUrl ? extractYouTubeId(youtubeUrl) ?? undefined : undefined) ||
+      targetSongContext.youtubeId;
+    const parsedBpm = Number(manualBpm);
+    return {
+      draftId: resultDraftId,
+      targetSongId: targetSongContext.songId,
+      targetSong: targetSongContext.sourceSong,
+      levelRating: targetSongContext.levelRating,
+      startTimeSec: targetSongContext.startTimeSec ?? 0,
+      tags: targetSongContext.tags,
+      title: title.trim() || targetSongContext.songTitle,
+      artist: artist.trim() || targetSongContext.artist || 'Unknown Artist',
+      bpm:
+        Number.isFinite(parsedBpm) && parsedBpm >= 40 && parsedBpm <= 300
+          ? Math.round(parsedBpm)
+          : analysis?.estimatedBpm || targetSongContext.sourceSong?.bpm || 128,
+      durationSec: Math.max(
+        15,
+        Math.round(analysis?.durationSec || ytDurationSec || targetSongContext.sourceSong?.durationSec || 120)
+      ),
+      keyCount,
+      difficulty,
+      youtubeUrl: youtubeUrl.trim() || targetSongContext.youtubeUrl,
+      youtubeId: ytId,
+      thumbnailUrl:
+        ytThumb ||
+        targetSongContext.thumbnailUrl ||
+        (ytId ? getYouTubeThumbnailUrl(ytId, 'hq') : undefined),
+      notes: result ? adjustedNotes : [],
+      source: result ? (result.provider === 'gemini' ? 'ai' : 'dsp') : 'ai',
       audioBuffer: inputMode === 'audio' ? audioBuffer : null,
     };
   };
@@ -436,6 +486,44 @@ export function AiGeneratorPanel({
 
   return (
     <div className="space-y-5">
+      {/* Linked Existing Song Banner (when adding a new difficulty sheet via AI) */}
+      {targetSongContext && (
+        <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-[#34D399]/30 bg-[#34D399]/10 px-4 py-2.5 text-xs">
+          <div className="flex min-w-0 flex-wrap items-center gap-2 text-[#D1FAE5]">
+            <Layers className="h-4 w-4 shrink-0 text-[#34D399]" />
+            <span className="truncate">
+              기존 곡에 새 난이도 추가 중 · <strong>{targetSongContext.songTitle}</strong>
+            </span>
+            <span className="rounded bg-black/35 px-2 py-0.5 font-display text-[11px] font-bold text-white bv-tabular">
+              {DIFFICULTY_META[difficulty].label} Lv.{targetSongContext.levelRating} · {keyCount}K
+            </span>
+          </div>
+          <div className="flex shrink-0 items-center gap-1.5">
+            {onSaveDraft && (
+              <Button
+                size="sm"
+                variant="secondary"
+                icon={<Save className="h-3.5 w-3.5" />}
+                onClick={() => {
+                  const payload = buildPayload() ?? buildStubDraftPayload();
+                  if (payload) onSaveDraft(payload);
+                }}
+              >
+                임시 저장
+              </Button>
+            )}
+            <button
+              type="button"
+              onClick={clearTargetSongContext}
+              className="inline-flex items-center gap-1 rounded-lg border border-white/15 bg-black/30 px-2.5 py-1.5 text-[11px] font-semibold text-white/75 transition hover:border-white/30 hover:text-white"
+            >
+              <Unlink className="h-3 w-3" />
+              연결 해제
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Mode Switcher + Server Status */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="inline-flex self-start rounded-xl border border-white/10 bg-[#11151E] p-1">
@@ -984,6 +1072,19 @@ export function AiGeneratorPanel({
             >
               에디터에서 편집
             </Button>
+            {onSaveDraft && (
+              <Button
+                size="lg"
+                variant="secondary"
+                icon={<Save className="h-4 w-4" />}
+                onClick={() => {
+                  const payload = buildPayload();
+                  if (payload) onSaveDraft(payload);
+                }}
+              >
+                임시 저장
+              </Button>
+            )}
           </div>
         </div>
       )}

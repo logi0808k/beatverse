@@ -58,6 +58,7 @@ import {
   EDITOR_PLAYBACK_RATES,
   EDITOR_SNAP_DIVISORS,
   extractWaveformPeaks,
+  isLinkedNewDifficultyDraft,
   quantizeNotesToGrid,
   snapTimeMs,
 } from '../lib/studioEditor';
@@ -67,7 +68,10 @@ import { cn, formatTimeMs, generateCoverDataUrl, uid } from '../lib/utils';
 import type { ChartVersionItem } from '../types/database';
 import type { Chart, ChartNote, DifficultyKey, Visibility } from '../types/game';
 import { YouTubeBackground, type YouTubePlayerHandle } from '../components/game/YouTubeBackground';
-import { AiGeneratorPanel } from '../components/studio/AiGeneratorPanel';
+import {
+  AiGeneratorPanel,
+  type AiGeneratedChartPayload,
+} from '../components/studio/AiGeneratorPanel';
 import { EditorShortcutsModal } from '../components/studio/EditorShortcutsModal';
 import { JsonImportModal } from '../components/studio/JsonImportModal';
 import { PublishModal } from '../components/studio/PublishModal';
@@ -141,6 +145,9 @@ export function StudioPage({
     genProgress: aiGenProgress,
     hasUnreadResult: aiHasUnreadResult,
     hasUnreadError: aiHasUnreadError,
+    targetSongContext: aiTargetSongContext,
+    prepareForExistingSong: prepareAiForExistingSong,
+    clearTargetSongContext: clearAiTargetSongContext,
   } = useAiGeneration();
 
   const [tab, setTab] = useState<'manage' | 'ai' | 'editor' | 'drafts'>(
@@ -950,6 +957,67 @@ export function StudioPage({
     }
   };
 
+  const buildChartFromAiPayload = useCallback(
+    (payload: AiGeneratedChartPayload): Chart => {
+      const blank = createBlankChart();
+      const startSec = Math.max(0, Math.round(payload.startTimeSec ?? 0));
+      const endSec = Math.max(startSec + 10, startSec + Math.round(payload.durationSec));
+      const resolvedSongId = payload.targetSongId || blank.songId;
+      const resolvedCover =
+        payload.thumbnailUrl ||
+        payload.targetSong?.coverUrl ||
+        generateCoverDataUrl(payload.title, '#38BDF8', '#C084FC');
+      const defaultRating =
+        payload.difficulty === 'easy'
+          ? 4
+          : payload.difficulty === 'normal'
+            ? 8
+            : payload.difficulty === 'hard'
+              ? 14
+              : 18;
+
+      return {
+        ...blank,
+        id: payload.draftId || blank.id,
+        songId: resolvedSongId,
+        creatorId: user?.id ?? 'local-guest',
+        creatorName: profile.username,
+        title: payload.title,
+        bpm: payload.bpm,
+        startTimeSec: startSec,
+        endTimeSec: endSec,
+        keyCount: payload.keyCount,
+        difficulty: payload.difficulty,
+        levelRating: payload.levelRating ?? defaultRating,
+        source: payload.source,
+        youtubeUrl: payload.youtubeUrl,
+        youtubeId: payload.youtubeId,
+        thumbnailUrl: resolvedCover,
+        tags: payload.tags && payload.tags.length > 0 ? payload.tags : [payload.source, payload.difficulty],
+        notes: payload.notes,
+        noteCount: payload.notes.length,
+        song: payload.targetSong
+          ? {
+              ...payload.targetSong,
+              id: resolvedSongId,
+            }
+          : {
+              id: resolvedSongId,
+              title: payload.title,
+              artist: payload.artist,
+              coverUrl: resolvedCover,
+              youtubeUrl: payload.youtubeUrl,
+              youtubeId: payload.youtubeId,
+              durationSec: payload.durationSec,
+              bpm: payload.bpm,
+              tags: [payload.source, payload.difficulty],
+              createdAt: new Date().toISOString(),
+            },
+      };
+    },
+    [profile.username, user?.id]
+  );
+
   const handleSaveDraft = () => {
     const updated: Chart = {
       ...chart,
@@ -969,8 +1037,8 @@ export function StudioPage({
     setChart(updated);
     pushToast(
       'success',
-      '임시 저장 완료',
-      `${updated.title} (${updated.notes.length} 노트)`
+      isLinkedNewDifficultyDraft(updated) ? '임시 저장 완료 (기존 곡 새 난이도)' : '임시 저장 완료',
+      `${updated.title} · ${DIFFICULTY_META[updated.difficulty].label} ${updated.keyCount}K (${updated.notes.length} 노트)`
     );
   };
 
@@ -1053,8 +1121,16 @@ export function StudioPage({
         .filter(Boolean),
       noteCount: chart.notes.length,
     };
+    const prevDraftId = chart.id;
     const published = await publishChartToSupabase(prepared, user.id, meta.versionSummary);
     setChart(published);
+    // Clean up temporary draft once published to community so no stale duplicate remains
+    if (!UUID_RE.test(prevDraftId)) {
+      setDrafts(deleteDraftChart(prevDraftId));
+    }
+    if (aiTargetSongContext?.songId === published.songId) {
+      clearAiTargetSongContext();
+    }
     setManageRefreshSignal((n) => n + 1);
     pushToast(
       'success',
@@ -1381,9 +1457,18 @@ export function StudioPage({
             stopPreview();
             loadChartIntoEditor(newDiffDraft, null);
           }}
+          onOpenNewDifficultyInAi={(params) => {
+            stopPreview();
+            prepareAiForExistingSong(params);
+            setTab('ai');
+          }}
           onCreateNewSongInEditor={(newSongDraft) => {
             stopPreview();
             loadChartIntoEditor(newSongDraft, null);
+          }}
+          onDeleteDraft={(draftId) => {
+            setDrafts(deleteDraftChart(draftId));
+            pushToast('info', '임시 저장 시트를 삭제했습니다');
           }}
           onPlaytestChart={(targetChart) => {
             stopPreview();
@@ -1405,68 +1490,29 @@ export function StudioPage({
       {tab === 'ai' && (
         <AiGeneratorPanel
           onApplyToEditor={(payload) => {
-            const nextChart: Chart = {
-              ...createBlankChart(),
-              title: payload.title,
-              bpm: payload.bpm,
-              endTimeSec: Math.max(10, Math.round(payload.durationSec)),
-              keyCount: payload.keyCount,
-              difficulty: payload.difficulty,
-              source: payload.source,
-              youtubeUrl: payload.youtubeUrl,
-              youtubeId: payload.youtubeId,
-              thumbnailUrl:
-                payload.thumbnailUrl ||
-                generateCoverDataUrl(payload.title, '#38BDF8', '#C084FC'),
-              notes: payload.notes,
-              noteCount: payload.notes.length,
-              song: {
-                id: uid('song'),
-                title: payload.title,
-                artist: payload.artist,
-                coverUrl:
-                  payload.thumbnailUrl ||
-                  generateCoverDataUrl(payload.title, '#38BDF8', '#C084FC'),
-                youtubeUrl: payload.youtubeUrl,
-                youtubeId: payload.youtubeId,
-                durationSec: payload.durationSec,
-                bpm: payload.bpm,
-                tags: [payload.source, payload.difficulty],
-                createdAt: new Date().toISOString(),
-              },
-            };
+            const nextChart = buildChartFromAiPayload(payload);
             loadChartIntoEditor(nextChart, payload.audioBuffer ?? null);
-            pushToast('success', '생성된 채보를 에디터로 불러왔습니다');
+            pushToast(
+              'success',
+              isLinkedNewDifficultyDraft(nextChart)
+                ? '기존 곡의 새 난이도로 에디터에 불러왔습니다'
+                : '생성된 채보를 에디터로 불러왔습니다'
+            );
+          }}
+          onSaveDraft={(payload) => {
+            const draftChart = buildChartFromAiPayload(payload);
+            const nextList = saveDraftChart(draftChart);
+            setDrafts(nextList);
+            pushToast(
+              'success',
+              isLinkedNewDifficultyDraft(draftChart)
+                ? '임시 저장 완료 (기존 곡 새 난이도)'
+                : '임시 저장 완료',
+              `${draftChart.title} · ${DIFFICULTY_META[draftChart.difficulty].label} ${draftChart.keyCount}K (${draftChart.notes.length} 노트)`
+            );
           }}
           onTestPlay={(payload) => {
-            const tempChart: Chart = {
-              ...createBlankChart(),
-              title: payload.title,
-              bpm: payload.bpm,
-              endTimeSec: Math.max(10, Math.round(payload.durationSec)),
-              keyCount: payload.keyCount,
-              difficulty: payload.difficulty,
-              source: payload.source,
-              youtubeUrl: payload.youtubeUrl,
-              youtubeId: payload.youtubeId,
-              thumbnailUrl:
-                payload.thumbnailUrl ||
-                generateCoverDataUrl(payload.title, '#38BDF8', '#C084FC'),
-              notes: payload.notes,
-              noteCount: payload.notes.length,
-              song: {
-                id: uid('song'),
-                title: payload.title,
-                artist: payload.artist,
-                coverUrl: payload.thumbnailUrl || '',
-                youtubeUrl: payload.youtubeUrl,
-                youtubeId: payload.youtubeId,
-                durationSec: payload.durationSec,
-                bpm: payload.bpm,
-                tags: [],
-                createdAt: new Date().toISOString(),
-              },
-            };
+            const tempChart = buildChartFromAiPayload(payload);
             setHasTestPlayed(true);
             stopPreview();
             onTestPlay(tempChart, payload.audioBuffer);
@@ -1506,57 +1552,96 @@ export function StudioPage({
             </Card>
           ) : (
             <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-              {drafts.map((d) => (
-                <Card key={d.id} hoverable className="flex flex-col justify-between gap-3 p-4">
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <DifficultyBadge difficulty={d.difficulty} rating={d.levelRating} />
-                      <SourceBadge source={d.source} />
-                      <span className="font-display text-xs font-bold text-white/80">
-                        {d.keyCount}K
-                      </span>
+              {drafts.map((d) => {
+                const linked = isLinkedNewDifficultyDraft(d);
+                return (
+                  <Card key={d.id} hoverable className="flex flex-col justify-between gap-3 p-4">
+                    <div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <DifficultyBadge difficulty={d.difficulty} rating={d.levelRating} />
+                        <SourceBadge source={d.source} />
+                        <span className="font-display text-xs font-bold text-white/80">
+                          {d.keyCount}K
+                        </span>
+                        {linked && (
+                          <span className="rounded bg-[#34D399]/15 px-1.5 py-0.5 text-[10px] font-bold text-[#34D399]">
+                            기존 곡 연결
+                          </span>
+                        )}
+                      </div>
+                      <h3 className="mt-2 truncate text-base font-bold text-white">{d.title}</h3>
+                      <p className="text-xs text-white/60 bv-tabular">
+                        {d.bpm} BPM · 노트 {d.notes.length}개
+                        {linked && d.song?.title ? ` · ${d.song.title}` : ''}
+                      </p>
                     </div>
-                    <h3 className="mt-2 truncate text-base font-bold text-white">{d.title}</h3>
-                    <p className="text-xs text-white/60 bv-tabular">
-                      {d.bpm} BPM · 노트 {d.notes.length}개
-                    </p>
-                  </div>
-                  <div className="flex gap-2">
-                    <Button
-                      size="sm"
-                      className="flex-1"
-                      icon={<FolderOpen className="h-3.5 w-3.5" />}
-                      onClick={() => loadChartIntoEditor(d, null)}
-                    >
-                      열기
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      icon={<Copy className="h-3.5 w-3.5" />}
-                      onClick={() => {
-                        const dup = {
-                          ...structuredClone(d),
-                          id: uid('draft'),
-                          title: `${d.title} (복사본)`,
-                        };
-                        setDrafts(saveDraftChart(dup));
-                        pushToast('success', '맵을 복제했습니다');
-                      }}
-                    >
-                      복제
-                    </Button>
-                    <Button
-                      size="icon"
-                      variant="danger"
-                      aria-label="삭제"
-                      onClick={() => setDrafts(deleteDraftChart(d.id))}
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </Button>
-                  </div>
-                </Card>
-              ))}
+                    <div className="flex gap-1.5">
+                      <Button
+                        size="sm"
+                        className="flex-1"
+                        icon={<FolderOpen className="h-3.5 w-3.5" />}
+                        onClick={() => loadChartIntoEditor(d, null)}
+                      >
+                        열기
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        icon={<Cpu className="h-3.5 w-3.5" />}
+                        title="AI 자동 생성으로 채보 생성"
+                        onClick={() => {
+                          prepareAiForExistingSong({
+                            songId: d.songId,
+                            songTitle: d.song?.title || d.title,
+                            chartTitle: d.title,
+                            artist: d.song?.artist || profile.username || 'Unknown Artist',
+                            bpm: d.bpm,
+                            durationSec: Math.max(15, Math.round(d.endTimeSec - d.startTimeSec)),
+                            keyCount: d.keyCount,
+                            difficulty: d.difficulty,
+                            levelRating: d.levelRating,
+                            startTimeSec: d.startTimeSec,
+                            youtubeUrl: d.youtubeUrl,
+                            youtubeId: d.youtubeId,
+                            thumbnailUrl: d.thumbnailUrl,
+                            tags: d.tags,
+                            sourceSong: d.song,
+                            existingDraftId: d.id,
+                          });
+                          setTab('ai');
+                        }}
+                      >
+                        AI
+                      </Button>
+                      <Button
+                        size="icon"
+                        variant="secondary"
+                        aria-label="복제"
+                        title="복제"
+                        onClick={() => {
+                          const dup = {
+                            ...structuredClone(d),
+                            id: uid('draft'),
+                            title: `${d.title} (복사본)`,
+                          };
+                          setDrafts(saveDraftChart(dup));
+                          pushToast('success', '맵을 복제했습니다');
+                        }}
+                      >
+                        <Copy className="h-3.5 w-3.5" />
+                      </Button>
+                      <Button
+                        size="icon"
+                        variant="danger"
+                        aria-label="삭제"
+                        onClick={() => setDrafts(deleteDraftChart(d.id))}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </Button>
+                    </div>
+                  </Card>
+                );
+              })}
             </div>
           )}
         </div>
@@ -1589,6 +1674,40 @@ export function StudioPage({
                   </div>
                 )}
               </div>
+              {isAddingDifficultyToSong && (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  icon={<Cpu className="h-3.5 w-3.5" />}
+                  onClick={() => {
+                    stopPreview();
+                    prepareAiForExistingSong({
+                      songId: chart.songId,
+                      songTitle: chart.song?.title || chart.title,
+                      chartTitle: chart.title,
+                      artist: chart.song?.artist || profile.username || 'Unknown Artist',
+                      bpm: chart.bpm,
+                      durationSec: Math.max(15, Math.round(chart.endTimeSec - chart.startTimeSec)),
+                      keyCount: chart.keyCount,
+                      difficulty: chart.difficulty,
+                      levelRating: chart.levelRating,
+                      startTimeSec: chart.startTimeSec,
+                      youtubeUrl: chart.youtubeUrl,
+                      youtubeId: chart.youtubeId,
+                      thumbnailUrl: chart.thumbnailUrl,
+                      tags: tagsInput
+                        .split(',')
+                        .map((t) => t.trim())
+                        .filter(Boolean),
+                      sourceSong: chart.song,
+                      existingDraftId: chart.id,
+                    });
+                    setTab('ai');
+                  }}
+                >
+                  AI 자동 생성으로 채우기
+                </Button>
+              )}
             </div>
           )}
 

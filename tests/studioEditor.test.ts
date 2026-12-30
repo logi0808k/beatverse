@@ -3,6 +3,8 @@ import {
   buildPlaytestChartFromPosition,
   extractWaveformPeaks,
   groupChartsBySong,
+  isLinkedNewDifficultyDraft,
+  partitionDraftsForStudioGroups,
   prepareNewDifficultyDraft,
   quantizeNotesToGrid,
   snapTimeMs,
@@ -195,5 +197,46 @@ describe('studioEditor helpers (Rhythm Plus V2 Studio & Editor)', () => {
     expect(peaks[1]).toBeCloseTo(0.5, 2);
     expect(peaks[5]).toBeCloseTo(1, 2);
     expect(extractWaveformPeaks(null, 10)).toEqual([]);
+  });
+
+  it('identifies linked new-difficulty drafts and partitions them into their parent song groups', () => {
+    const published = makeSampleChart();
+    const groups = groupChartsBySong([published]);
+
+    const linkedHardDraft = prepareNewDifficultyDraft(published, {
+      title: 'Starlight Drive [HARD]',
+      difficulty: 'hard',
+      levelRating: 15,
+      keyCount: 4,
+      cloneNotesFrom: null,
+    });
+    const linkedEasyDraft = prepareNewDifficultyDraft(published, {
+      title: 'Starlight Drive [EASY]',
+      difficulty: 'easy',
+      levelRating: 4,
+      keyCount: 4,
+      cloneNotesFrom: null,
+    });
+    const standaloneDraft = makeSampleChart({
+      id: 'draft_standalone_1',
+      songId: 'song_local_1',
+      title: 'Brand New Song',
+    });
+
+    expect(isLinkedNewDifficultyDraft(published)).toBe(false);
+    expect(isLinkedNewDifficultyDraft(linkedHardDraft)).toBe(true);
+    expect(isLinkedNewDifficultyDraft(standaloneDraft)).toBe(false);
+
+    const partitioned = partitionDraftsForStudioGroups(groups, [
+      linkedHardDraft,
+      standaloneDraft,
+      linkedEasyDraft,
+    ]);
+
+    expect(partitioned.draftsBySongId[published.songId].map((d) => d.difficulty)).toEqual([
+      'easy',
+      'hard',
+    ]);
+    expect(partitioned.standaloneDrafts.map((d) => d.id)).toEqual(['draft_standalone_1']);
   });
 });

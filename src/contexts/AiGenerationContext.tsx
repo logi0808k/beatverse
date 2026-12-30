@@ -17,7 +17,8 @@ import type {
   AudioAnalysisSummary,
   BackendHealth,
 } from '../types/ai';
-import type { DifficultyKey, KeyCount } from '../types/game';
+import type { DifficultyKey, KeyCount, Song } from '../types/game';
+import { uid } from '../lib/utils';
 import { useToast } from './ToastContext';
 
 async function fileToBase64(file: File): Promise<string> {
@@ -38,9 +39,46 @@ export interface AiGenerationJobMeta {
   mode: 'youtube' | 'audio';
 }
 
+export interface AiTargetSongContext {
+  songId: string;
+  songTitle: string;
+  artist: string;
+  levelRating: number;
+  startTimeSec?: number;
+  thumbnailUrl?: string;
+  youtubeUrl?: string;
+  youtubeId?: string;
+  tags?: string[];
+  sourceSong?: Song;
+}
+
+export interface PrepareExistingSongAiParams {
+  songId: string;
+  songTitle: string;
+  chartTitle?: string;
+  artist: string;
+  bpm?: number;
+  durationSec?: number;
+  keyCount: KeyCount;
+  difficulty: DifficultyKey;
+  levelRating: number;
+  startTimeSec?: number;
+  youtubeUrl?: string;
+  youtubeId?: string;
+  thumbnailUrl?: string;
+  tags?: string[];
+  sourceSong?: Song;
+  existingDraftId?: string;
+}
+
 interface AiGenerationContextValue {
   inputMode: 'youtube' | 'audio';
   setInputMode: (mode: 'youtube' | 'audio') => void;
+
+  targetSongContext: AiTargetSongContext | null;
+  resultDraftId: string;
+  prepareForExistingSong: (params: PrepareExistingSongAiParams) => void;
+  clearTargetSongContext: () => void;
 
   health: BackendHealth | null;
   checkingHealth: boolean;
@@ -103,6 +141,8 @@ export function AiGenerationProvider({ children }: { children: ReactNode }) {
   const { pushToast } = useToast();
 
   const [inputMode, setInputMode] = useState<'youtube' | 'audio'>('youtube');
+  const [targetSongContext, setTargetSongContext] = useState<AiTargetSongContext | null>(null);
+  const [resultDraftId, setResultDraftId] = useState<string>(() => uid('draft'));
 
   const [health, setHealth] = useState<BackendHealth | null>(null);
   const [checkingHealth, setCheckingHealth] = useState(false);
@@ -186,6 +226,72 @@ export function AiGenerationProvider({ children }: { children: ReactNode }) {
   const dismissUnreadStatus = useCallback(() => {
     setHasUnreadResult(false);
     setHasUnreadError(false);
+  }, []);
+
+  const prepareForExistingSong = useCallback(
+    (params: PrepareExistingSongAiParams) => {
+      const resolvedYtId =
+        params.youtubeId || (params.youtubeUrl ? extractYouTubeId(params.youtubeUrl) : null);
+      const resolvedYtUrl =
+        params.youtubeUrl ||
+        (resolvedYtId ? `https://www.youtube.com/watch?v=${resolvedYtId}` : '');
+      const resolvedThumb =
+        params.thumbnailUrl ||
+        (resolvedYtId ? getYouTubeThumbnailUrl(resolvedYtId, 'hq') : undefined);
+
+      setTargetSongContext({
+        songId: params.songId,
+        songTitle: params.songTitle,
+        artist: params.artist,
+        levelRating: Math.max(1, Math.min(20, Math.round(params.levelRating || 8))),
+        startTimeSec: params.startTimeSec ?? 0,
+        thumbnailUrl: resolvedThumb,
+        youtubeUrl: resolvedYtUrl || undefined,
+        youtubeId: resolvedYtId ?? undefined,
+        tags: params.tags,
+        sourceSong: params.sourceSong,
+      });
+
+      setResultDraftId(params.existingDraftId || uid('draft'));
+      setInputMode(resolvedYtId ? 'youtube' : 'audio');
+      setTitle(params.chartTitle?.trim() || params.songTitle);
+      setArtist(params.artist || '');
+      setYoutubeUrl(resolvedYtUrl);
+      setYoutubeId(resolvedYtId ?? null);
+      setYtThumb(resolvedThumb);
+
+      if (params.durationSec && params.durationSec >= 15) {
+        ytDurationManualRef.current = true;
+        setYtDurationSec(Math.max(15, Math.min(600, Math.round(params.durationSec))));
+        setYtDurationDetected(true);
+      } else {
+        ytDurationManualRef.current = false;
+        setYtDurationDetected(false);
+      }
+
+      if (params.bpm && params.bpm >= 55 && params.bpm <= 240) {
+        setManualBpm(String(Math.round(params.bpm)));
+      } else {
+        setManualBpm('');
+      }
+
+      setKeyCount(params.keyCount);
+      setDifficulty(params.difficulty);
+
+      if (!generating) {
+        setResult(null);
+        setGenError(null);
+        setSyncOffsetMs(0);
+        setHasUnreadResult(false);
+        setHasUnreadError(false);
+      }
+    },
+    [generating]
+  );
+
+  const clearTargetSongContext = useCallback(() => {
+    setTargetSongContext(null);
+    setResultDraftId(uid('draft'));
   }, []);
 
   const setManualYoutubeDuration = useCallback((sec: number) => {
@@ -433,6 +539,7 @@ export function AiGenerationProvider({ children }: { children: ReactNode }) {
 
       setGenProgress(100);
       setResult(res);
+      setResultDraftId((prev) => (targetSongContext ? prev : uid('draft')));
       if (res.model) {
         setHealth((prev) => (prev ? { ...prev, geminiModel: res.model! } : prev));
       }
@@ -478,6 +585,7 @@ export function AiGenerationProvider({ children }: { children: ReactNode }) {
     pushToast,
     rightsConfirmed,
     stopProgressTimer,
+    targetSongContext,
     title,
     youtubeUrl,
     ytDurationDetected,
@@ -503,6 +611,7 @@ export function AiGenerationProvider({ children }: { children: ReactNode }) {
       difficulty,
       mode: 'audio',
     });
+    setResultDraftId((prev) => (targetSongContext ? prev : uid('draft')));
     setResult({
       provider: 'dsp',
       listeningMode: 'inline_audio_dsp',
@@ -538,13 +647,17 @@ export function AiGenerationProvider({ children }: { children: ReactNode }) {
       '로컬 DSP 자동 채보 완료 (베타)',
       `노트 ${notes.length}개 · 품질 점수 ${validation.score}점`
     );
-  }, [analysis, artist, difficulty, keyCount, pushToast, title]);
+  }, [analysis, artist, difficulty, keyCount, pushToast, targetSongContext, title]);
 
   return (
     <AiGenerationContext.Provider
       value={{
         inputMode,
         setInputMode,
+        targetSongContext,
+        resultDraftId,
+        prepareForExistingSong,
+        clearTargetSongContext,
         health,
         checkingHealth,
         refreshHealth,

@@ -1,6 +1,49 @@
 import type { Chart, ChartNote, DifficultyKey, KeyCount } from '../types/game';
 import { generateCoverDataUrl, uid } from './utils';
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export function isLinkedNewDifficultyDraft(chart: Pick<Chart, 'id' | 'songId'>): boolean {
+  return !UUID_RE.test(chart.id) && UUID_RE.test(chart.songId);
+}
+
+/**
+ * Splits saved local drafts into drafts attached to an existing published song group
+ * (`draft.songId === group.songId`) vs standalone drafts.
+ */
+export function partitionDraftsForStudioGroups(
+  groups: StudioSongGroup[],
+  drafts: Chart[]
+): {
+  draftsBySongId: Record<string, Chart[]>;
+  standaloneDrafts: Chart[];
+} {
+  const groupSongIds = new Set(groups.map((g) => g.songId));
+  const draftsBySongId: Record<string, Chart[]> = {};
+  const standaloneDrafts: Chart[] = [];
+
+  for (const d of drafts) {
+    if (d.songId && groupSongIds.has(d.songId) && !UUID_RE.test(d.id)) {
+      if (!draftsBySongId[d.songId]) draftsBySongId[d.songId] = [];
+      draftsBySongId[d.songId].push(d);
+    } else {
+      standaloneDrafts.push(d);
+    }
+  }
+
+  for (const songId of Object.keys(draftsBySongId)) {
+    draftsBySongId[songId].sort(
+      (a, b) =>
+        DIFFICULTY_SORT_ORDER[a.difficulty] - DIFFICULTY_SORT_ORDER[b.difficulty] ||
+        a.keyCount - b.keyCount ||
+        new Date(b.updatedAt || b.createdAt).getTime() -
+          new Date(a.updatedAt || a.createdAt).getTime()
+    );
+  }
+
+  return { draftsBySongId, standaloneDrafts };
+}
+
 export const DIFFICULTY_SORT_ORDER: Record<DifficultyKey, number> = {
   easy: 0,
   normal: 1,

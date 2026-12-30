@@ -30,6 +30,8 @@ import { useToast } from '../../contexts/ToastContext';
 import { DIFFICULTY_META, KEY_COUNT_OPTIONS } from '../../data/keyLayouts';
 import {
   groupChartsBySong,
+  isLinkedNewDifficultyDraft,
+  partitionDraftsForStudioGroups,
   prepareNewDifficultyDraft,
   type StudioSongGroup,
 } from '../../lib/studioEditor';
@@ -79,7 +81,9 @@ export function StudioManagePanel({
   refreshSignal = 0,
   onOpenInEditor,
   onOpenNewDifficultyInEditor,
+  onOpenNewDifficultyInAi,
   onCreateNewSongInEditor,
+  onDeleteDraft,
   onPlaytestChart,
   onOpenSongDetail,
   onSwitchToAi,
@@ -90,7 +94,26 @@ export function StudioManagePanel({
   refreshSignal?: number;
   onOpenInEditor: (chart: Chart) => void;
   onOpenNewDifficultyInEditor: (draftChart: Chart) => void;
+  onOpenNewDifficultyInAi: (params: {
+    songId: string;
+    songTitle: string;
+    chartTitle: string;
+    artist: string;
+    bpm: number;
+    durationSec: number;
+    keyCount: KeyCount;
+    difficulty: DifficultyKey;
+    levelRating: number;
+    startTimeSec?: number;
+    youtubeUrl?: string;
+    youtubeId?: string;
+    thumbnailUrl?: string;
+    tags?: string[];
+    sourceSong?: Chart['song'];
+    existingDraftId?: string;
+  }) => void;
   onCreateNewSongInEditor: (draftChart: Chart) => void;
+  onDeleteDraft?: (draftId: string) => void;
   onPlaytestChart: (chart: Chart) => void;
   onOpenSongDetail?: (chart: Chart) => void;
   onSwitchToAi: () => void;
@@ -121,13 +144,14 @@ export function StudioManagePanel({
   const [nsLevelRating, setNsLevelRating] = useState(8);
   const [nsLoadingYt, setNsLoadingYt] = useState(false);
 
-  // Modal 2: Add Difficulty / Clone Sheet Modal
+  // Modal 2: Add Difficulty / Clone Sheet / AI Auto-Gen Modal
   const [addDiffGroup, setAddDiffGroup] = useState<StudioSongGroup | null>(null);
   const [adTitle, setAdTitle] = useState('');
   const [adDifficulty, setAdDifficulty] = useState<DifficultyKey>('hard');
   const [adLevelRating, setAdLevelRating] = useState(12);
   const [adKeyCount, setAdKeyCount] = useState<KeyCount>(4);
-  const [adCloneSourceId, setAdCloneSourceId] = useState<string>('blank');
+  const [adStartMode, setAdStartMode] = useState<'ai' | 'blank' | 'clone'>('ai');
+  const [adCloneSourceId, setAdCloneSourceId] = useState<string>('');
   const [adSubmitting, setAdSubmitting] = useState(false);
 
   // Modal 3: Quick Edit Published Sheet Metadata
@@ -187,6 +211,10 @@ export function StudioManagePanel({
   }, [myCharts, query, visibilityFilter]);
 
   const songGroups = useMemo(() => groupChartsBySong(filteredCharts), [filteredCharts]);
+  const { draftsBySongId, standaloneDrafts } = useMemo(
+    () => partitionDraftsForStudioGroups(songGroups, drafts),
+    [drafts, songGroups]
+  );
 
   const totals = useMemo(() => {
     const uniqueSongs = new Set(myCharts.map((c) => c.songId || c.id)).size;
@@ -257,17 +285,47 @@ export function StudioManagePanel({
     );
     const refSheet = group.sheets.find((s) => s.id === cloneChartId) ?? group.sheets[0];
     setAdKeyCount(refSheet?.keyCount ?? 4);
-    setAdCloneSourceId(cloneChartId ?? 'blank');
+    setAdStartMode(cloneChartId ? 'clone' : 'ai');
+    setAdCloneSourceId(cloneChartId ?? group.sheets[0]?.id ?? '');
   };
 
   const handleConfirmAddDifficulty = async () => {
     if (!addDiffGroup || adSubmitting) return;
     const baseSheet = addDiffGroup.sheets[0];
     if (!baseSheet) return;
+
+    if (adStartMode === 'ai') {
+      const targetGroup = addDiffGroup;
+      setAddDiffGroup(null);
+      onOpenNewDifficultyInAi({
+        songId: targetGroup.songId,
+        songTitle: targetGroup.title,
+        chartTitle: adTitle.trim() || targetGroup.title,
+        artist: targetGroup.artist,
+        bpm: baseSheet.bpm,
+        durationSec: Math.max(15, Math.round(baseSheet.endTimeSec - baseSheet.startTimeSec)),
+        keyCount: adKeyCount,
+        difficulty: adDifficulty,
+        levelRating: adLevelRating,
+        startTimeSec: baseSheet.startTimeSec,
+        youtubeUrl: targetGroup.youtubeUrl,
+        youtubeId: targetGroup.youtubeId,
+        thumbnailUrl: targetGroup.coverUrl,
+        tags: baseSheet.tags,
+        sourceSong: baseSheet.song,
+      });
+      pushToast(
+        'info',
+        '기존 곡 정보로 자동 생성을 준비했습니다',
+        `${targetGroup.title} · ${DIFFICULTY_META[adDifficulty].label} ${adKeyCount}K`
+      );
+      return;
+    }
+
     setAdSubmitting(true);
     try {
       let cloneSource: Chart | null = null;
-      if (adCloneSourceId !== 'blank') {
+      if (adStartMode === 'clone' && adCloneSourceId) {
         cloneSource = await fetchChartWithNotes(adCloneSourceId);
       }
       const nextDraft = prepareNewDifficultyDraft(baseSheet, {
@@ -831,6 +889,102 @@ export function StudioManagePanel({
                       </div>
                     );
                   })}
+
+                  {/* Linked Unpublished New-Difficulty Drafts Saved Under This Song */}
+                  {(draftsBySongId[group.songId] ?? []).map((draft) => (
+                    <div
+                      key={draft.id}
+                      className="flex flex-col gap-3 bg-[#FBBF24]/[0.04] px-4 py-3.5 transition hover:bg-[#FBBF24]/[0.07] lg:flex-row lg:items-center lg:justify-between"
+                    >
+                      <div className="min-w-0 space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <DifficultyBadge
+                            difficulty={draft.difficulty}
+                            rating={draft.levelRating}
+                          />
+                          <span className="rounded-md border border-white/10 bg-black/40 px-2 py-0.5 font-display text-[11px] font-bold text-white/85">
+                            {draft.keyCount}K
+                          </span>
+                          <span className="rounded-md border border-[#FBBF24]/35 bg-[#FBBF24]/12 px-2 py-0.5 text-[10px] font-bold text-[#FDE68A]">
+                            임시 저장 · 미게시
+                          </span>
+                          <SourceBadge source={draft.source} />
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs">
+                          <span className="truncate font-semibold text-white/90">
+                            {draft.title}
+                          </span>
+                          <span className="text-white/45 bv-tabular">
+                            노트 {draft.notes.length}개 · 저장{' '}
+                            {new Date(draft.updatedAt || draft.createdAt).toLocaleString('ko-KR')}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          icon={<Edit3 className="h-3.5 w-3.5" />}
+                          onClick={() => onOpenInEditor(draft)}
+                        >
+                          이어서 편집
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          icon={<Cpu className="h-3.5 w-3.5" />}
+                          onClick={() =>
+                            onOpenNewDifficultyInAi({
+                              songId: group.songId,
+                              songTitle: group.title,
+                              chartTitle: draft.title,
+                              artist: group.artist,
+                              bpm: draft.bpm,
+                              durationSec: Math.max(
+                                15,
+                                Math.round(draft.endTimeSec - draft.startTimeSec)
+                              ),
+                              keyCount: draft.keyCount,
+                              difficulty: draft.difficulty,
+                              levelRating: draft.levelRating,
+                              startTimeSec: draft.startTimeSec,
+                              youtubeUrl: draft.youtubeUrl || group.youtubeUrl,
+                              youtubeId: draft.youtubeId || group.youtubeId,
+                              thumbnailUrl: draft.thumbnailUrl || group.coverUrl,
+                              tags: draft.tags,
+                              sourceSong: draft.song ?? group.sheets[0]?.song,
+                              existingDraftId: draft.id,
+                            })
+                          }
+                        >
+                          AI 자동 생성
+                        </Button>
+                        {draft.notes.length > 0 && (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            icon={<Play className="h-3.5 w-3.5" />}
+                            onClick={() => onPlaytestChart(draft)}
+                          >
+                            플레이
+                          </Button>
+                        )}
+                        {onDeleteDraft && (
+                          <button
+                            type="button"
+                            onClick={() => onDeleteDraft(draft.id)}
+                            title="임시 저장 삭제"
+                            aria-label="임시 저장 삭제"
+                            className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/10 bg-white/[0.03] text-white/55 transition hover:border-[#F43F5E]/40 hover:bg-[#F43F5E]/10 hover:text-[#FDA4AF]"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
                 </div>
               </div>
             );
@@ -838,38 +992,84 @@ export function StudioManagePanel({
         </div>
       )}
 
-      {/* Bridge to Local Drafts if user has unsaved/unpublished local drafts */}
-      {drafts.length > 0 && (
+      {/* Bridge to Standalone Local Drafts */}
+      {standaloneDrafts.length > 0 && (
         <div className="space-y-2.5 border-t border-white/[0.07] pt-5">
           <div className="flex items-center justify-between text-xs">
             <span className="font-bold text-white/75">
-              미게시 로컬 임시 저장 ({drafts.length})
+              미게시 로컬 임시 저장 ({standaloneDrafts.length})
             </span>
             <span className="text-[11px] text-white/40">브라우저 로컬 저장 · 게시 전</span>
           </div>
           <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
-            {drafts.slice(0, 6).map((d) => (
-              <button
-                key={d.id}
-                type="button"
-                onClick={() => onOpenInEditor(d)}
-                className="flex items-center justify-between gap-3 rounded-xl border border-white/[0.08] bg-[#11151E]/75 p-3 text-left transition hover:border-white/20 hover:bg-white/[0.04]"
-              >
-                <div className="min-w-0">
-                  <div className="flex items-center gap-1.5">
-                    <DifficultyBadge difficulty={d.difficulty} rating={d.levelRating} />
-                    <span className="font-display text-[10px] font-bold text-white/65">
-                      {d.keyCount}K
-                    </span>
-                  </div>
-                  <div className="mt-1 truncate text-xs font-bold text-white">{d.title}</div>
-                  <div className="text-[11px] text-white/45 bv-tabular">
-                    {d.bpm} BPM · 노트 {d.notes.length}개
+            {standaloneDrafts.slice(0, 6).map((d) => {
+              const linked = isLinkedNewDifficultyDraft(d);
+              return (
+                <div
+                  key={d.id}
+                  className="flex items-center justify-between gap-2.5 rounded-xl border border-white/[0.08] bg-[#11151E]/75 p-3 transition hover:border-white/20 hover:bg-white/[0.04]"
+                >
+                  <button
+                    type="button"
+                    onClick={() => onOpenInEditor(d)}
+                    className="min-w-0 flex-1 text-left"
+                  >
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <DifficultyBadge difficulty={d.difficulty} rating={d.levelRating} />
+                      <span className="font-display text-[10px] font-bold text-white/65">
+                        {d.keyCount}K
+                      </span>
+                      {linked && (
+                        <span className="rounded bg-[#34D399]/15 px-1.5 py-0.5 text-[9px] font-bold text-[#34D399]">
+                          기존 곡 연결
+                        </span>
+                      )}
+                    </div>
+                    <div className="mt-1 truncate text-xs font-bold text-white">{d.title}</div>
+                    <div className="text-[11px] text-white/45 bv-tabular">
+                      {d.bpm} BPM · 노트 {d.notes.length}개
+                    </div>
+                  </button>
+                  <div className="flex shrink-0 items-center gap-1">
+                    <button
+                      type="button"
+                      title="자동 생성으로 채우기"
+                      onClick={() =>
+                        onOpenNewDifficultyInAi({
+                          songId: d.songId,
+                          songTitle: d.song?.title || d.title,
+                          chartTitle: d.title,
+                          artist: d.song?.artist || profile.username || 'Unknown Artist',
+                          bpm: d.bpm,
+                          durationSec: Math.max(15, Math.round(d.endTimeSec - d.startTimeSec)),
+                          keyCount: d.keyCount,
+                          difficulty: d.difficulty,
+                          levelRating: d.levelRating,
+                          startTimeSec: d.startTimeSec,
+                          youtubeUrl: d.youtubeUrl,
+                          youtubeId: d.youtubeId,
+                          thumbnailUrl: d.thumbnailUrl,
+                          tags: d.tags,
+                          sourceSong: d.song,
+                          existingDraftId: d.id,
+                        })
+                      }
+                      className="flex h-7 w-7 items-center justify-center rounded-lg border border-white/10 bg-black/35 text-white/60 transition hover:border-white/25 hover:text-white"
+                    >
+                      <Cpu className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      title="에디터에서 편집"
+                      onClick={() => onOpenInEditor(d)}
+                      className="flex h-7 w-7 items-center justify-center rounded-lg border border-white/10 bg-black/35 text-white/60 transition hover:border-white/25 hover:text-white"
+                    >
+                      <Edit3 className="h-3.5 w-3.5" />
+                    </button>
                   </div>
                 </div>
-                <Edit3 className="h-3.5 w-3.5 shrink-0 text-white/40" />
-              </button>
-            ))}
+              );
+            })}
           </div>
         </div>
       )}
@@ -1113,21 +1313,67 @@ export function StudioManagePanel({
               </div>
             </div>
 
-            <div className="space-y-1.5">
-              <span className="text-white/60">시작 방식</span>
-              <select
-                value={adCloneSourceId}
-                onChange={(e) => setAdCloneSourceId(e.target.value)}
-                className="w-full rounded-xl border border-white/12 bg-black/50 px-3 py-2 text-xs text-white"
-              >
-                <option value="blank">빈 채보로 새로 시작</option>
-                {addDiffGroup.sheets.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    기존 시트 복제 — {DIFFICULTY_META[s.difficulty].label} Lv.{s.levelRating} (
-                    {s.keyCount}K · {s.noteCount} 노트)
-                  </option>
-                ))}
-              </select>
+            <div className="space-y-2">
+              <span className="text-white/60">제작 방식</span>
+              <div className="grid grid-cols-3 gap-2">
+                {(
+                  [
+                    {
+                      id: 'ai',
+                      label: 'AI 자동 생성',
+                      desc: '곡 정보 자동 연결',
+                      icon: Cpu,
+                    },
+                    {
+                      id: 'blank',
+                      label: '빈 채보',
+                      desc: '에디터에서 직접 제작',
+                      icon: Music2,
+                    },
+                    {
+                      id: 'clone',
+                      label: '기존 시트 복제',
+                      desc: '노트 복사 후 수정',
+                      icon: Copy,
+                    },
+                  ] as const
+                ).map((mode) => {
+                  const Icon = mode.icon;
+                  const active = adStartMode === mode.id;
+                  return (
+                    <button
+                      key={mode.id}
+                      type="button"
+                      onClick={() => setAdStartMode(mode.id)}
+                      className={cn(
+                        'flex flex-col items-start gap-1 rounded-xl border p-2.5 text-left transition',
+                        active
+                          ? 'border-white/30 bg-white/14 text-white'
+                          : 'border-white/10 bg-black/35 text-white/60 hover:border-white/20 hover:text-white'
+                      )}
+                    >
+                      <Icon className="h-3.5 w-3.5" />
+                      <span className="font-bold">{mode.label}</span>
+                      <span className="text-[10px] text-white/50">{mode.desc}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {adStartMode === 'clone' && (
+                <select
+                  value={adCloneSourceId}
+                  onChange={(e) => setAdCloneSourceId(e.target.value)}
+                  className="w-full rounded-xl border border-white/12 bg-black/50 px-3 py-2 text-xs text-white"
+                >
+                  {addDiffGroup.sheets.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      복제 대상 — {DIFFICULTY_META[s.difficulty].label} Lv.{s.levelRating} (
+                      {s.keyCount}K · {s.noteCount} 노트)
+                    </option>
+                  ))}
+                </select>
+              )}
             </div>
 
             <div className="flex justify-end gap-2 pt-2">
@@ -1137,9 +1383,10 @@ export function StudioManagePanel({
               <Button
                 variant="primary"
                 loading={adSubmitting}
+                icon={adStartMode === 'ai' ? <Cpu className="h-3.5 w-3.5" /> : undefined}
                 onClick={() => void handleConfirmAddDifficulty()}
               >
-                에디터에서 편집 시작
+                {adStartMode === 'ai' ? '자동 생성으로 이동' : '에디터에서 편집 시작'}
               </Button>
             </div>
           </div>
