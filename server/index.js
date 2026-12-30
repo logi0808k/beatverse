@@ -85,6 +85,9 @@ app.use(
   helmet({
     contentSecurityPolicy: false,
     crossOriginEmbedderPolicy: false,
+    crossOriginOpenerPolicy: false,
+    // Required by YouTube IFrame Player (prevents mobile Error 153 "동영상 플레이어 구성 오류")
+    referrerPolicy: { policy: 'strict-origin-when-cross-origin' },
   })
 );
 app.use(

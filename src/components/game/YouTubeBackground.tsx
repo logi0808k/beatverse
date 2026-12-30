@@ -12,6 +12,15 @@ export interface YouTubePlayerHandle {
   setVolume: (vol0to100: number) => void;
   setMuted: (muted: boolean) => void;
   setPlaybackRate: (rate: number) => void;
+  /**
+   * Synchronously called inside a user tap/click gesture on mobile browsers (iOS Safari / Android Chrome)
+   * to unlock YouTube playback before an async countdown or PvP match start.
+   */
+  primeForMobilePlayback: (sec?: number) => void;
+  /**
+   * Unmutes, applies volume, optionally seeks, and starts playback cleanly (cancels any active priming pause).
+   */
+  unmuteAndPlay: (sec?: number, vol0to100?: number) => void;
   isReady: () => boolean;
 }
 
@@ -24,11 +33,35 @@ interface YTPlayerInstance {
   getPlayerState: () => number;
   setVolume: (volume: number) => void;
   setPlaybackRate?: (suggestedRate: number) => void;
+  getIframe?: () => HTMLIFrameElement;
   mute?: () => void;
   unMute?: () => void;
   unloadModule?: (moduleName: string) => void;
   setOption?: (moduleName: string, option: string, value: unknown) => void;
   destroy: () => void;
+}
+
+/**
+ * Ensures the embedded YouTube iframe ALWAYS sends HTTP Referer (prevents Error 153
+ * "동영상 플레이어 구성 오류" on mobile Safari/Chrome/WebViews) and grants autoplay/inline playback.
+ */
+function hardenYouTubeIframeAttributes(
+  player: YTPlayerInstance | null,
+  container: HTMLDivElement | null
+) {
+  try {
+    const iframe = player?.getIframe?.() ?? container?.querySelector('iframe') ?? null;
+    if (!iframe) return;
+    iframe.setAttribute('referrerpolicy', 'strict-origin-when-cross-origin');
+    iframe.setAttribute(
+      'allow',
+      'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share; fullscreen'
+    );
+    iframe.setAttribute('playsinline', '1');
+    iframe.setAttribute('webkit-playsinline', '1');
+  } catch {
+    // ignore DOM restriction
+  }
 }
 
 function disableYouTubeCaptions(player: YTPlayerInstance | null) {
@@ -88,6 +121,8 @@ export const YouTubeBackground = forwardRef<
   const containerRef = useRef<HTMLDivElement | null>(null);
   const playerRef = useRef<YTPlayerInstance | null>(null);
   const readyRef = useRef(false);
+  const primingRef = useRef(false);
+  const primeTimerRef = useRef<number | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [retryKey, setRetryKey] = useState(0);
 
@@ -95,11 +130,21 @@ export const YouTubeBackground = forwardRef<
   const cbRef = useRef({ onReady, onStateChange, onError });
   cbRef.current = { onReady, onStateChange, onError };
 
+  const clearPrimeTimer = () => {
+    if (primeTimerRef.current !== null) {
+      window.clearTimeout(primeTimerRef.current);
+      primeTimerRef.current = null;
+    }
+    primingRef.current = false;
+  };
+
   useImperativeHandle(ref, () => ({
     play: () => {
+      clearPrimeTimer();
       if (readyRef.current && playerRef.current) playerRef.current.playVideo();
     },
     pause: () => {
+      clearPrimeTimer();
       if (readyRef.current && playerRef.current) playerRef.current.pauseVideo();
     },
     seekTo: (sec: number) => {
@@ -159,6 +204,51 @@ export const YouTubeBackground = forwardRef<
         }
       }
     },
+    primeForMobilePlayback: (sec?: number) => {
+      if (!readyRef.current || !playerRef.current) return;
+      clearPrimeTimer();
+      primingRef.current = true;
+      try {
+        playerRef.current.mute?.();
+        playerRef.current.setVolume(0);
+        if (typeof sec === 'number' && Number.isFinite(sec)) {
+          playerRef.current.seekTo(Math.max(0, sec), true);
+        }
+        playerRef.current.playVideo();
+      } catch {
+        primingRef.current = false;
+        return;
+      }
+      primeTimerRef.current = window.setTimeout(() => {
+        primeTimerRef.current = null;
+        if (!primingRef.current) return;
+        try {
+          playerRef.current?.pauseVideo();
+          if (typeof sec === 'number' && Number.isFinite(sec)) {
+            playerRef.current?.seekTo(Math.max(0, sec), true);
+          }
+        } catch {
+          // ignore
+        }
+        primingRef.current = false;
+      }, 220);
+    },
+    unmuteAndPlay: (sec?: number, vol0to100?: number) => {
+      if (!readyRef.current || !playerRef.current) return;
+      clearPrimeTimer();
+      try {
+        playerRef.current.unMute?.();
+        if (typeof vol0to100 === 'number' && Number.isFinite(vol0to100)) {
+          playerRef.current.setVolume(Math.max(0, Math.min(100, Math.round(vol0to100))));
+        }
+        if (typeof sec === 'number' && Number.isFinite(sec)) {
+          playerRef.current.seekTo(Math.max(0, sec), true);
+        }
+        playerRef.current.playVideo();
+      } catch {
+        // ignore
+      }
+    },
     isReady: () => readyRef.current,
   }));
 
@@ -185,12 +275,18 @@ export const YouTubeBackground = forwardRef<
           };
         }).YT;
 
+        const safeOrigin =
+          typeof window !== 'undefined' && window.location.origin.startsWith('http')
+            ? window.location.origin
+            : undefined;
+
         playerRef.current = new YT.Player(target, {
           width: '100%',
           height: '100%',
           videoId,
           playerVars: {
             autoplay: 0,
+            enablejsapi: 1,
             controls: 0, // Official YouTube param: hides pause/resume title chrome while keeping YouTube branding visible
             cc_load_policy: 0, // Disable closed captions during gameplay
             iv_load_policy: 3, // Disable annotations
@@ -200,12 +296,13 @@ export const YouTubeBackground = forwardRef<
             playsinline: 1,
             start: Math.max(0, Math.floor(startSec)),
             ...(endSec && endSec > startSec ? { end: Math.ceil(endSec) } : {}),
-            origin: window.location.origin,
+            ...(safeOrigin ? { origin: safeOrigin, widget_referrer: safeOrigin } : {}),
           },
           events: {
             onReady: () => {
               if (!active) return;
               readyRef.current = true;
+              hardenYouTubeIframeAttributes(playerRef.current, containerRef.current);
               if (muted) {
                 playerRef.current?.mute?.();
                 playerRef.current?.setVolume(0);
@@ -218,10 +315,13 @@ export const YouTubeBackground = forwardRef<
             },
             onApiChange: () => {
               if (!active) return;
+              hardenYouTubeIframeAttributes(playerRef.current, containerRef.current);
               disableYouTubeCaptions(playerRef.current);
             },
             onStateChange: (ev: { data: number }) => {
               if (!active) return;
+              // Suppress transient state transitions during silent mobile autoplay priming
+              if (primingRef.current) return;
               if (ev.data === 1) {
                 disableYouTubeCaptions(playerRef.current);
               }
@@ -231,18 +331,23 @@ export const YouTubeBackground = forwardRef<
               if (!active) return;
               const code = ev.data;
               const msg =
-                code === 101 || code === 150
-                  ? '이 YouTube 영상은 업로더 설정으로 외부 임베드 재생이 차단되어 있습니다.'
-                  : code === 100
-                    ? 'YouTube 영상을 찾을 수 없거나 비공개 상태입니다.'
-                    : code === 5
-                      ? '브라우저 HTML5 플레이어에서 이 영상을 재생할 수 없습니다.'
-                      : `YouTube 영상 로드 오류 (코드: ${code})`;
+                code === 153
+                  ? 'YouTube 플레이어 구성 오류(153)가 감지되었습니다. 인앱 브라우저인 경우 Safari 또는 Chrome으로 열어주세요.'
+                  : code === 101 || code === 150
+                    ? '이 YouTube 영상은 업로더 설정으로 외부 임베드 재생이 차단되어 있습니다.'
+                    : code === 100
+                      ? 'YouTube 영상을 찾을 수 없거나 비공개 상태입니다.'
+                      : code === 5
+                        ? '브라우저 HTML5 플레이어에서 이 영상을 재생할 수 없습니다.'
+                        : `YouTube 영상 로드 오류 (코드: ${code})`;
               setErrorMsg(msg);
               cbRef.current.onError?.(msg);
             },
           },
         });
+
+        // Apply strict-origin-when-cross-origin & autoplay allow attributes immediately before YouTube loads
+        hardenYouTubeIframeAttributes(playerRef.current, containerRef.current);
       })
       .catch((err) => {
         if (!active) return;
@@ -254,6 +359,7 @@ export const YouTubeBackground = forwardRef<
     return () => {
       active = false;
       readyRef.current = false;
+      clearPrimeTimer();
       try {
         playerRef.current?.destroy();
       } catch {
@@ -302,7 +408,7 @@ export const YouTubeBackground = forwardRef<
       />
 
       {errorMsg && (
-        <div className="pointer-events-auto absolute left-4 top-20 z-30 flex max-w-md items-start gap-2.5 rounded-xl border border-[#FF4F7D]/45 bg-[#151521]/95 p-3 text-xs text-[#FF88A8] shadow-xl">
+        <div className="pointer-events-auto absolute inset-x-3 top-16 z-30 flex items-start gap-2.5 rounded-xl border border-[#FF4F7D]/45 bg-[#151521]/95 p-3 text-xs text-[#FF88A8] shadow-xl sm:inset-x-auto sm:left-4 sm:top-20 sm:max-w-md">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
           <div className="flex-1 space-y-2">
             <p>{errorMsg}</p>

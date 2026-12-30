@@ -37,6 +37,51 @@ interface ErrorTick {
   at: number;
 }
 
+export interface LaneGeometry {
+  boardX: number;
+  boardWidth: number;
+  laneWidth: number;
+  keyCount: number;
+  canvasWidth: number;
+  canvasHeight: number;
+}
+
+export function computeHighwayGeometry(
+  canvasWidth: number,
+  canvasHeight: number,
+  keyCount: number
+): LaneGeometry {
+  const safeKeys = Math.max(1, keyCount);
+  const widthRatio = canvasWidth < 640 ? 0.98 : 0.94;
+  const maxPerLane = safeKeys >= 7 ? 74 : 92;
+  const boardWidth = Math.min(canvasWidth * widthRatio, safeKeys * maxPerLane);
+  const laneWidth = boardWidth / safeKeys;
+  const boardX = (canvasWidth - boardWidth) / 2;
+  return {
+    boardX,
+    boardWidth,
+    laneWidth,
+    keyCount: safeKeys,
+    canvasWidth,
+    canvasHeight,
+  };
+}
+
+export function resolveLaneIndexFromX(
+  localX: number,
+  geom: Pick<LaneGeometry, 'boardX' | 'boardWidth' | 'laneWidth' | 'keyCount'>
+): number {
+  const edgePad = Math.min(48, geom.laneWidth * 0.45);
+  if (localX < geom.boardX - edgePad || localX > geom.boardX + geom.boardWidth + edgePad) {
+    return -1;
+  }
+  const clamped = Math.max(geom.boardX, Math.min(geom.boardX + geom.boardWidth - 0.01, localX));
+  return Math.max(
+    0,
+    Math.min(geom.keyCount - 1, Math.floor((clamped - geom.boardX) / geom.laneWidth))
+  );
+}
+
 /**
  * Decoupled high-precision Canvas 2D rhythm engine.
  * Runs completely outside React's render cycle via requestAnimationFrame.
@@ -224,6 +269,16 @@ export class RhythmEngine {
     if (this.disposed) return;
     this.resize();
     this.render(performance.now());
+  }
+
+  getLaneGeometry(): LaneGeometry {
+    return computeHighwayGeometry(this.width, this.height, this.cfg.chart.keyCount);
+  }
+
+  getLaneFromClientX(clientX: number): number {
+    const rect = this.canvas.getBoundingClientRect();
+    const localX = clientX - rect.left;
+    return resolveLaneIndexFromX(localX, this.getLaneGeometry());
   }
 
   triggerPointerLane(lane: number, down: boolean) {
@@ -678,10 +733,12 @@ export class RhythmEngine {
     const H = this.height;
     ctx.clearRect(0, 0, W, H);
 
-    const keyCount = this.cfg.chart.keyCount;
-    const laneMaxW = Math.min(W * 0.94, keyCount * (keyCount >= 7 ? 74 : 92));
-    const laneW = laneMaxW / keyCount;
-    const boardX = (W - laneMaxW) / 2;
+    const {
+      keyCount,
+      boardWidth: laneMaxW,
+      laneWidth: laneW,
+      boardX,
+    } = this.getLaneGeometry();
 
     const isUp = this.cfg.scrollDirection === 'up';
     const judgeY = isUp ? H * (1 - this.cfg.judgeLinePos) : H * this.cfg.judgeLinePos;

@@ -49,7 +49,7 @@ import { useSettings } from '../contexts/SettingsContext';
 import { useToast } from '../contexts/ToastContext';
 import { DIFFICULTY_META, KEY_COUNT_OPTIONS } from '../data/keyLayouts';
 import { analyzeAudioFile } from '../lib/audioAnalyzer';
-import { BeatverseAudioEngine, sharedAudioEngine } from '../lib/audioSynth';
+import { BeatverseAudioEngine, sharedAudioEngine, unlockGlobalMobileAudio } from '../lib/audioSynth';
 import { validateAndRepairChart } from '../lib/chartValidator';
 import { deleteDraftChart, loadDraftCharts, saveDraftChart } from '../lib/localStore';
 import { SPRING_CHEWY, SPRING_SNAPPY } from '../lib/motion';
@@ -521,6 +521,7 @@ export function StudioPage({
       setPlayheadMs(anchorMs);
       playheadMsRef.current = anchorMs;
 
+      unlockGlobalMobileAudio();
       const eng = audioEngineRef.current ?? new BeatverseAudioEngine();
       audioEngineRef.current = eng;
       eng.setVolumes(settings.musicVolume, settings.sfxVolume);
@@ -534,11 +535,17 @@ export function StudioPage({
       if (useAudioBuf && customBuffer) {
         eng.startAudioBuffer(customBuffer, curChart.startTimeSec + anchorMs / 1000, rate);
       } else if (useYoutube && ytPlayerRef.current) {
-        ytPlayerRef.current.setVolume(settings.musicVolume * 100);
-        ytPlayerRef.current.setMuted(settings.musicVolume === 0);
         ytPlayerRef.current.setPlaybackRate(rate);
-        ytPlayerRef.current.seekTo(curChart.startTimeSec + anchorMs / 1000);
-        ytPlayerRef.current.play();
+        if (settings.musicVolume === 0) {
+          ytPlayerRef.current.setMuted(true);
+          ytPlayerRef.current.seekTo(curChart.startTimeSec + anchorMs / 1000);
+          ytPlayerRef.current.play();
+        } else {
+          ytPlayerRef.current.unmuteAndPlay(
+            curChart.startTimeSec + anchorMs / 1000,
+            settings.musicVolume * 100
+          );
+        }
       } else if (useSynth && curChart.song?.synthSpec) {
         eng.startSynth(curChart.song.synthSpec, curChart.startTimeSec + anchorMs / 1000, rate);
       }
@@ -1185,15 +1192,15 @@ export function StudioPage({
       {/* ===================================================================== */}
       <div className="bv-glass flex flex-col gap-3 rounded-2xl px-4 py-3 lg:flex-row lg:items-center lg:justify-between">
         {/* Left: Mode Switcher Capsule (Manage -> AI -> Editor -> Drafts) */}
-        <div className="flex flex-wrap items-center gap-2.5">
-          <div className="flex items-center gap-2 pr-1">
+        <div className="flex min-w-0 flex-wrap items-center gap-2 sm:gap-2.5">
+          <div className="flex shrink-0 items-center gap-2 pr-1">
             <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-white/[0.06] text-white/80">
               <Wrench className="h-4 w-4" />
             </div>
             <span className="text-sm font-extrabold tracking-tight text-white">스튜디오</span>
           </div>
 
-          <div className="inline-flex flex-wrap items-center gap-1 rounded-full border border-white/10 bg-black/40 p-1">
+          <div className="no-scrollbar flex max-w-full items-center gap-1 overflow-x-auto rounded-full border border-white/10 bg-black/40 p-1">
             {(
               [
                 { id: 'manage', label: '내 작품', icon: Layers },
@@ -1214,7 +1221,7 @@ export function StudioPage({
                     setTab(t.id);
                   }}
                   className={cn(
-                    'relative flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold transition',
+                    'relative flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3 py-1.5 text-xs font-semibold transition sm:px-3.5',
                     active ? 'text-white' : 'text-white/55 hover:text-white'
                   )}
                 >

@@ -11,6 +11,100 @@ function midiToFreq(midi: number): number {
   return 440 * Math.pow(2, (midi - 69) / 12);
 }
 
+// ============================================================================
+// Global Shared Mobile-Safe AudioContext Manager
+// ============================================================================
+// On iOS Safari and Android Chrome, creating a fresh AudioContext per song or
+// starting one inside setInterval / WebSocket callbacks leaves it permanently
+// 'suspended' (silent!). Sharing a single AudioContext unlocked on the very
+// first user gesture guarantees sound across Solo, Studio, and PvP matches.
+let sharedAudioCtx: AudioContext | null = null;
+let sharedNoiseBuffer: AudioBuffer | null = null;
+let globalUnlockListenersInstalled = false;
+
+export function getSharedAudioContext(): AudioContext {
+  if (!sharedAudioCtx || sharedAudioCtx.state === 'closed') {
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    sharedAudioCtx = new AudioCtx({ latencyHint: 'interactive' });
+    sharedNoiseBuffer = null;
+  }
+  return sharedAudioCtx;
+}
+
+function getSharedNoiseBuffer(ctx: AudioContext): AudioBuffer {
+  if (!sharedNoiseBuffer || sharedNoiseBuffer.sampleRate !== ctx.sampleRate) {
+    const sr = ctx.sampleRate;
+    const buf = ctx.createBuffer(1, Math.max(1, Math.floor(sr * 0.5)), sr);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < data.length; i++) {
+      data[i] = Math.random() * 2 - 1;
+    }
+    sharedNoiseBuffer = buf;
+  }
+  return sharedNoiseBuffer;
+}
+
+export function isGlobalAudioUnlocked(): boolean {
+  return Boolean(sharedAudioCtx && sharedAudioCtx.state === 'running');
+}
+
+/**
+ * Synchronously unlocks / resumes Web Audio inside a user gesture (tap / click / keydown).
+ * Plays a 1-sample silent buffer which is required to wake iOS Safari WebKit audio output.
+ */
+export function unlockGlobalMobileAudio(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    const ctx = getSharedAudioContext();
+    if (ctx.state === 'suspended') {
+      ctx.resume().catch(() => {});
+    }
+    // 1-sample silent impulse ensures iOS Safari & Chrome Mobile hardware audio path opens
+    const silent = ctx.createBuffer(1, 1, 22050);
+    const src = ctx.createBufferSource();
+    src.buffer = silent;
+    src.connect(ctx.destination);
+    src.start(0);
+    return ctx.state === 'running';
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Installs lightweight passive gesture hooks so the very first tap anywhere in the app
+ * unlocks the shared AudioContext (critical for PvP auto-start and mobile browsers).
+ */
+export function installGlobalAudioUnlockListeners(): void {
+  if (typeof window === 'undefined' || globalUnlockListenersInstalled) return;
+  globalUnlockListenersInstalled = true;
+
+  const onGesture = () => {
+    unlockGlobalMobileAudio();
+    if (sharedAudioCtx?.state === 'running') {
+      window.removeEventListener('touchstart', onGesture, true);
+      window.removeEventListener('touchend', onGesture, true);
+      window.removeEventListener('pointerdown', onGesture, true);
+      window.removeEventListener('mousedown', onGesture, true);
+      window.removeEventListener('keydown', onGesture, true);
+    }
+  };
+
+  window.addEventListener('touchstart', onGesture, { capture: true, passive: true });
+  window.addEventListener('touchend', onGesture, { capture: true, passive: true });
+  window.addEventListener('pointerdown', onGesture, { capture: true, passive: true });
+  window.addEventListener('mousedown', onGesture, { capture: true, passive: true });
+  window.addEventListener('keydown', onGesture, { capture: true, passive: true });
+
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && sharedAudioCtx && sharedAudioCtx.state === 'suspended') {
+      sharedAudioCtx.resume().catch(() => {});
+    }
+  });
+}
+
 /**
  * High-precision Web Audio API engine that handles:
  * - Procedural multi-track electronic music synthesis for built-in songs (sample-accurate scheduling!)
@@ -38,32 +132,28 @@ export class BeatverseAudioEngine {
   private nextStepIdx = 0;
 
   ensureContext(): AudioContext {
-    if (!this.ctx) {
-      const AudioCtx =
-        window.AudioContext ||
-        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-      this.ctx = new AudioCtx({ latencyHint: 'interactive' });
+    const shared = getSharedAudioContext();
+    if (this.ctx !== shared || !this.musicGain || !this.sfxGain) {
+      this.ctx = shared;
 
-      this.musicGain = this.ctx.createGain();
+      this.musicGain = shared.createGain();
       this.musicGain.gain.value = this.musicVolume;
-      this.musicGain.connect(this.ctx.destination);
+      this.musicGain.connect(shared.destination);
 
-      this.sfxGain = this.ctx.createGain();
+      this.sfxGain = shared.createGain();
       this.sfxGain.gain.value = this.sfxVolume;
-      this.sfxGain.connect(this.ctx.destination);
+      this.sfxGain.connect(shared.destination);
 
-      // Create short reusable white noise buffer for snares/hats
-      const sr = this.ctx.sampleRate;
-      this.noiseBuffer = this.ctx.createBuffer(1, sr * 0.5, sr);
-      const data = this.noiseBuffer.getChannelData(0);
-      for (let i = 0; i < data.length; i++) {
-        data[i] = Math.random() * 2 - 1;
-      }
+      this.noiseBuffer = getSharedNoiseBuffer(shared);
     }
     if (this.ctx.state === 'suspended') {
       this.ctx.resume().catch(() => {});
     }
     return this.ctx;
+  }
+
+  getContextState(): AudioContextState | 'uninitialized' {
+    return this.ctx?.state ?? sharedAudioCtx?.state ?? 'uninitialized';
   }
 
   setVolumes(musicVol: number, sfxVol: number) {
@@ -489,10 +579,20 @@ export class BeatverseAudioEngine {
 
   dispose() {
     this.stop();
-    if (this.ctx) {
-      this.ctx.close().catch(() => {});
-      this.ctx = null;
+    // Disconnect only this engine's gain nodes; NEVER close the shared mobile-unlocked AudioContext!
+    try {
+      this.musicGain?.disconnect();
+    } catch {
+      // ignore
     }
+    try {
+      this.sfxGain?.disconnect();
+    } catch {
+      // ignore
+    }
+    this.musicGain = null;
+    this.sfxGain = null;
+    this.ctx = null;
   }
 }
 

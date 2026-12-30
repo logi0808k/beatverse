@@ -219,7 +219,7 @@ export function AppShell({
 
       {/* Sleek Translucent Game Launcher Top Bar (Rhythm Plus V2 x DJMAX V) */}
       <header className="sticky top-0 z-40 border-b border-white/[0.07] bg-[#080B13]/72 backdrop-blur-2xl">
-        <div className="mx-auto flex h-16 max-w-[1440px] items-center justify-between gap-3 px-4 sm:px-6">
+        <div className="mx-auto flex h-14 max-w-[1440px] items-center justify-between gap-2 px-3 sm:px-6 md:h-16 md:gap-3">
           {/* Left: Brand Logo + 5 Primary Launcher Hubs */}
           <div className="flex items-center gap-4 lg:gap-7">
             <motion.button
@@ -397,7 +397,7 @@ export function AppShell({
                   animate={{ opacity: 1, y: 0, scale: 1 }}
                   exit={{ opacity: 0, y: 6, scale: 0.95 }}
                   transition={SPRING_CHEWY}
-                  className="absolute right-14 top-12 z-50 w-64 space-y-3 rounded-2xl border border-white/18 bg-[#0E1526] p-4 text-xs shadow-[0_24px_60px_rgba(0,0,0,0.9)]"
+                  className="absolute right-0 top-12 z-50 w-[min(16rem,calc(100vw-1.5rem))] space-y-3 rounded-2xl border border-white/18 bg-[#0E1526] p-4 text-xs shadow-[0_24px_60px_rgba(0,0,0,0.9)] sm:right-14"
                 >
                   <div className="flex items-center justify-between font-bold text-white">
                     <span>사운드 믹서</span>

@@ -145,7 +145,7 @@ export function ResultView({
 
   return (
     <div
-      className="fixed inset-0 z-50 overflow-y-auto px-4 py-8 backdrop-blur-xl"
+      className="fixed inset-0 z-50 h-[100dvh] overflow-y-auto px-3 py-5 pb-[max(2rem,env(safe-area-inset-bottom))] backdrop-blur-xl sm:px-4 sm:py-8"
       style={{
         background: isStageOut
           ? 'radial-gradient(ellipse at top, rgba(255, 24, 68, 0.24) 0%, rgba(11, 11, 18, 0.97) 58%)'

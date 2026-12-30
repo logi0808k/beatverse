@@ -886,7 +886,7 @@ export function TimelineCanvas({
       <div
         ref={scrollRef}
         onScroll={() => setScrollTick((t) => (t + 1) % 10000)}
-        className="relative h-[470px] flex-1 overflow-auto rounded-2xl border border-white/[0.08] bg-[#06080E] shadow-inner 2xl:h-[560px]"
+        className="relative h-[360px] flex-1 overflow-auto rounded-2xl border border-white/[0.08] bg-[#06080E] shadow-inner sm:h-[470px] 2xl:h-[560px]"
       >
         <div className="flex min-w-full justify-center">
           <canvas

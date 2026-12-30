@@ -28,7 +28,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { useSettings } from '../contexts/SettingsContext';
 import { useToast } from '../contexts/ToastContext';
 import { KEY_COUNT_OPTIONS } from '../data/keyLayouts';
-import { sharedAudioEngine } from '../lib/audioSynth';
+import { sharedAudioEngine, unlockGlobalMobileAudio } from '../lib/audioSynth';
 import {
   AI_RIVAL_PRESETS,
   DJ_TITLES,
@@ -283,6 +283,7 @@ export function PvpPage({
       : nickname.trim() || profile.username || 'Player';
 
   const handleStartLadderQueue = () => {
+    unlockGlobalMobileAudio();
     sharedAudioEngine.playClickSfx(true);
     onJoinQueue({
       username: effectiveName,
@@ -296,6 +297,7 @@ export function PvpPage({
   };
 
   const handleInstantAiLadder = (botTier: AiRivalTierKey) => {
+    unlockGlobalMobileAudio();
     sharedAudioEngine.playMatchFoundSfx();
     const chosenKey: KeyCount = preferredKeys === 'all' ? 4 : preferredKeys;
     onQueueVsAi({
@@ -316,6 +318,7 @@ export function PvpPage({
     const chosen = pvpEligibleCharts.find((c) => c.id === selectedChartId) ?? defaultChart;
     if (!chosen) return;
     setCreatingRoom(true);
+    unlockGlobalMobileAudio();
     sharedAudioEngine.playClickSfx(true);
     try {
       const summary = await buildSummaryWithNotes(chosen);
@@ -338,6 +341,7 @@ export function PvpPage({
 
   const handleJoinByCode = (e: FormEvent) => {
     e.preventDefault();
+    unlockGlobalMobileAudio();
     const clean = joinCode.trim().toUpperCase();
     if (clean.length < 4) {
       pushToast('warning', '초대 코드를 입력해 주세요', '6자리 방 코드를 입력하면 즉시 입장합니다.');
@@ -707,6 +711,7 @@ export function PvpPage({
                     variant={me?.ready ? 'secondary' : 'play'}
                     icon={<CheckCircle2 className="h-4 w-4" />}
                     onClick={() => {
+                      unlockGlobalMobileAudio();
                       sharedAudioEngine.playClickSfx(!me?.ready);
                       onToggleReady();
                     }}
@@ -720,6 +725,7 @@ export function PvpPage({
                       variant="play"
                       icon={<Bot className="h-4 w-4" />}
                       onClick={() => {
+                        unlockGlobalMobileAudio();
                         sharedAudioEngine.playMatchFoundSfx();
                         onStartMatch({ autoAddBot: true, botTier: selectedBotTier });
                       }}
@@ -747,6 +753,7 @@ export function PvpPage({
                     variant={challengersReady ? 'play' : 'secondary'}
                     icon={<Play className="h-4 w-4 fill-current" />}
                     onClick={() => {
+                      unlockGlobalMobileAudio();
                       if (!challengersReady) {
                         pushToast(
                           'warning',
@@ -945,7 +952,7 @@ export function PvpPage({
           </div>
 
           {/* Arena Mode Tabs */}
-          <div className="mt-5 inline-flex flex-wrap gap-1.5 self-start rounded-xl border border-white/10 bg-black/35 p-1">
+          <div className="no-scrollbar mt-4 flex max-w-full items-center gap-1.5 overflow-x-auto rounded-xl border border-white/10 bg-black/35 p-1 sm:mt-5 sm:inline-flex sm:self-start">
             {(
               [
                 { id: 'ladder', label: '래더 매치', icon: Radar },
@@ -963,7 +970,7 @@ export function PvpPage({
                     sharedAudioEngine.playClickSfx(false);
                     setArenaTab(t.id);
                   }}
-                  className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold transition ${
+                  className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-3.5 py-2 text-xs font-semibold transition sm:gap-2 sm:px-4 ${
                     active
                       ? 'bg-white text-[#090B10]'
                       : 'text-white/60 hover:text-white'

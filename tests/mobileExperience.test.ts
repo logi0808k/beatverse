@@ -1,0 +1,58 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { computeHighwayGeometry, resolveLaneIndexFromX } from '../src/engine/RhythmEngine';
+
+const ROOT = path.resolve(__dirname, '..');
+
+describe('mobile YouTube Error 153 & multi-touch optimizations', () => {
+  it('sets strict-origin-when-cross-origin referrer policy in server Helmet and index.html', () => {
+    const serverSrc = fs.readFileSync(path.join(ROOT, 'server/index.js'), 'utf8');
+    const htmlSrc = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+    const ytBgSrc = fs.readFileSync(
+      path.join(ROOT, 'src/components/game/YouTubeBackground.tsx'),
+      'utf8'
+    );
+
+    expect(serverSrc).toContain("policy: 'strict-origin-when-cross-origin'");
+    expect(htmlSrc).toContain('name="referrer" content="strict-origin-when-cross-origin"');
+    expect(ytBgSrc).toContain("setAttribute('referrerpolicy', 'strict-origin-when-cross-origin')");
+    expect(ytBgSrc).toContain('enablejsapi: 1');
+    expect(ytBgSrc).toContain('playsinline: 1');
+  });
+
+  it('keeps shared Web Audio context alive across BeatverseAudioEngine dispose calls', () => {
+    const audioSrc = fs.readFileSync(path.join(ROOT, 'src/lib/audioSynth.ts'), 'utf8');
+    expect(audioSrc).toContain('unlockGlobalMobileAudio');
+    expect(audioSrc).toContain('installGlobalAudioUnlockListeners');
+    expect(audioSrc).not.toContain('this.ctx.close()');
+  });
+
+  it('expands highway width cleanly on 390px mobile and maps touch X accurately for 4K/6K/8K', () => {
+    const mobile4k = computeHighwayGeometry(390, 844, 4);
+    expect(mobile4k.boardWidth).toBe(368); // 4 * 92 fits comfortably inside 390 * 0.98 = 382.2
+    expect(mobile4k.boardX).toBe(11);
+    expect(mobile4k.laneWidth).toBe(92);
+
+    // Exact centers map to lanes 0..3
+    for (let i = 0; i < 4; i++) {
+      const centerX = mobile4k.boardX + (i + 0.5) * mobile4k.laneWidth;
+      expect(resolveLaneIndexFromX(centerX, mobile4k)).toBe(i);
+    }
+
+    // Gentle edge forgiveness maps thumb tap right outside leftmost/rightmost edge
+    expect(resolveLaneIndexFromX(mobile4k.boardX - 8, mobile4k)).toBe(0);
+    expect(resolveLaneIndexFromX(mobile4k.boardX + mobile4k.boardWidth + 8, mobile4k)).toBe(3);
+
+    // Mobile 8K uses full 98% viewport width so touch lanes are maximally wide
+    const mobile8k = computeHighwayGeometry(390, 844, 8);
+    expect(mobile8k.boardWidth).toBeCloseTo(390 * 0.98, 2);
+    expect(resolveLaneIndexFromX(mobile8k.boardX + 2, mobile8k)).toBe(0);
+    expect(resolveLaneIndexFromX(mobile8k.boardX + mobile8k.boardWidth - 2, mobile8k)).toBe(7);
+
+    // Desktop 1440px far outside highway returns -1
+    const desktop4k = computeHighwayGeometry(1440, 900, 4);
+    expect(resolveLaneIndexFromX(20, desktop4k)).toBe(-1);
+    expect(resolveLaneIndexFromX(1420, desktop4k)).toBe(-1);
+  });
+});

@@ -128,21 +128,35 @@ function YouTubeDurationPreview({
           return false;
         };
 
+        const safeOrigin =
+          window.location.origin && /^https?:\/\//i.test(window.location.origin)
+            ? window.location.origin
+            : undefined;
+
         player = new YT.Player(div, {
           width: '100%',
           height: '100%',
           videoId,
           playerVars: {
             autoplay: 0,
+            enablejsapi: 1,
             controls: 1,
             rel: 0,
             playsinline: 1,
             cc_load_policy: 0,
-            origin: window.location.origin,
+            ...(safeOrigin ? { origin: safeOrigin, widget_referrer: window.location.href } : {}),
           },
           events: {
             onReady: () => {
               if (!active) return;
+              const iframe = hostRef.current?.querySelector('iframe');
+              if (iframe) {
+                iframe.setAttribute('referrerpolicy', 'strict-origin-when-cross-origin');
+                iframe.setAttribute(
+                  'allow',
+                  'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share; fullscreen'
+                );
+              }
               if (!readDur()) {
                 let tries = 0;
                 pollTimer = window.setInterval(() => {
@@ -158,6 +172,14 @@ function YouTubeDurationPreview({
             },
           },
         });
+        const createdIframe = hostRef.current?.querySelector('iframe');
+        if (createdIframe) {
+          createdIframe.setAttribute('referrerpolicy', 'strict-origin-when-cross-origin');
+          createdIframe.setAttribute(
+            'allow',
+            'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share; fullscreen'
+          );
+        }
       })
       .catch(() => {});
 

@@ -6,8 +6,11 @@ import { AuthProvider } from './contexts/AuthContext';
 import { SettingsProvider } from './contexts/SettingsContext';
 import { ToastProvider } from './contexts/ToastContext';
 import { ErrorBoundary } from './components/ui/ErrorBoundary';
+import { installGlobalAudioUnlockListeners } from './lib/audioSynth';
 import App from './App';
 import './styles/index.css';
+
+installGlobalAudioUnlockListeners();
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
