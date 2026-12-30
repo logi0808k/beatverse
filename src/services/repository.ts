@@ -477,12 +477,11 @@ export async function fetchChartVersions(
   });
 }
 
-export async function recordPlayResult(params: {
+export function buildTestPlayResult(params: {
   chart: Chart;
   counts: JudgementCounts;
   maxCombo: number;
   durationPlayedSec: number;
-  userId: string | null;
   failed?: boolean;
   progressRatio?: number;
   timingStats?: {
@@ -491,7 +490,82 @@ export async function recordPlayResult(params: {
     fastCount: number;
     lateCount: number;
   };
+}): PlayResult {
+  const {
+    chart,
+    counts,
+    maxCombo,
+    durationPlayedSec,
+    failed = false,
+    progressRatio = 1,
+    timingStats,
+  } = params;
+  const totalJudgements = counts.PERFECT + counts.GOOD + counts.OFFBEAT + counts.MISS;
+  const accuracy = calculateAccuracy(counts);
+  const cleared = !failed && isChartCleared(accuracy);
+  const grade = calculateGrade(accuracy, cleared);
+  const fullCombo = !failed && counts.MISS === 0 && totalJudgements > 0;
+  const allPerfect = fullCombo && counts.GOOD === 0 && counts.OFFBEAT === 0;
+
+  return {
+    id: uid('testplay'),
+    chartId: chart.id,
+    songId: chart.songId,
+    chartTitle: chart.title,
+    artist: chart.song?.artist || 'BEATVERSE',
+    difficulty: chart.difficulty,
+    keyCount: chart.keyCount,
+    score: 0,
+    maxScore: 1_000_000,
+    accuracy,
+    grade: failed ? 'F' : grade,
+    maxCombo,
+    totalJudgements,
+    counts,
+    cleared,
+    failed,
+    progressRatio,
+    fullCombo,
+    allPerfect,
+    durationPlayedSec,
+    source: chart.source,
+    xpEarned: 0,
+    xpBreakdown: [],
+    previousBestScore: null,
+    isNewBest: false,
+    levelBefore: 1,
+    levelAfter: 1,
+    unlockedSkins: [],
+    unlockedAchievements: [],
+    verifiedByServer: false,
+    isTestPlay: true,
+    avgAbsErrorMs: timingStats?.avgAbsErrorMs,
+    meanSignedErrorMs: timingStats?.meanSignedErrorMs,
+    fastCount: timingStats?.fastCount,
+    lateCount: timingStats?.lateCount,
+    playedAt: new Date().toISOString(),
+  };
+}
+
+export async function recordPlayResult(params: {
+  chart: Chart;
+  counts: JudgementCounts;
+  maxCombo: number;
+  durationPlayedSec: number;
+  userId: string | null;
+  failed?: boolean;
+  progressRatio?: number;
+  isTestPlay?: boolean;
+  timingStats?: {
+    avgAbsErrorMs: number;
+    meanSignedErrorMs?: number;
+    fastCount: number;
+    lateCount: number;
+  };
 }): Promise<{ result: PlayResult; newLocalXp?: number; newLocalAchievements?: string[] }> {
+  if (params.isTestPlay) {
+    return { result: buildTestPlayResult(params) };
+  }
   const {
     chart,
     counts,

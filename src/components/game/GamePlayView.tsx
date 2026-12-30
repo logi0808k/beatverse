@@ -100,6 +100,7 @@ export function GamePlayView({
   customAudioBuffer,
   pvpConfig,
   missionBanner,
+  isTestPlay = false,
   initialAutoPlay = false,
   onExit,
   onComplete,
@@ -108,6 +109,7 @@ export function GamePlayView({
   customAudioBuffer?: AudioBuffer | null;
   pvpConfig?: GamePvpConfig | null;
   missionBanner?: ActiveMissionBanner | null;
+  isTestPlay?: boolean;
   initialAutoPlay?: boolean;
   onExit: () => void;
   onComplete: (snap: HudSnapshot, durationPlayedSec: number) => void;
@@ -1369,7 +1371,7 @@ export function GamePlayView({
             );
           })()}
 
-          {/* Bottom-Left Minimal Telemetry Stack (FPS · Accuracy % · Rolling Score) */}
+          {/* Bottom-Left Minimal Telemetry Stack (FPS · Accuracy % · Score or Test Badge) */}
           {!paused && (
             <div className="pointer-events-none absolute bottom-5 left-5 z-20 flex flex-col items-start leading-tight drop-shadow-[0_2px_10px_rgba(0,0,0,0.75)]">
               <span className="text-xs font-light tracking-wider text-white/60 tabular-nums sm:text-sm">
@@ -1378,9 +1380,15 @@ export function GamePlayView({
               <span className="mt-0.5 text-base font-light tracking-wide text-white/85 tabular-nums sm:text-xl">
                 {hud.accuracy >= 99.995 ? '100%' : `${hud.accuracy.toFixed(2)}%`}
               </span>
-              <span className="mt-0.5 font-display text-3xl font-light tracking-tight text-white/95 tabular-nums sm:text-4xl">
-                {hud.score === 0 ? '0' : formatNumber(displayScore)}
-              </span>
+              {isTestPlay ? (
+                <span className="mt-1 inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-black/55 px-2.5 py-1 text-[11px] font-semibold tracking-wide text-white/80">
+                  TEST PLAY · 점수 미반영
+                </span>
+              ) : (
+                <span className="mt-0.5 font-display text-3xl font-light tracking-tight text-white/95 tabular-nums sm:text-4xl">
+                  {hud.score === 0 ? '0' : formatNumber(displayScore)}
+                </span>
+              )}
             </div>
           )}
         </>
@@ -1570,9 +1578,11 @@ export function GamePlayView({
 
                 <div className="min-w-0 space-y-1 border-l border-white/15 pl-3">
                   <div className="truncate text-[11px] text-white/65">
-                    {missionBanner
-                      ? `🎯 ${missionBanner.title} · ${missionBanner.objectiveText}`
-                      : chart.description || `${chart.bpm} BPM · ${chart.source.toUpperCase()} 채보`}
+                    {isTestPlay
+                      ? '스튜디오 테스트 플레이 · 점수 및 경험치 미반영'
+                      : missionBanner
+                        ? `🎯 ${missionBanner.title} · ${missionBanner.objectiveText}`
+                        : chart.description || `${chart.bpm} BPM · ${chart.source.toUpperCase()} 채보`}
                   </div>
                   <div className="flex flex-wrap items-center gap-2 text-[11px] text-white/80">
                     <span

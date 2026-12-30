@@ -212,6 +212,7 @@ export default function App() {
   // Solo & Mission gameplay state
   const [playingChart, setPlayingChart] = useState<Chart | null>(null);
   const [playingAudioBuffer, setPlayingAudioBuffer] = useState<AudioBuffer | null>(null);
+  const [playingTestMode, setPlayingTestMode] = useState<boolean>(false);
   const [activeMission, setActiveMission] = useState<ArcadeMissionDef | null>(null);
   const [playResult, setPlayResult] = useState<PlayResult | null>(null);
   const [clearedMissionIds, setClearedMissionIds] = useState<string[]>(() =>
@@ -586,7 +587,8 @@ export default function App() {
     async (
       chart: Chart,
       customBuffer?: AudioBuffer | null,
-      mission?: ArcadeMissionDef | null
+      mission?: ArcadeMissionDef | null,
+      options?: { isTestPlay?: boolean }
     ) => {
       let runnable = chart;
       if (chart.notes.length === 0) {
@@ -598,7 +600,8 @@ export default function App() {
         return;
       }
       setPlayResult(null);
-      setActiveMission(mission ?? null);
+      setPlayingTestMode(Boolean(options?.isTestPlay));
+      setActiveMission(options?.isTestPlay ? null : (mission ?? null));
       setPlayingAudioBuffer(customBuffer ?? null);
       setPlayingChart(runnable);
     },
@@ -629,6 +632,7 @@ export default function App() {
           userId: user?.id ?? null,
           failed: snap.failed,
           progressRatio: snap.progressRatio,
+          isTestPlay: playingTestMode,
           timingStats: {
             avgAbsErrorMs: snap.avgAbsErrorMs,
             meanSignedErrorMs: snap.meanSignedErrorMs,
@@ -637,6 +641,11 @@ export default function App() {
           },
         });
         setPlayResult(saved.result);
+
+        // Studio test plays never award score, XP, achievements, missions, or recent records
+        if (playingTestMode) {
+          return;
+        }
 
         // Evaluate Arcade License Mission if active
         if (activeMission) {
@@ -690,7 +699,7 @@ export default function App() {
         );
       }
     },
-    [activeMission, playingChart, pushToast, refreshProfile, updateLocalProfileState, user?.id]
+    [activeMission, playingChart, playingTestMode, pushToast, refreshProfile, updateLocalProfileState, user?.id]
   );
 
   const handleFinishPvpPlay = useCallback(
@@ -956,7 +965,7 @@ export default function App() {
                   initialChart={studioInitialChart}
                   aiTabNonce={openStudioAiNonce}
                   onConsumeInitialChart={handleConsumeStudioInitialChart}
-                  onTestPlay={(c, buf) => handleStartPlay(c, buf)}
+                  onTestPlay={(c, buf) => handleStartPlay(c, buf, null, { isTestPlay: true })}
                   onOpenSongDetail={handleOpenSongDetail}
                   onCatalogChanged={() => void loadCatalog()}
                   onPublished={(published) => {
@@ -1015,6 +1024,7 @@ export default function App() {
           <GamePlayView
             chart={playingChart}
             customAudioBuffer={playingAudioBuffer}
+            isTestPlay={playingTestMode}
             missionBanner={
               activeMission
                 ? {
@@ -1029,6 +1039,7 @@ export default function App() {
             onExit={() => {
               setPlayingChart(null);
               setPlayingAudioBuffer(null);
+              setPlayingTestMode(false);
               setActiveMission(null);
             }}
             onComplete={handleFinishPlay}
@@ -1081,11 +1092,15 @@ export default function App() {
               setPlayResult(null);
             }}
             onBackHome={() => {
+              const wasTestPlay = playingTestMode;
               setPlayResult(null);
               setPlayingChart(null);
               setPlayingAudioBuffer(null);
+              setPlayingTestMode(false);
               setActiveMission(null);
-              loadCatalog();
+              if (!wasTestPlay) {
+                loadCatalog();
+              }
             }}
           />
         )}

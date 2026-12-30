@@ -9,6 +9,7 @@ import {
   quantizeNotesToGrid,
   snapTimeMs,
 } from '../src/lib/studioEditor';
+import { recordPlayResult } from '../src/services/repository';
 import type { Chart, ChartNote } from '../src/types/game';
 
 function makeSampleChart(overrides: Partial<Chart> = {}): Chart {
@@ -238,5 +239,32 @@ describe('studioEditor helpers (Rhythm Plus V2 Studio & Editor)', () => {
       'hard',
     ]);
     expect(partitioned.standaloneDrafts.map((d) => d.id)).toEqual(['draft_standalone_1']);
+  });
+
+  it('awards zero score, zero XP, zero unlocks and skips persistence on Studio test play', async () => {
+    const chart = makeSampleChart();
+    const res = await recordPlayResult({
+      chart,
+      counts: { PERFECT: 3, GOOD: 0, OFFBEAT: 0, MISS: 0 },
+      maxCombo: 3,
+      durationPlayedSec: 15,
+      userId: '33333333-3333-4333-8333-333333333333',
+      isTestPlay: true,
+    });
+
+    expect(res.result.isTestPlay).toBe(true);
+    expect(res.result.score).toBe(0);
+    expect(res.result.xpEarned).toBe(0);
+    expect(res.result.xpBreakdown).toEqual([]);
+    expect(res.result.isNewBest).toBe(false);
+    expect(res.result.previousBestScore).toBeNull();
+    expect(res.result.verifiedByServer).toBe(false);
+    expect(res.result.unlockedSkins).toEqual([]);
+    expect(res.result.unlockedAchievements).toEqual([]);
+    expect(res.newLocalXp).toBeUndefined();
+    expect(res.newLocalAchievements).toBeUndefined();
+    // Playability diagnostics remain intact for creator verification
+    expect(res.result.accuracy).toBe(100);
+    expect(res.result.maxCombo).toBe(3);
   });
 });

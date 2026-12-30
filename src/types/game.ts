@@ -226,6 +226,7 @@ export interface PlayResult {
   unlockedSkins: string[];
   unlockedAchievements: string[];
   verifiedByServer: boolean;
+  isTestPlay?: boolean;
   avgAbsErrorMs?: number;
   meanSignedErrorMs?: number;
   fastCount?: number;

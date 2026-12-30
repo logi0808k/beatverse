@@ -107,7 +107,8 @@ export function ResultView({
   }, [result.score, result.accuracy]);
 
   const lvlState = getLevelStateFromTotalXp(totalXpAfter);
-  const leveledUp = result.levelAfter > result.levelBefore;
+  const isTestPlay = Boolean(result.isTestPlay);
+  const leveledUp = !isTestPlay && result.levelAfter > result.levelBefore;
   const isStageOut = Boolean(result.failed);
   const reachedPct = Math.max(
     0,
@@ -222,6 +223,11 @@ export function ResultView({
           <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[var(--bv-border)] pb-5">
             <div>
               <div className="flex flex-wrap items-center gap-2">
+                {isTestPlay && (
+                  <span className="inline-flex items-center gap-1 rounded-full border border-white/20 bg-white/10 px-3 py-1 text-xs font-bold text-white">
+                    TEST PLAY · 점수 미반영
+                  </span>
+                )}
                 {isStageOut ? (
                   <span className="inline-flex items-center gap-1 rounded-full bg-[#FF1E56]/20 px-3 py-1 text-xs font-extrabold text-[#FF6B8B]">
                     <AlertOctagon className="h-3.5 w-3.5" /> STAGE OUT (체력 소진)
@@ -276,18 +282,32 @@ export function ResultView({
           <div className="mt-6 grid gap-4 sm:grid-cols-3">
             <div className="rounded-2xl bg-black/30 p-4">
               <div className="text-xs text-[var(--bv-text-muted)]">최종 점수</div>
-              <div className="mt-1 font-display text-3xl font-extrabold text-[var(--bv-text)]">
-                {formatNumber(displayScore)}
-              </div>
-              <div className="mt-1 text-[11px]">
-                {result.isNewBest ? (
-                  <span className="font-bold text-[#FFE066]">NEW BEST RECORD!</span>
-                ) : diffFromBest !== null ? (
-                  <span className="text-[var(--bv-text-subtle)]">
-                    이전 최고 대비 {diffFromBest >= 0 ? `+${formatNumber(diffFromBest)}` : formatNumber(diffFromBest)}
-                  </span>
-                ) : null}
-              </div>
+              {isTestPlay ? (
+                <>
+                  <div className="mt-1 font-display text-2xl font-extrabold text-white/65">
+                    미반영
+                  </div>
+                  <div className="mt-1 text-[11px] text-[var(--bv-text-subtle)]">
+                    테스트 플레이 — 점수 미지급
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="mt-1 font-display text-3xl font-extrabold text-[var(--bv-text)]">
+                    {formatNumber(displayScore)}
+                  </div>
+                  <div className="mt-1 text-[11px]">
+                    {result.isNewBest ? (
+                      <span className="font-bold text-[#FFE066]">NEW BEST RECORD!</span>
+                    ) : diffFromBest !== null ? (
+                      <span className="text-[var(--bv-text-subtle)]">
+                        이전 최고 대비{' '}
+                        {diffFromBest >= 0 ? `+${formatNumber(diffFromBest)}` : formatNumber(diffFromBest)}
+                      </span>
+                    ) : null}
+                  </div>
+                </>
+              )}
             </div>
 
             <div className="rounded-2xl bg-black/30 p-4">
@@ -395,79 +415,89 @@ export function ResultView({
             ))}
           </div>
 
-          {/* XP & Level Progression */}
-          <div className="mt-6 rounded-2xl border border-[var(--bv-border)] bg-[var(--bv-bg-elevated)] p-5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <Trophy className="h-4 w-4 text-[#9B6CFF]" />
-                <span className="text-sm font-bold text-[var(--bv-text)]">
-                  경험치 획득{' '}
-                  <span className="font-display text-[#00D9FF]">+{result.xpEarned} XP</span>
-                </span>
-              </div>
-              <span
-                className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[10px] font-semibold ${
-                  result.verifiedByServer
-                    ? 'border border-[var(--bv-success)]/35 bg-[var(--bv-success)]/12 text-[var(--bv-success)]'
-                    : 'border border-[var(--bv-warning)]/35 bg-[var(--bv-warning)]/12 text-[var(--bv-warning)]'
-                }`}
-              >
-                {result.verifiedByServer ? (
-                  <>
-                    <ShieldCheck className="h-3 w-3" /> 서버 검증 공식 기록 (랭킹 반영)
-                  </>
-                ) : (
-                  <>
-                    <ShieldAlert className="h-3 w-3" /> 로컬 잠정 기록 (로그인 시 공식 검증)
-                  </>
-                )}
+          {/* XP & Level Progression (suppressed on Studio test play) */}
+          {isTestPlay ? (
+            <div className="mt-6 flex items-center gap-2.5 rounded-2xl border border-white/10 bg-black/30 px-4 py-3.5 text-xs text-white/70">
+              <ShieldAlert className="h-4 w-4 shrink-0 text-white/55" />
+              <span>
+                스튜디오 테스트 플레이 결과는 점수, 경험치, 최고 기록, 업적 및 랭킹에 반영되지
+                않습니다.
               </span>
             </div>
-
-            <div className="mt-3 flex flex-wrap gap-2">
-              {result.xpBreakdown.map((b, i) => (
+          ) : (
+            <div className="mt-6 rounded-2xl border border-[var(--bv-border)] bg-[var(--bv-bg-elevated)] p-5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Trophy className="h-4 w-4 text-[#9B6CFF]" />
+                  <span className="text-sm font-bold text-[var(--bv-text)]">
+                    경험치 획득{' '}
+                    <span className="font-display text-[#00D9FF]">+{result.xpEarned} XP</span>
+                  </span>
+                </div>
                 <span
-                  key={i}
-                  className="rounded-lg bg-white/5 px-2.5 py-1 text-[11px] text-[var(--bv-text-muted)]"
+                  className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[10px] font-semibold ${
+                    result.verifiedByServer
+                      ? 'border border-[var(--bv-success)]/35 bg-[var(--bv-success)]/12 text-[var(--bv-success)]'
+                      : 'border border-[var(--bv-warning)]/35 bg-[var(--bv-warning)]/12 text-[var(--bv-warning)]'
+                  }`}
                 >
-                  {b.label}{' '}
-                  <strong className={b.amount >= 0 ? 'text-[#2DE0A0]' : 'text-[#FF4F7D]'}>
-                    {b.amount >= 0 ? `+${b.amount}` : b.amount}
-                  </strong>
-                </span>
-              ))}
-            </div>
-
-            <div className="mt-4 space-y-1.5">
-              <div className="flex justify-between text-xs">
-                <span className="font-display font-bold text-[var(--bv-text)]">
-                  Lv.{lvlState.level}
-                </span>
-                <span className="text-[var(--bv-text-muted)]">
-                  {formatNumber(lvlState.currentXp)} / {formatNumber(lvlState.xpToNextLevel)} XP
+                  {result.verifiedByServer ? (
+                    <>
+                      <ShieldCheck className="h-3 w-3" /> 서버 검증 공식 기록 (랭킹 반영)
+                    </>
+                  ) : (
+                    <>
+                      <ShieldAlert className="h-3 w-3" /> 로컬 잠정 기록 (로그인 시 공식 검증)
+                    </>
+                  )}
                 </span>
               </div>
-              <ProgressBar value={lvlState.currentXp} max={lvlState.xpToNextLevel} heightClass="h-2.5" />
-            </div>
 
-            {result.unlockedAchievements.length > 0 && (
-              <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-[var(--bv-border)] pt-3">
-                <Award className="h-4 w-4 text-[#FFE066]" />
-                <span className="text-xs font-semibold text-[#FFE066]">신규 업적 달성:</span>
-                {result.unlockedAchievements.map((id) => {
-                  const def = ACHIEVEMENTS.find((a) => a.id === id);
-                  return (
-                    <span
-                      key={id}
-                      className="rounded-lg border border-[#FFE066]/35 bg-[#FFE066]/12 px-2 py-0.5 text-xs font-semibold text-[#FFE066]"
-                    >
-                      {def?.title || id}
-                    </span>
-                  );
-                })}
+              <div className="mt-3 flex flex-wrap gap-2">
+                {result.xpBreakdown.map((b, i) => (
+                  <span
+                    key={i}
+                    className="rounded-lg bg-white/5 px-2.5 py-1 text-[11px] text-[var(--bv-text-muted)]"
+                  >
+                    {b.label}{' '}
+                    <strong className={b.amount >= 0 ? 'text-[#2DE0A0]' : 'text-[#FF4F7D]'}>
+                      {b.amount >= 0 ? `+${b.amount}` : b.amount}
+                    </strong>
+                  </span>
+                ))}
               </div>
-            )}
-          </div>
+
+              <div className="mt-4 space-y-1.5">
+                <div className="flex justify-between text-xs">
+                  <span className="font-display font-bold text-[var(--bv-text)]">
+                    Lv.{lvlState.level}
+                  </span>
+                  <span className="text-[var(--bv-text-muted)]">
+                    {formatNumber(lvlState.currentXp)} / {formatNumber(lvlState.xpToNextLevel)} XP
+                  </span>
+                </div>
+                <ProgressBar value={lvlState.currentXp} max={lvlState.xpToNextLevel} heightClass="h-2.5" />
+              </div>
+
+              {result.unlockedAchievements.length > 0 && (
+                <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-[var(--bv-border)] pt-3">
+                  <Award className="h-4 w-4 text-[#FFE066]" />
+                  <span className="text-xs font-semibold text-[#FFE066]">신규 업적 달성:</span>
+                  {result.unlockedAchievements.map((id) => {
+                    const def = ACHIEVEMENTS.find((a) => a.id === id);
+                    return (
+                      <span
+                        key={id}
+                        className="rounded-lg border border-[#FFE066]/35 bg-[#FFE066]/12 px-2 py-0.5 text-xs font-semibold text-[#FFE066]"
+                      >
+                        {def?.title || id}
+                      </span>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Recovery tip when STAGE OUT */}
           {isStageOut && (
@@ -477,8 +507,8 @@ export function ResultView({
             </div>
           )}
 
-          {/* Next Songs */}
-          {nextRecommendations.length > 0 && onPlayRecommended && (
+          {/* Next Songs (hidden during Studio test play) */}
+          {!isTestPlay && nextRecommendations.length > 0 && onPlayRecommended && (
             <div className="mt-5 space-y-2.5 rounded-2xl border border-[var(--bv-border)] bg-[var(--bv-bg-elevated)] p-4">
               <div className="text-xs font-bold text-white">다음 추천 곡</div>
               <div className="grid gap-2.5 sm:grid-cols-3">
@@ -513,8 +543,8 @@ export function ResultView({
             </div>
           )}
 
-          {/* Open Beta Post-Play Feedback */}
-          <PostPlayFeedbackCard result={result} />
+          {/* Open Beta Post-Play Feedback (hidden during Studio test play) */}
+          {!isTestPlay && <PostPlayFeedbackCard result={result} />}
 
           {/* Actions */}
           <div className="mt-6 flex flex-col gap-3 sm:flex-row">
@@ -525,7 +555,7 @@ export function ResultView({
               icon={<RotateCcw className="h-4 w-4" />}
               onClick={onRetry}
             >
-              {isStageOut ? '다시 도전하기' : '다시 플레이'}
+              {isStageOut ? '다시 도전하기' : isTestPlay ? '다시 테스트' : '다시 플레이'}
             </Button>
             <Button
               size="lg"
@@ -534,7 +564,7 @@ export function ResultView({
               icon={<Home className="h-4 w-4" />}
               onClick={onBackHome}
             >
-              허브로 돌아가기
+              {isTestPlay ? '스튜디오로 돌아가기' : '허브로 돌아가기'}
             </Button>
           </div>
         </motion.div>
