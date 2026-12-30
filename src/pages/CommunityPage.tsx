@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Bookmark, Database, Heart, Play, Sparkles, TrendingUp, Users } from 'lucide-react';
+import { Bookmark, Cpu, Database, Heart, Play, TrendingUp, Users, Wrench } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { formatTime } from '../lib/utils';
 import type { Chart } from '../types/game';
@@ -56,46 +56,30 @@ export function CommunityPage({
   return (
     <div className="space-y-6">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h1 className="text-2xl font-extrabold text-[var(--bv-text)]">커뮤니티</h1>
-          <p className="mt-1 text-sm text-[var(--bv-text-muted)]">
-            유저들이 제작·공유한 맵을 탐색하고 좋아요, 즐겨찾기, 댓글로 소통하세요.
-          </p>
-        </div>
-        <Button icon={<Sparkles className="h-4 w-4" />} onClick={onOpenStudio}>
-          맵 제작 · 게시하기
+        <h1 className="text-2xl font-extrabold text-white">커뮤니티</h1>
+        <Button icon={<Wrench className="h-4 w-4" />} onClick={onOpenStudio}>
+          채보 만들기
         </Button>
       </div>
 
-      {!fromSupabase && (
-        <Card className="flex flex-col items-start justify-between gap-4 border-[#FFBE3B]/35 bg-[#FFBE3B]/8 p-4 sm:flex-row sm:items-center">
-          <div className="flex items-start gap-3 text-xs">
-            <Database className="mt-0.5 h-5 w-5 shrink-0 text-[#FFBE3B]" />
-            <div>
-              <p className="font-semibold text-[#FFBE3B]">
-                {isConfigured
-                  ? '커뮤니티 DB 응답 대기 중 또는 업로드된 공개 맵이 없습니다.'
-                  : 'Supabase 미연결 상태 — 가짜 유저 게시물을 표시하지 않습니다.'}
-              </p>
-              <p className="mt-0.5 text-[var(--bv-text-muted)]">
-                아래에는 현재 이용 가능한 공식 내장 곡과 로컬 임시 저장 맵이 표시됩니다.
-              </p>
-            </div>
+      {!fromSupabase && !isConfigured && (
+        <Card className="flex flex-col items-start justify-between gap-4 border-white/10 p-4 sm:flex-row sm:items-center">
+          <div className="flex items-center gap-3 text-xs text-white/65">
+            <Database className="h-4 w-4 shrink-0 text-white/50" />
+            <span>오프라인 로컬 모드로 실행 중입니다.</span>
           </div>
-          {!isConfigured && (
-            <Button size="sm" variant="secondary" onClick={() => setAuthModalOpen(true)}>
-              연결 방법 보기
-            </Button>
-          )}
+          <Button size="sm" variant="secondary" onClick={() => setAuthModalOpen(true)}>
+            계정 연결
+          </Button>
         </Card>
       )}
 
       {/* Tabs */}
       <div className="flex flex-wrap gap-2">
         {[
-          { id: 'popular', label: '인기 맵', icon: TrendingUp },
-          { id: 'latest', label: '최신 맵', icon: Users },
-          { id: 'ai', label: 'AI 제작 맵', icon: Sparkles },
+          { id: 'popular', label: '인기', icon: TrendingUp },
+          { id: 'latest', label: '최신', icon: Users },
+          { id: 'ai', label: 'AI 채보', icon: Cpu },
           { id: 'favorites', label: `즐겨찾기 (${favoriteIds.length})`, icon: Bookmark },
         ].map((t) => {
           const Icon = t.icon;
@@ -158,7 +142,7 @@ export function CommunityPage({
                     onQuickPlay(c);
                   }}
                   aria-label="플레이"
-                  className="absolute bottom-2.5 right-2.5 flex h-9 w-9 items-center justify-center rounded-full bv-gradient-bg text-white shadow-lg"
+                  className="absolute bottom-2.5 right-2.5 flex h-9 w-9 items-center justify-center rounded-full bg-white text-[#090B10] shadow-lg transition hover:bg-white/90"
                 >
                   <Play className="ml-0.5 h-4 w-4 fill-current" />
                 </button>

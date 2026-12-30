@@ -10,7 +10,6 @@ import {
   RotateCcw,
   Save,
   ShieldCheck,
-  Sparkles,
   Sun,
   Volume2,
 } from 'lucide-react';
@@ -101,12 +100,7 @@ export function SettingsPage() {
   return (
     <div className="space-y-6">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h1 className="text-2xl font-extrabold text-[var(--bv-text)]">설정</h1>
-          <p className="mt-1 text-sm text-[var(--bv-text-muted)]">
-            키 설정, 노트 속도, 판정 타이밍, 배경 영상, 오디오, 테마를 맞춤 설정하세요.
-          </p>
-        </div>
+        <h1 className="text-2xl font-extrabold text-white">설정</h1>
         <div className="flex gap-2">
           <Button variant="secondary" icon={<RotateCcw className="h-4 w-4" />} onClick={resetSettings}>
             기본값 초기화
@@ -380,24 +374,15 @@ export function SettingsPage() {
                 ))}
               </div>
             </div>
-            {/* Keyboard Timing Auto-Calibration Wizard */}
-            <div className="space-y-3 rounded-2xl border border-[#9B6CFF]/40 bg-gradient-to-br from-[#9B6CFF]/12 via-black/30 to-[#00D9FF]/10 p-4">
+            {/* Keyboard Timing Auto-Calibration */}
+            <div className="space-y-3 rounded-xl border border-white/10 bg-black/30 p-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <span className="flex items-center gap-1.5 font-bold text-[var(--bv-text)]">
-                    <Activity className="h-4 w-4 text-[#00D9FF]" />
-                    키보드 타이밍 자동 보정 (딜레이 제거)
-                  </span>
-                  <p className="mt-0.5 text-[11px] text-[var(--bv-text-muted)]">
-                    키보드를 누르는 타이밍을 실시간 측정해 스피커/이어폰 지연과 키보드 입력 딜레이를 자동으로 맞춰 줍니다.
-                  </p>
+                <div className="flex items-center gap-2 font-semibold text-white">
+                  <Activity className="h-4 w-4 text-white/70" />
+                  <span>타이밍 자동 보정</span>
                 </div>
-                <Button
-                  size="sm"
-                  icon={<Sparkles className="h-3.5 w-3.5" />}
-                  onClick={() => setCalibModalOpen(true)}
-                >
-                  자동 보정 시작
+                <Button size="sm" onClick={() => setCalibModalOpen(true)}>
+                  측정 시작
                 </Button>
               </div>
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-black/35 px-3 py-2 text-[11px]">
@@ -537,68 +522,52 @@ export function SettingsPage() {
           </Button>
         </Card>
 
-        {/* System & Backend Diagnostics */}
+        {/* System Connection Status */}
         <Card className="space-y-3 p-6 text-xs">
-          <h2 className="text-base font-bold text-[var(--bv-text)]">백엔드 및 AI 연동 상태</h2>
+          <div className="flex items-center justify-between">
+            <h2 className="text-base font-bold text-white">서버 연결 상태</h2>
+            <Button size="sm" variant="secondary" loading={testingKey} onClick={handleTestGeminiKey}>
+              연결 확인
+            </Button>
+          </div>
 
-          <div className="space-y-2.5">
+          <div className="space-y-2">
             <div className="flex items-center justify-between rounded-xl bg-[var(--bv-bg-elevated)] p-3">
-              <span className="flex items-center gap-2 text-[var(--bv-text)]">
-                <Database className="h-4 w-4 text-[var(--bv-primary)]" />
-                Supabase PostgreSQL / Auth
+              <span className="flex items-center gap-2 text-white/85">
+                <Database className="h-4 w-4 text-white/60" />
+                계정 · 랭킹 서버
               </span>
               <span
                 className={`inline-flex items-center gap-1 font-semibold ${
-                  isConfigured ? 'text-[#2DE0A0]' : 'text-[#FFBE3B]'
+                  isConfigured ? 'text-[#34D399]' : 'text-[#EAB308]'
                 }`}
               >
                 <CheckCircle2 className="h-3.5 w-3.5" />
-                {isConfigured ? '연결됨' : '미연결 (로컬 체험)'}
+                {isConfigured ? '연결됨' : '로컬 모드'}
               </span>
             </div>
 
             <div className="flex items-center justify-between rounded-xl bg-[var(--bv-bg-elevated)] p-3">
-              <span className="flex items-center gap-2 text-[var(--bv-text)]">
-                <Cpu className="h-4 w-4 text-[var(--bv-secondary)]" />
-                Gemini AI 서버 프록시
+              <span className="flex items-center gap-2 text-white/85">
+                <Cpu className="h-4 w-4 text-white/60" />
+                AI 채보 엔진
               </span>
               <span
                 className={`font-semibold ${
                   health?.geminiConfigured
-                    ? 'text-[#2DE0A0]'
+                    ? 'text-[#34D399]'
                     : health?.apiReachable
-                      ? 'text-[#FFBE3B]'
-                      : 'text-[#FF7A9C]'
+                      ? 'text-[#EAB308]'
+                      : 'text-[#FDA4AF]'
                 }`}
               >
                 {health?.geminiConfigured
-                  ? `연결됨 (${health.geminiModel})`
+                  ? '연결됨'
                   : health?.apiReachable
-                    ? 'API 키 미설정'
-                    : '서버 오프라인'}
+                    ? '키 미설정'
+                    : '오프라인'}
               </span>
             </div>
-
-            <div className="flex items-center justify-between rounded-xl bg-[var(--bv-bg-elevated)] p-3">
-              <span className="text-[var(--bv-text)]">오픈 베타 제보/피드백 저장소</span>
-              <span className="font-semibold text-[#00D9FF]">
-                {health?.betaStorageMode === 'supabase'
-                  ? 'Supabase DB'
-                  : health?.apiReachable
-                    ? '서버 로컬 파일'
-                    : '서버 오프라인'}
-              </span>
-            </div>
-          </div>
-
-          <div className="flex items-center justify-between gap-2 pt-1">
-            <p className="leading-relaxed text-[var(--bv-text-subtle)]">
-              보안을 위해 Gemini API 키는 오직 백엔드 서버의 <code>GEMINI_API_KEY</code> 환경변수에만
-              설정하며 프론트엔드 번들에 절대 포함되지 않습니다.
-            </p>
-            <Button size="sm" variant="secondary" loading={testingKey} onClick={handleTestGeminiKey}>
-              키 연결 점검
-            </Button>
           </div>
         </Card>
 

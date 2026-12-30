@@ -43,14 +43,12 @@ import {
   Share2,
   Shuffle,
   SlidersHorizontal,
-  Sparkles,
   Star,
   Trash2,
   UserCheck,
   UserPlus,
   Users,
   Volume2,
-  Wand2,
   WifiOff,
   X,
 } from 'lucide-react';
@@ -148,10 +146,10 @@ const POPULAR_PERIODS: { id: PopularPeriod; label: string }[] = [
 ];
 
 const SOURCE_SCOPE_LABELS: { id: SourceScope; label: string }[] = [
-  { id: 'all', label: '전체 곡' },
-  { id: 'official', label: '공식 오리지널' },
-  { id: 'community', label: '플레이어 제작' },
-  { id: 'ai', label: 'Gemini AI' },
+  { id: 'all', label: '전체' },
+  { id: 'official', label: '공식' },
+  { id: 'community', label: '유저' },
+  { id: 'ai', label: 'AI' },
 ];
 
 const SORT_LABELS: Record<SearchSortMode, string> = {
@@ -687,12 +685,6 @@ export function PlayPage({
     sourceScope,
   ]);
 
-  const companionSimilarItems = useMemo(() => {
-    if (activeTab !== 'all' || !debouncedQuery) return [];
-    const shownIds = new Set(songGroups.slice(0, 4).map((g) => g.representative.id));
-    return recBundle.items.filter((item) => !shownIds.has(item.chart.id)).slice(0, 4);
-  }, [activeTab, debouncedQuery, recBundle.items, songGroups]);
-
   const suggestedCreators = useMemo(() => {
     const map = new Map<
       string,
@@ -1226,7 +1218,6 @@ export function PlayPage({
         previewPlaying &&
         selectedGroup.charts.some((c) => c.id === previewingChart.id)
     );
-    const recInfo = recBundle.byChartId.get(activeInspectorChart.id);
     const diffMeta = DIFFICULTY_META[activeInspectorChart.difficulty];
     const personalBest = bestByChartId.get(activeInspectorChart.id);
     const nps = computeChartNps(activeInspectorChart);
@@ -1243,14 +1234,14 @@ export function PlayPage({
 
     return (
       <div className="bv-glass overflow-hidden rounded-3xl border border-white/14 shadow-[0_24px_64px_rgba(2,5,14,0.72)]">
-        {/* Top DJMAX Button Mode Strip: ALL / 4B / 6B / 7B / 8B TUNES */}
+        {/* Top Button Mode Strip: ALL / 4B / 6B / 7B / 8B */}
         <div className="flex items-center justify-between gap-2 border-b border-white/[0.08] bg-black/35 px-4 py-2.5">
           <div className="flex items-baseline gap-1.5">
-            <span className="font-display text-xl font-black tracking-tight text-white">
+            <span className="font-display text-lg font-black tracking-tight text-white">
               {keyCount === 'all' ? `${activeInspectorChart.keyCount}B` : `${keyCount}B`}
             </span>
-            <span className="font-display text-[10px] font-bold tracking-widest text-[var(--bv-primary)]">
-              FREESTYLE TUNES
+            <span className="font-display text-[10px] font-semibold tracking-widest text-white/45">
+              TUNES
             </span>
           </div>
 
@@ -1266,15 +1257,15 @@ export function PlayPage({
                     setKeyCount(k);
                   }}
                   className={cn(
-                    'relative rounded-full px-2 py-0.5 font-display text-[10px] font-black transition',
-                    active ? 'text-[#050912]' : 'text-white/55 hover:text-white'
+                    'relative rounded-full px-2 py-0.5 font-display text-[10px] font-bold transition',
+                    active ? 'text-[#090B10]' : 'text-white/55 hover:text-white'
                   )}
                 >
                   {active && (
                     <motion.span
                       layoutId={isMobileSheet ? 'deck-key-pill-mob' : 'deck-key-pill'}
                       transition={SPRING_CHEWY}
-                      className="bv-gradient-bg absolute inset-0 rounded-full"
+                      className="absolute inset-0 rounded-full bg-white"
                     />
                   )}
                   <span className="relative z-10">{k === 'all' ? 'ALL' : `${k}B`}</span>
@@ -1314,15 +1305,9 @@ export function PlayPage({
           {/* Top Left Badges */}
           <div className="absolute left-3.5 top-3 z-10 flex flex-wrap items-center gap-1.5">
             <SourceBadge source={activeInspectorChart.source} />
-            <span className="rounded-full border border-white/15 bg-black/60 px-2.5 py-0.5 font-display text-[10px] font-bold text-white/90 backdrop-blur-md bv-tabular">
+            <span className="rounded-md border border-white/15 bg-black/60 px-2 py-0.5 font-display text-[10px] font-semibold text-white/90 backdrop-blur-md bv-tabular">
               BPM {activeInspectorChart.bpm} · {formatTime(durSec)}
             </span>
-            {recInfo && activeTab === 'recommend' && (
-              <span className="inline-flex items-center gap-1 rounded-full border border-[#34D399]/50 bg-black/70 px-2.5 py-0.5 font-display text-[10px] font-black text-[#34D399] backdrop-blur-md">
-                <Wand2 className="h-2.5 w-2.5" />
-                {recInfo.matchPercent}% 일치
-              </span>
-            )}
           </div>
 
           {/* Bottom Overlay: Song Title + Action Buttons + Creator */}
@@ -1466,8 +1451,8 @@ export function PlayPage({
                           }}
                           className="flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left text-white hover:bg-white/10"
                         >
-                          <Wand2 className="h-3.5 w-3.5 text-[#34D399]" />
-                          이 곡과 비슷한 곡 추천
+                          <Music2 className="h-3.5 w-3.5 text-[#34D399]" />
+                          이 곡과 비슷한 곡 보기
                         </button>
                         {activeTab === 'recommend' && (
                           <>
@@ -1718,11 +1703,11 @@ export function PlayPage({
             </div>
           </div>
 
-          {/* DJMAX Quick Effector / Gear / Note Skin 4-Tile Strip */}
+          {/* Quick Effector / Gear / Note Skin 4-Tile Strip */}
           <div className="grid grid-cols-4 gap-2">
             {/* Tile 1: SPEED */}
-            <div className="flex flex-col items-center justify-between rounded-2xl border border-[#FB7185]/35 bg-[#FB7185]/10 p-2 text-center">
-              <span className="font-display text-[9px] font-black tracking-wider text-[#FDA4AF]">
+            <div className="flex flex-col items-center justify-between rounded-xl border border-white/10 bg-black/35 p-2 text-center">
+              <span className="font-display text-[9px] font-bold tracking-wider text-white/50">
                 SPEED
               </span>
               <div className="my-0.5 flex items-center gap-1">
@@ -1730,7 +1715,7 @@ export function PlayPage({
                   type="button"
                   onClick={() => adjustNoteSpeed(-0.1)}
                   aria-label="배속 감소"
-                  className="flex h-5 w-5 items-center justify-center rounded-md bg-black/40 text-xs font-bold text-white/80 hover:bg-black/70 hover:text-white"
+                  className="flex h-5 w-5 items-center justify-center rounded bg-white/[0.08] text-xs font-bold text-white/80 hover:bg-white/15 hover:text-white"
                 >
                   -
                 </button>
@@ -1741,26 +1726,26 @@ export function PlayPage({
                   type="button"
                   onClick={() => adjustNoteSpeed(0.1)}
                   aria-label="배속 증가"
-                  className="flex h-5 w-5 items-center justify-center rounded-md bg-black/40 text-xs font-bold text-white/80 hover:bg-black/70 hover:text-white"
+                  className="flex h-5 w-5 items-center justify-center rounded bg-white/[0.08] text-xs font-bold text-white/80 hover:bg-white/15 hover:text-white"
                 >
                   +
                 </button>
               </div>
-              <span className="text-[9px] text-white/50">[1 / 2]</span>
+              <span className="text-[9px] text-white/40">[1 / 2]</span>
             </div>
 
             {/* Tile 2: EFFECTOR */}
             <motion.button
               type="button"
-              whileTap={{ scale: 0.93 }}
+              whileTap={{ scale: 0.94 }}
               onClick={cycleLaneEffector}
-              className="flex flex-col items-center justify-between rounded-2xl border border-[#FBBF24]/35 bg-[#FBBF24]/10 p-2 text-center transition hover:bg-[#FBBF24]/18"
+              className="flex flex-col items-center justify-between rounded-xl border border-white/10 bg-black/35 p-2 text-center transition hover:bg-white/[0.07]"
             >
-              <span className="font-display text-[9px] font-black tracking-wider text-[#FDE68A]">
+              <span className="font-display text-[9px] font-bold tracking-wider text-white/50">
                 EFFECTOR
               </span>
-              <Shuffle className="my-0.5 h-3.5 w-3.5 text-[#FBBF24]" />
-              <span className="truncate font-display text-[10px] font-black text-white">
+              <Shuffle className="my-0.5 h-3.5 w-3.5 text-white/75" />
+              <span className="truncate font-display text-[10px] font-bold text-white">
                 {activeEffector.label}
               </span>
             </motion.button>
@@ -1768,16 +1753,16 @@ export function PlayPage({
             {/* Tile 3: GAUGE */}
             <motion.button
               type="button"
-              whileTap={{ scale: 0.93 }}
+              whileTap={{ scale: 0.94 }}
               onClick={cycleGaugeMode}
-              className="flex flex-col items-center justify-between rounded-2xl border border-white/12 bg-white/[0.05] p-2 text-center transition hover:bg-white/[0.1]"
+              className="flex flex-col items-center justify-between rounded-xl border border-white/10 bg-black/35 p-2 text-center transition hover:bg-white/[0.07]"
             >
-              <span className="font-display text-[9px] font-black tracking-wider text-white/60">
+              <span className="font-display text-[9px] font-bold tracking-wider text-white/50">
                 GAUGE
               </span>
               <Gauge className="my-0.5 h-3.5 w-3.5" style={{ color: activeGauge.color }} />
               <span
-                className="truncate font-display text-[10px] font-black"
+                className="truncate font-display text-[10px] font-bold"
                 style={{ color: activeGauge.color }}
               >
                 {activeGauge.label}
@@ -1787,42 +1772,25 @@ export function PlayPage({
             {/* Tile 4: NOTE SKIN */}
             <motion.button
               type="button"
-              whileTap={{ scale: 0.93 }}
+              whileTap={{ scale: 0.94 }}
               onClick={cycleNoteSkin}
               title="해금된 노트 스킨 빠른 변경"
-              className="flex flex-col items-center justify-between rounded-2xl border border-white/12 bg-white/[0.05] p-2 text-center transition hover:bg-white/[0.1]"
+              className="flex flex-col items-center justify-between rounded-xl border border-white/10 bg-black/35 p-2 text-center transition hover:bg-white/[0.07]"
             >
-              <span className="font-display text-[9px] font-black tracking-wider text-white/60">
-                NOTE SKIN
+              <span className="font-display text-[9px] font-bold tracking-wider text-white/50">
+                SKIN
               </span>
               <span
-                className="my-0.5 flex h-3.5 w-7 rounded-full shadow"
+                className="my-0.5 flex h-3 w-6 rounded-full"
                 style={{
                   background: `linear-gradient(90deg, ${activeSkin.colors.notePrimary}, ${activeSkin.colors.noteSecondary})`,
                 }}
               />
-              <span className="w-full truncate text-[10px] font-bold text-white">
+              <span className="w-full truncate text-[10px] font-semibold text-white">
                 {activeSkin.name.replace(' 스킨', '')}
               </span>
             </motion.button>
           </div>
-
-          {/* Recommendation Reason / Tags */}
-          {recInfo && activeTab === 'recommend' && (
-            <div className="flex flex-wrap items-center justify-between gap-1.5 rounded-xl border border-[var(--bv-primary)]/25 bg-[var(--bv-primary)]/10 px-3 py-2 text-[11px]">
-              <span className="flex items-center gap-1.5 font-semibold text-white">
-                <Sparkles className="h-3.5 w-3.5 shrink-0 text-[var(--bv-primary)]" />
-                {recInfo.primaryReason}
-              </span>
-              <button
-                type="button"
-                onClick={() => handleDismissRecommendation(activeInspectorChart)}
-                className="inline-flex items-center gap-1 text-[10px] text-white/60 hover:text-white"
-              >
-                <EyeOff className="h-3 w-3" /> 숨기기
-              </button>
-            </div>
-          )}
 
           {allTags.length > 0 && (
             <div className="flex flex-wrap gap-1.5">
@@ -1978,19 +1946,9 @@ export function PlayPage({
 
   return (
     <div className="min-w-0 space-y-5 pb-12">
-      {/* Top Bar: FREESTYLE Header + Category Folder Capsule Strip + Random Select */}
+      {/* Top Bar: Clean Header + Category Capsule Strip + Random Select */}
       <div className="flex flex-col gap-3.5 xl:flex-row xl:items-center xl:justify-between">
-        <div className="flex flex-wrap items-center gap-3">
-          <div className="flex items-center gap-2">
-            <span className="rounded-lg border border-[var(--bv-primary)]/40 bg-[var(--bv-primary)]/14 px-2 py-1 font-display text-[10px] font-black tracking-widest text-[var(--bv-primary)]">
-              FREESTYLE
-            </span>
-            <h1 className="text-2xl font-black tracking-tight text-white sm:text-3xl">곡 선택</h1>
-          </div>
-          <span className="rounded-full border border-white/10 bg-white/[0.05] px-3 py-1 text-xs font-semibold text-white/65 bv-tabular">
-            {songGroups.length}곡 · {matchingChartsList.length}채보
-          </span>
-        </div>
+        <h1 className="text-2xl font-extrabold tracking-tight text-white sm:text-3xl">곡 선택</h1>
 
         {/* Category Capsule Bar (플레이리스트 | 추천 · 즐겨찾기 · 팔로잉 · 인기곡 · 모든 곡) + Random */}
         <div className="flex flex-wrap items-center gap-2">
@@ -2082,46 +2040,51 @@ export function PlayPage({
             selectedGroup && resultCategory !== 'creators' ? 'lg:col-span-7' : 'lg:col-span-12'
           )}
         >
-          {/* Contextual Header A: ★ 추천 */}
-          {activeTab === 'recommend' && (
-            <div className="bv-panel space-y-3 p-4">
-              <div className="flex flex-wrap items-start justify-between gap-3">
-                <div className="flex items-start gap-2.5">
-                  <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[var(--bv-primary)]/16 text-[var(--bv-primary)]">
-                    <Wand2 className="h-4 w-4" />
-                  </span>
-                  <div>
-                    <div className="text-xs font-bold text-white sm:text-sm">
-                      {!personalizationOn
-                        ? '기본 추천 모드 (개인화 꺼짐)'
-                        : recBundle.profile.focusedSeedTitle
-                          ? `「${recBundle.profile.focusedSeedTitle}」 집중 유사곡 추천`
-                          : recBundle.profile.hasRecentHistory
-                            ? '최근 플레이 취향 & 실력 알고리즘 추천'
-                            : '신규 플레이어 맞춤 입문 & 다양성 추천'}
-                    </div>
-                    <div className="mt-0.5 text-[11px] text-white/60">
-                      {!personalizationOn
-                        ? '개인 활동 기록을 사용하지 않고 품질·신규 다양성 기준으로 추천합니다.'
-                        : recBundle.profile.hasRecentHistory
-                          ? `최근 ${recBundle.profile.analyzedPlayCount}회 기록 · 선호 ${recBundle.profile.targetBpm} BPM · 권장 Lv.${recBundle.profile.targetLevelMin}~${recBundle.profile.targetLevelMax} (${recBundle.profile.preferredKeyCount}K) · ${recBundle.profile.skillDirectiveLabel}`
-                          : '곡을 플레이하면 BPM·장르·정확도를 분석해 비슷한 곡을 정밀하게 추천합니다.'}
-                    </div>
-                  </div>
+          {/* Contextual Header A: ★ 추천 (quiet filter strip without verbose AI explanation) */}
+          {activeTab === 'recommend' &&
+            (recentSeedOptions.length > 0 || recBundle.profile.dismissedCount > 0 || !personalizationOn) && (
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {personalizationOn && recentSeedOptions.length > 0 && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => setFocusSeedChartId(null)}
+                        className={cn(
+                          'rounded-full border px-3 py-1 text-[11px] font-semibold transition',
+                          focusSeedChartId === null
+                            ? 'border-white/25 bg-white/12 text-white'
+                            : 'border-transparent bg-white/[0.04] text-white/60 hover:text-white'
+                        )}
+                      >
+                        전체
+                      </button>
+                      {recentSeedOptions.map((seed) => (
+                        <button
+                          key={seed.chartId}
+                          type="button"
+                          onClick={() => setFocusSeedChartId(seed.chartId)}
+                          className={cn(
+                            'max-w-[160px] truncate rounded-full border px-3 py-1 text-[11px] font-semibold transition',
+                            focusSeedChartId === seed.chartId
+                              ? 'border-white/25 bg-white/12 text-white'
+                              : 'border-transparent bg-white/[0.04] text-white/60 hover:text-white'
+                          )}
+                        >
+                          {seed.title}
+                        </button>
+                      ))}
+                    </>
+                  )}
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                <div className="flex items-center gap-2 text-[11px]">
                   <button
                     type="button"
                     onClick={handleTogglePersonalization}
-                    className={cn(
-                      'rounded-full border px-3 py-1 font-bold transition',
-                      personalizationOn
-                        ? 'border-[var(--bv-primary)]/45 bg-[var(--bv-primary)]/15 text-[var(--bv-primary)]'
-                        : 'border-white/10 bg-white/[0.05] text-white/60'
-                    )}
+                    className="rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-1 text-white/65 transition hover:text-white"
                   >
-                    개인화 {personalizationOn ? 'ON' : 'OFF'}
+                    맞춤 추천 {personalizationOn ? 'ON' : 'OFF'}
                   </button>
                   {recBundle.profile.dismissedCount > 0 && (
                     <button
@@ -2130,9 +2093,9 @@ export function PlayPage({
                         resetDismissedRecommendations();
                         setDismissedIds([]);
                         setMutedCreators([]);
-                        pushToast('info', '숨긴 추천 항목을 모두 복원했습니다');
+                        pushToast('info', '숨긴 항목을 복원했습니다');
                       }}
-                      className="inline-flex items-center gap-1 rounded-full border border-white/12 bg-white/[0.06] px-2.5 py-1 text-white/70 hover:text-white"
+                      className="inline-flex items-center gap-1 rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-1 text-white/65 hover:text-white"
                     >
                       <RotateCcw className="h-3 w-3" />
                       숨김 해제 ({recBundle.profile.dismissedCount})
@@ -2140,63 +2103,26 @@ export function PlayPage({
                   )}
                 </div>
               </div>
-
-              {personalizationOn && recentSeedOptions.length > 0 && (
-                <div className="flex flex-wrap items-center gap-1.5 border-t border-white/[0.07] pt-2.5 text-[11px]">
-                  <span className="text-white/45">기준 곡:</span>
-                  <button
-                    type="button"
-                    onClick={() => setFocusSeedChartId(null)}
-                    className={cn(
-                      'rounded-full px-2.5 py-1 font-semibold transition',
-                      focusSeedChartId === null
-                        ? 'bg-[var(--bv-primary)] text-[#050912]'
-                        : 'bg-white/[0.06] text-white/65 hover:text-white'
-                    )}
-                  >
-                    전체 최근 플레이 종합
-                  </button>
-                  {recentSeedOptions.map((seed) => (
-                    <button
-                      key={seed.chartId}
-                      type="button"
-                      onClick={() => setFocusSeedChartId(seed.chartId)}
-                      className={cn(
-                        'max-w-[170px] truncate rounded-full px-2.5 py-1 font-semibold transition',
-                        focusSeedChartId === seed.chartId
-                          ? 'bg-[var(--bv-secondary)] text-[#050912]'
-                          : 'bg-white/[0.06] text-white/65 hover:text-white'
-                      )}
-                    >
-                      「{seed.title}」
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
+            )}
 
           {/* Contextual Header B: 🔥 인기곡 */}
           {activeTab === 'popular' && (
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="inline-flex flex-wrap items-center gap-1 rounded-full border border-white/12 bg-black/35 p-1">
-                {POPULAR_PERIODS.map((p) => (
-                  <button
-                    key={p.id}
-                    type="button"
-                    onClick={() => setPopularPeriod(p.id)}
-                    className={cn(
-                      'rounded-full px-3 py-1 text-xs font-bold transition',
-                      popularPeriod === p.id
-                        ? 'bg-white/15 text-white'
-                        : 'text-white/55 hover:text-white'
-                    )}
-                  >
-                    {p.label}
-                  </button>
-                ))}
-              </div>
-              <span className="text-[11px] text-white/50">최근 활동 속도 · 신뢰도 보정 반영</span>
+            <div className="inline-flex flex-wrap items-center gap-1 rounded-full border border-white/10 bg-black/35 p-1">
+              {POPULAR_PERIODS.map((p) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  onClick={() => setPopularPeriod(p.id)}
+                  className={cn(
+                    'rounded-full px-3 py-1 text-xs font-semibold transition',
+                    popularPeriod === p.id
+                      ? 'bg-white/14 text-white'
+                      : 'text-white/55 hover:text-white'
+                  )}
+                >
+                  {p.label}
+                </button>
+              ))}
             </div>
           )}
 
@@ -2275,10 +2201,7 @@ export function PlayPage({
             <div className="bv-panel space-y-2.5 p-4">
               <div className="flex items-center justify-between text-xs">
                 <span className="font-bold text-white">
-                  팔로우 중인 제작자 ({followedCreatorIds.length}명)
-                </span>
-                <span className="text-[11px] text-white/50">
-                  제작자를 팔로우해 신규 채보를 모아보세요
+                  팔로우 중인 제작자 ({followedCreatorIds.length})
                 </span>
               </div>
               <div className="flex flex-wrap gap-1.5">
@@ -2333,8 +2256,8 @@ export function PlayPage({
                   else if (sortBy === 'relevance') setSortBy('latest');
                 }}
                 onKeyDown={handleSearchKeyDown}
-                placeholder="곡 또는 아티스트, 제작자, 태그, BPM, 초성·오타 검색..."
-                className="h-10 w-full rounded-2xl border border-white/12 bg-[#0C1220]/85 pl-10 pr-16 text-xs text-white placeholder:text-white/40 outline-none backdrop-blur-xl transition focus:border-[var(--bv-primary)] focus:bg-[#0D1526] sm:text-sm"
+                placeholder="곡 또는 아티스트 검색"
+                className="h-10 w-full rounded-xl border border-white/10 bg-[#121620]/90 pl-10 pr-16 text-xs text-white placeholder:text-white/40 outline-none backdrop-blur-xl transition focus:border-white/25 focus:bg-[#151A26] sm:text-sm"
               />
               <div className="absolute right-2.5 top-1/2 flex -translate-y-1/2 items-center gap-1.5">
                 {searchStatus === 'loading' && (
@@ -2851,13 +2774,12 @@ export function PlayPage({
                 {activeTab !== 'recommend' && (
                   <Button
                     size="sm"
-                    icon={<Wand2 className="h-3.5 w-3.5" />}
                     onClick={() => {
                       commitQuery('');
                       setActiveTab('recommend');
                     }}
                   >
-                    맞춤 추천 곡 보기
+                    추천 곡 보기
                   </Button>
                 )}
               </div>
@@ -2948,12 +2870,6 @@ export function PlayPage({
                           #{idx + 1}
                         </div>
                       )}
-
-                      {activeTab === 'recommend' && group.recommendation && (
-                        <div className="pointer-events-none absolute bottom-1.5 left-1.5 rounded-md border border-[#34D399]/45 bg-black/80 px-1.5 py-0.5 font-display text-[9px] font-black text-[#34D399] backdrop-blur-md">
-                          {group.recommendation.matchPercent}%
-                        </div>
-                      )}
                     </div>
 
                     {/* Center Metadata */}
@@ -2964,9 +2880,7 @@ export function PlayPage({
                             'h-4 w-4 shrink-0',
                             group.isBuiltin
                               ? 'fill-[#34D399] text-[#08101D]'
-                              : rep.source === 'ai'
-                                ? 'fill-[#38BDF8] text-[#08101D]'
-                                : 'fill-[#C084FC] text-[#08101D]'
+                              : 'fill-white/70 text-[#08101D]'
                           )}
                         />
                         <h3 className="truncate text-sm font-extrabold text-white sm:text-[15px]">
@@ -2978,12 +2892,6 @@ export function PlayPage({
                         {group.artist} ·{' '}
                         <span className="text-white/55">채보 {group.creatorName}</span>
                       </p>
-
-                      {activeTab === 'recommend' && group.recommendation && (
-                        <p className="truncate text-[11px] font-semibold text-[var(--bv-primary)]">
-                          ✦ {group.recommendation.primaryReason}
-                        </p>
-                      )}
 
                       <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 pt-0.5 text-[11px] text-white/55 bv-tabular">
                         <span className="inline-flex items-center gap-0.5" title="인기도">
@@ -3097,81 +3005,15 @@ export function PlayPage({
                 icon={<ChevronDown className="h-4 w-4" />}
                 onClick={() => setVisibleCount((c) => c + PAGE_SIZE)}
               >
-                결과 더 보기
+                더 보기
               </Button>
-            </div>
-          )}
-
-          {/* Companion Recent-Play Similarity Strip when searching with a keyword */}
-          {companionSimilarItems.length > 0 && resultCategory !== 'creators' && (
-            <div className="bv-panel mt-6 min-w-0 space-y-3 p-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2 text-xs font-bold text-white sm:text-sm">
-                  <Wand2 className="h-4 w-4 text-[var(--bv-primary)]" />
-                  <span>최근 플레이한 곡과 비슷한 알고리즘 추천</span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    commitQuery('');
-                    setActiveTab('recommend');
-                  }}
-                  className="text-xs font-bold text-[var(--bv-primary)] hover:underline"
-                >
-                  추천 탭 전체 보기 →
-                </button>
-              </div>
-              <div className="grid min-w-0 gap-2.5 sm:grid-cols-2">
-                {companionSimilarItems.map((item) => (
-                  <div
-                    key={item.chart.id}
-                    onClick={() => {
-                      const targetGroup = groupChartsIntoSongSets({
-                        charts: [item.chart],
-                        recommendationMap: recBundle.byChartId,
-                      })[0];
-                      if (targetGroup) {
-                        commitQuery('');
-                        setActiveTab('recommend');
-                        handleSelectSongGroup(targetGroup, true);
-                      }
-                    }}
-                    className="flex min-w-0 cursor-pointer items-center gap-3 overflow-hidden rounded-xl border border-white/10 bg-black/35 p-2.5 transition hover:border-white/25"
-                  >
-                    <ChartArtwork chart={item.chart} className="h-12 w-20 shrink-0 rounded-lg" />
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center justify-between gap-1">
-                        <span className="truncate text-xs font-bold text-white">
-                          {item.chart.title}
-                        </span>
-                        <span className="shrink-0 font-display text-[10px] font-bold text-[#34D399]">
-                          {item.matchPercent}%
-                        </span>
-                      </div>
-                      <p className="mt-0.5 truncate text-[10px] text-white/60">
-                        ✦ {item.primaryReason}
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        handleLaunchPlay(item.chart);
-                      }}
-                      className="bv-play-trigger flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-white"
-                    >
-                      <Play className="ml-0.5 h-3.5 w-3.5 fill-current" />
-                    </button>
-                  </div>
-                ))}
-              </div>
             </div>
           )}
         </div>
       </div>
 
-      {/* DJMAX Arcade Keyboard Legend Bar (Desktop Bottom Floating Dock) */}
-      <div className="bv-glass pointer-events-none fixed bottom-4 left-1/2 z-30 hidden -translate-x-1/2 items-center gap-4 rounded-full border border-white/14 px-5 py-2 text-[11px] text-white/75 lg:flex">
+      {/* Arcade Keyboard Legend Bar (Desktop Bottom Floating Dock) */}
+      <div className="bv-glass pointer-events-none fixed bottom-4 left-1/2 z-30 hidden w-max max-w-[calc(100vw-2rem)] -translate-x-1/2 items-center gap-3.5 whitespace-nowrap rounded-full border border-white/12 px-5 py-2 text-[11px] text-white/70 lg:flex">
         <span className="inline-flex items-center gap-1.5">
           <span className="bv-keycap">↑</span>
           <span className="bv-keycap">↓</span>
@@ -3199,11 +3041,9 @@ export function PlayPage({
           <span className="bv-keycap">R</span>
           <span>랜덤</span>
         </span>
-        <span className="inline-flex items-center gap-1.5 font-bold text-white">
-          <span className="bv-keycap border-[var(--bv-primary)]/50 text-[var(--bv-primary)]">
-            Enter
-          </span>
-          <span>PLAY!</span>
+        <span className="inline-flex items-center gap-1.5 font-semibold text-white">
+          <span className="bv-keycap">Enter</span>
+          <span>플레이</span>
         </span>
       </div>
 

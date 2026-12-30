@@ -6,7 +6,7 @@ export function ProgressBar({
   max = 100,
   className,
   heightClass = 'h-2',
-  colorClass = 'bv-gradient-bg',
+  colorClass = 'bg-[#EAB308]',
 }: {
   value: number;
   max?: number;
@@ -16,11 +16,11 @@ export function ProgressBar({
 }) {
   const pct = max > 0 ? Math.max(0, Math.min(100, (value / max) * 100)) : 0;
   return (
-    <div className={cn('w-full overflow-hidden rounded-full bg-white/8', heightClass, className)}>
+    <div className={cn('w-full overflow-hidden rounded-full bg-white/[0.08]', heightClass, className)}>
       <motion.div
         initial={{ width: 0 }}
         animate={{ width: `${pct}%` }}
-        transition={{ duration: 0.55, ease: [0.22, 1, 0.36, 1] }}
+        transition={{ duration: 0.5, ease: [0.22, 1, 0.36, 1] }}
         className={cn('h-full rounded-full', colorClass)}
       />
     </div>

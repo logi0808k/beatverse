@@ -427,16 +427,14 @@ export function ProfilePage({
           )}
         </div>
 
-        {/* 2x3 Tactile Glass Bento Launchpad Grid (Own Account Hub) */}
+        {/* 2x3 Clean Matte Bento Grid (Rhythm Plus V2 Account Hub Style) */}
         {!isViewingOther && (
-          <div className="grid gap-3.5 sm:grid-cols-2">
+          <div className="grid gap-3 sm:grid-cols-2">
             {[
               {
                 id: 'settings',
                 title: '설정',
-                sub: `노트 속도 x${settings.noteSpeed.toFixed(1)} · 키보드 & 오디오 보정`,
                 icon: Settings,
-                color: '#38BDF8',
                 onClick: () => {
                   sharedAudioEngine.playUiNavSfx();
                   onNavigate?.('settings');
@@ -445,17 +443,13 @@ export function ProfilePage({
               {
                 id: 'skins',
                 title: '스킨',
-                sub: `보유 스킨 ${unlockedSkins.length}/${SKINS.length} · 노트 & 판정선 테마`,
                 icon: Palette,
-                color: '#C084FC',
                 onClick: () => openWorkspaceTab('skins'),
               },
               {
                 id: 'results',
-                title: '내 게임 결과 & 레이더',
-                sub: `플레이 ${profile.totalPlays}회 · 최고 ${formatNumber(profile.bestScore)} · 정확도 ${profile.averageAccuracy.toFixed(1)}%`,
+                title: '내 게임 결과',
                 icon: Headphones,
-                color: '#34D399',
                 onClick: () => {
                   sharedAudioEngine.playUiNavSfx();
                   if (onNavigate) onNavigate('collection');
@@ -464,35 +458,19 @@ export function ProfilePage({
               {
                 id: 'achievements',
                 title: '내 업적',
-                sub: `달성 ${unlockedAchievements.length}/${ACHIEVEMENTS.length} · 총 ${formatNumber(profile.totalXp)} XP`,
                 icon: Trophy,
-                color: '#FBBF24',
                 onClick: () => openWorkspaceTab('achievements'),
               },
               {
                 id: 'community',
-                title: '내 제작 맵 & 커뮤니티',
-                sub: `제작 채보 ${createdCharts.length}개 · 즐겨찾기 ${favoriteCharts.length}개`,
+                title: '제작한 맵',
                 icon: Globe,
-                color: '#60A5FA',
-                onClick: () => {
-                  if (createdCharts.length > 0) openWorkspaceTab('created');
-                  else if (onNavigate) {
-                    sharedAudioEngine.playUiNavSfx();
-                    onNavigate('community');
-                  } else {
-                    openWorkspaceTab('created');
-                  }
-                },
+                onClick: () => openWorkspaceTab('created'),
               },
               {
                 id: 'auth',
-                title: user ? '로그아웃' : '계정 로그인 / 동기화',
-                sub: user
-                  ? '현재 클라우드 계정에서 안전하게 로그아웃'
-                  : '클라우드에 레벨·스킨·기록을 영구 보관하세요',
+                title: user ? '로그아웃' : '로그인',
                 icon: user ? LogOut : LogIn,
-                color: user ? '#FB7185' : '#38BDF8',
                 onClick: () => {
                   sharedAudioEngine.playClickSfx(false);
                   if (user) signOut();
@@ -505,22 +483,14 @@ export function ProfilePage({
                 <motion.button
                   key={tile.id}
                   type="button"
-                  whileHover={{ y: -3, scale: 1.012 }}
-                  whileTap={{ scale: 0.975 }}
+                  whileHover={{ y: -2 }}
+                  whileTap={{ scale: 0.98 }}
                   transition={SPRING_CHEWY}
                   onClick={tile.onClick}
-                  className="bv-panel bv-spotlight group flex min-h-[108px] flex-col justify-between rounded-2xl p-5 text-left"
+                  className="bv-panel flex min-h-[104px] flex-col justify-between rounded-2xl p-5 text-left transition hover:border-white/20 hover:bg-white/[0.06]"
                 >
-                  <div
-                    className="flex h-9 w-9 items-center justify-center rounded-xl transition-transform group-hover:scale-110"
-                    style={{ backgroundColor: `${tile.color}1E`, color: tile.color }}
-                  >
-                    <Icon className="h-5 w-5" />
-                  </div>
-                  <div className="mt-3">
-                    <div className="text-base font-extrabold text-white">{tile.title}</div>
-                    <div className="mt-0.5 truncate text-xs text-white/55">{tile.sub}</div>
-                  </div>
+                  <Icon className="h-5 w-5 text-white/75" />
+                  <div className="mt-3 text-sm font-bold text-white">{tile.title}</div>
                 </motion.button>
               );
             })}
@@ -612,15 +582,15 @@ export function ProfilePage({
                   setTab(t.id as typeof tab);
                 }}
                 className={cn(
-                  'relative inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-bold transition',
-                  active ? 'text-[#050912]' : 'text-white/65 hover:text-white'
+                  'relative inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-semibold transition',
+                  active ? 'text-white' : 'text-white/60 hover:text-white'
                 )}
               >
                 {active && (
                   <motion.span
                     layoutId="profile-workspace-tab-pill"
                     transition={SPRING_CHEWY}
-                    className="bv-gradient-bg absolute inset-0 rounded-full shadow"
+                    className="absolute inset-0 rounded-full border border-white/22 bg-white/[0.1]"
                   />
                 )}
                 <Icon className="relative z-10 h-3.5 w-3.5" />

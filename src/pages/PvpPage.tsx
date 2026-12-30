@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
-  Activity,
   Bot,
   CheckCircle2,
   Copy,
@@ -18,7 +17,6 @@ import {
   RefreshCw,
   Send,
   ShieldAlert,
-  Sparkles,
   Swords,
   Trophy,
   Users,
@@ -913,60 +911,46 @@ export function PvpPage({
   }
 
   // =========================================================================
-  // VIEW B: DJMAX ARENA MAIN HUB (LADDER MATCH / OPEN MATCH / TIERS & RECORDS)
+  // VIEW B: ARENA MAIN HUB
   // =========================================================================
   return (
     <div className="space-y-6">
-      {/* Arena Hero & Player DJ Plate Banner */}
-      <div className="grid gap-5 lg:grid-cols-3">
-        <div className="bv-panel relative flex flex-col justify-between overflow-hidden border-[var(--bv-border-strong)] p-6 lg:col-span-2">
-          <div className="pointer-events-none absolute -right-12 -top-12 h-56 w-56 rounded-full bg-[#9B6CFF]/15 blur-3xl" />
-          <div className="pointer-events-none absolute -bottom-16 left-16 h-48 w-48 rounded-full bg-[#00D9FF]/12 blur-3xl" />
-
-          <div className="relative z-10 space-y-2">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-[#00D9FF]/45 bg-[#00D9FF]/15 px-3 py-1 font-display text-[11px] font-black tracking-wider text-[#00D9FF]">
-                <Swords className="h-3.5 w-3.5" /> BEATVERSE ONLINE VERSUS ARENA
-              </span>
-              <Badge
-                className={
-                  connected
-                    ? 'bg-[#2DE0A0]/15 text-[#2DE0A0]'
-                    : 'bg-[#FF4F7D]/15 text-[#FF88A8]'
-                }
-              >
-                {connected ? (
-                  <>
-                    <Wifi className="h-3 w-3" /> ONLINE {pingMs !== null ? `· ${pingMs}ms` : ''}
-                  </>
-                ) : (
-                  <>
-                    <WifiOff className="h-3 w-3" /> 재연결 중...
-                  </>
-                )}
-              </Badge>
-              <span className="rounded-full bg-white/6 px-2.5 py-1 text-[11px] font-semibold text-[var(--bv-text-muted)]">
-                접속자 <strong className="text-white">{Math.max(1, onlineCount)}</strong>명 · 매칭 대기{' '}
-                <strong className="text-[#00D9FF]">{queueCount}</strong>명
-              </span>
-            </div>
-
-            <h1 className="text-2xl font-black tracking-tight text-[var(--bv-text)] sm:text-3xl">
-              DJ ARENA · LADDER & OPEN MATCH
+      {/* Arena Header & Player Battle Card */}
+      <div className="grid gap-4 lg:grid-cols-3">
+        <div className="bv-panel flex flex-col justify-between p-6 lg:col-span-2">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h1 className="text-2xl font-extrabold tracking-tight text-white sm:text-3xl">
+              아레나
             </h1>
-            <p className="max-w-2xl text-xs leading-relaxed text-[var(--bv-text-muted)] sm:text-sm">
-              실시간 1:1 래더 승급전으로 티어를 올리거나 오픈 매치 대기실에서 양측 랜덤 룰렛·하드 판정 대결을
-              즐기세요. 대기 상대가 없을 때도 4단계 AI 라이벌과 즉시 실전 대결이 가능합니다.
-            </p>
+            <Badge
+              className={
+                connected
+                  ? 'bg-[#34D399]/15 text-[#34D399]'
+                  : 'bg-[#F43F5E]/15 text-[#FDA4AF]'
+              }
+            >
+              {connected ? (
+                <>
+                  <Wifi className="h-3 w-3" /> ONLINE {pingMs !== null ? `· ${pingMs}ms` : ''}
+                </>
+              ) : (
+                <>
+                  <WifiOff className="h-3 w-3" /> 연결 중...
+                </>
+              )}
+            </Badge>
+            <span className="rounded-md bg-white/[0.05] px-2.5 py-0.5 text-[11px] text-white/60">
+              접속 {Math.max(1, onlineCount)}명 · 대기 {queueCount}명
+            </span>
           </div>
 
           {/* Arena Mode Tabs */}
-          <div className="relative z-10 mt-5 flex flex-wrap gap-2">
+          <div className="mt-5 inline-flex flex-wrap gap-1.5 self-start rounded-xl border border-white/10 bg-black/35 p-1">
             {(
               [
-                { id: 'ladder', label: 'LADDER MATCH (래더 매치)', icon: Radar },
-                { id: 'open', label: 'OPEN MATCH (오픈 대기실)', icon: Users },
-                { id: 'records', label: 'TIERS & HISTORY (티어·전적)', icon: Trophy },
+                { id: 'ladder', label: '래더 매치', icon: Radar },
+                { id: 'open', label: '오픈 대기실', icon: Users },
+                { id: 'records', label: '티어 · 전적', icon: Trophy },
               ] as const
             ).map((t) => {
               const Icon = t.icon;
@@ -979,13 +963,13 @@ export function PvpPage({
                     sharedAudioEngine.playClickSfx(false);
                     setArenaTab(t.id);
                   }}
-                  className={`inline-flex items-center gap-2 rounded-2xl border px-4 py-2.5 text-xs font-extrabold transition ${
+                  className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold transition ${
                     active
-                      ? 'bv-gradient-bg border-white/25 text-white shadow-[var(--bv-glow-primary)]'
-                      : 'border-[var(--bv-border)] bg-[var(--bv-bg-elevated)] text-[var(--bv-text-muted)] hover:border-white/25 hover:text-[var(--bv-text)]'
+                      ? 'bg-white text-[#090B10]'
+                      : 'text-white/60 hover:text-white'
                   }`}
                 >
-                  <Icon className="h-4 w-4" />
+                  <Icon className="h-3.5 w-3.5" />
                   <span>{t.label}</span>
                 </button>
               );
@@ -1068,31 +1052,20 @@ export function PvpPage({
         <div className="grid gap-5 lg:grid-cols-5">
           {/* Quick Ladder Queue Radar Card */}
           <Card className="flex flex-col justify-between space-y-5 p-6 lg:col-span-3">
-            <div className="space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="inline-flex items-center gap-1.5 font-display text-xs font-black tracking-wider text-[#C1A3FF]">
-                  <Sparkles className="h-4 w-4" /> RANKED LADDER MATCHMAKING
-                </span>
-                {(!user || profile.isLocalGuest) && (
-                  <input
-                    value={nickname}
-                    onChange={(e) => {
-                      setNicknameEdited(true);
-                      setNickname(e.target.value);
-                    }}
-                    maxLength={24}
-                    placeholder="표시 닉네임"
-                    className="w-36 rounded-xl border border-[var(--bv-border)] bg-[var(--bv-bg-elevated)] px-2.5 py-1 text-xs text-[var(--bv-text)] outline-none"
-                  />
-                )}
-              </div>
-              <h2 className="text-xl font-extrabold text-[var(--bv-text)]">
-                실시간 1:1 래더 매칭 탐색
-              </h2>
-              <p className="text-xs leading-relaxed text-[var(--bv-text-muted)]">
-                선호 키 모드를 선택하고 매칭을 시작하면 대기 중인 온라인 플레이어와 즉시 매칭되며, 내 LP
-                티어에 적합한 난이도의 스테이지가 자동 추첨됩니다.
-              </p>
+            <div className="flex items-center justify-between">
+              <h2 className="text-lg font-extrabold text-white">1:1 래더 매칭</h2>
+              {(!user || profile.isLocalGuest) && (
+                <input
+                  value={nickname}
+                  onChange={(e) => {
+                    setNicknameEdited(true);
+                    setNickname(e.target.value);
+                  }}
+                  maxLength={24}
+                  placeholder="닉네임"
+                  className="w-36 rounded-xl border border-white/10 bg-black/35 px-2.5 py-1 text-xs text-white outline-none"
+                />
+              )}
             </div>
 
             {/* Preferred Key Selector */}
@@ -1153,7 +1126,7 @@ export function PvpPage({
                 icon={<Swords className="h-5 w-5" />}
                 onClick={handleStartLadderQueue}
               >
-                {connected ? 'LADDER MATCH 시작 (실시간 매칭)' : '대전 서버 연결 대기 중...'}
+                {connected ? '매칭 시작' : '서버 연결 중...'}
               </Button>
             )}
           </Card>
@@ -1161,16 +1134,7 @@ export function PvpPage({
           {/* Instant AI Rival Challenge Card */}
           <Card className="flex flex-col justify-between space-y-4 p-6 lg:col-span-2">
             <div>
-              <span className="inline-flex items-center gap-1.5 font-display text-[11px] font-black tracking-wider text-[#00D9FF]">
-                <Bot className="h-4 w-4" /> AI RIVAL ARENA
-              </span>
-              <h2 className="mt-1 text-lg font-extrabold text-[var(--bv-text)]">
-                AI 라이벌 즉시 랭크전
-              </h2>
-              <p className="mt-1 text-xs text-[var(--bv-text-muted)]">
-                접속 중인 상대가 없어도 티어별 AI DJ와 실시간 페이스메이커 대결 및 LP 승급전을 바로 플레이할 수
-                있습니다.
-              </p>
+              <h2 className="text-lg font-extrabold text-white">AI 라이벌 대전</h2>
             </div>
 
             <div className="space-y-2">
@@ -1363,36 +1327,25 @@ export function PvpPage({
             {/* Join by 6-digit Code */}
             <Card className="flex flex-col justify-between space-y-4 p-6">
               <div className="space-y-3">
-                <h2 className="flex items-center gap-2 text-base font-extrabold text-[var(--bv-text)]">
-                  <Swords className="h-4 w-4 text-[#00D9FF]" />
-                  6자리 초대 코드로 바로 입장
+                <h2 className="flex items-center gap-2 text-base font-extrabold text-white">
+                  <Swords className="h-4 w-4 text-white/70" />
+                  초대 코드로 입장
                 </h2>
-                <p className="text-xs leading-relaxed text-[var(--bv-text-muted)]">
-                  친구가 공유한 초대 코드를 입력하면 비공개 커스텀 방에도 즉시 합류할 수 있습니다.
+                <p className="text-xs text-white/55">
+                  6자리 초대 코드를 입력해 대기실에 합류합니다.
                 </p>
-                <form onSubmit={handleJoinByCode} className="flex gap-2 pt-2">
+                <form onSubmit={handleJoinByCode} className="flex gap-2 pt-1">
                   <input
                     value={joinCode}
                     onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
-                    placeholder="예: BV7K9Q"
+                    placeholder="코드 입력 (예: BV7K9Q)"
                     maxLength={8}
-                    className="flex-1 rounded-xl border border-[var(--bv-border)] bg-[var(--bv-bg-elevated)] px-4 py-3 font-display text-base font-bold uppercase tracking-widest text-[var(--bv-text)] outline-none focus:border-[var(--bv-secondary)]"
+                    className="flex-1 rounded-xl border border-white/12 bg-black/40 px-4 py-2.5 font-display text-base font-bold uppercase tracking-widest text-white outline-none focus:border-white/30"
                   />
                   <Button type="submit" size="lg" disabled={!connected}>
                     입장
                   </Button>
                 </form>
-              </div>
-
-              <div className="space-y-2 rounded-2xl bg-[var(--bv-bg-elevated)] p-4 text-xs text-[var(--bv-text-muted)]">
-                <div className="flex items-center gap-1.5 font-bold text-[var(--bv-text)]">
-                  <Activity className="h-3.5 w-3.5 text-[#00D9FF]" /> DJ ARENA 핵심 기능
-                </div>
-                <ul className="space-y-1 text-[11px]">
-                  <li>• <strong>동기화 VS 로딩 배리어</strong>: 양측 영상·채보 로딩이 모두 완료된 뒤 동시에 3-2-1 카운트다운이 시작됩니다.</li>
-                  <li>• <strong>양측 랜덤 룰렛</strong>: 방장과 도전자가 각자 1곡씩 고르면 50:50 슬롯 추첨으로 대전 곡이 결정됩니다.</li>
-                  <li>• <strong>끊김 자동 복구</strong>: 일시적인 모바일/와이파이 전환 시 7초 이내 세션을 자동 복구합니다.</li>
-                </ul>
               </div>
             </Card>
           </div>

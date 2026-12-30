@@ -235,12 +235,11 @@ export function AuthModal() {
       }}
       title={
         mode === 'signin'
-          ? 'BEATVERSE 로그인'
+          ? '로그인'
           : mode === 'signup'
-            ? 'BEATVERSE 회원가입'
+            ? '회원가입'
             : '비밀번호 재설정'
       }
-      subtitle="Supabase Auth로 계정, 이메일 인증, 비밀번호 재설정을 안전하게 처리합니다."
     >
       {!isConfigured ? (
         <div className="space-y-4">

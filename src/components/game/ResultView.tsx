@@ -11,9 +11,7 @@ import {
   RotateCcw,
   ShieldAlert,
   ShieldCheck,
-  Sparkles,
   Trophy,
-  Wand2,
   XCircle,
 } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
@@ -189,23 +187,23 @@ export function ResultView({
           </motion.div>
         )}
 
-        {/* Level-Up Celebration Banner */}
+        {/* Level-Up Banner */}
         {leveledUp && (
           <motion.div
-            initial={{ opacity: 0, scale: 0.9, y: -16 }}
+            initial={{ opacity: 0, scale: 0.96, y: -12 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
-            className="bv-gradient-bg relative overflow-hidden rounded-3xl p-5 text-center shadow-[var(--bv-glow-primary)]"
+            className="relative overflow-hidden rounded-2xl border border-[#EAB308]/45 bg-[#15130C] p-5 text-center"
           >
             <div className="relative z-10 flex flex-col items-center gap-1">
-              <div className="flex items-center gap-2 text-xs font-bold tracking-widest text-white/90">
-                <Sparkles className="h-4 w-4" /> LEVEL UP CELEBRATION <Sparkles className="h-4 w-4" />
+              <div className="font-display text-xs font-bold tracking-widest text-[#EAB308]">
+                LEVEL UP
               </div>
               <div className="font-display text-3xl font-black text-white">
                 Lv.{result.levelBefore} → Lv.{result.levelAfter}
               </div>
               {result.unlockedSkins.length > 0 && (
-                <p className="mt-1 text-xs font-semibold text-white/95">
-                  신규 스킨 해금: {result.unlockedSkins.map((id) => getSkinById(id).name).join(', ')}
+                <p className="mt-1 text-xs font-medium text-white/80">
+                  해금된 스킨: {result.unlockedSkins.map((id) => getSkinById(id).name).join(', ')}
                 </p>
               )}
             </div>
@@ -479,24 +477,12 @@ export function ResultView({
             </div>
           )}
 
-          {/* Next Challenge & Similar Difficulty Recommendations */}
+          {/* Next Songs */}
           {nextRecommendations.length > 0 && onPlayRecommended && (
             <div className="mt-5 space-y-2.5 rounded-2xl border border-[var(--bv-border)] bg-[var(--bv-bg-elevated)] p-4">
-              <div className="flex items-center justify-between">
-                <span className="flex items-center gap-1.5 text-xs font-bold text-[var(--bv-text)]">
-                  <Wand2 className="h-3.5 w-3.5 text-[var(--bv-primary)]" />
-                  이번 플레이 결과 기반 다음 추천 곡
-                </span>
-                <span className="text-[11px] text-[var(--bv-text-subtle)]">
-                  {result.cleared && !result.failed && result.accuracy >= 95
-                    ? '고정확도 클리어 · 한 단계 도전'
-                    : isStageOut
-                      ? '콤보 안정화 빌드업 추천'
-                      : '유사 난이도 추천'}
-                </span>
-              </div>
+              <div className="text-xs font-bold text-white">다음 추천 곡</div>
               <div className="grid gap-2.5 sm:grid-cols-3">
-                {nextRecommendations.map(({ chart: recChart, badge, reason }) => (
+                {nextRecommendations.map(({ chart: recChart }) => (
                   <div
                     key={recChart.id}
                     className="flex items-center gap-2.5 rounded-xl border border-[var(--bv-border)] bg-[var(--bv-bg-secondary)] p-2.5 transition hover:border-[var(--bv-border-strong)]"
@@ -506,21 +492,18 @@ export function ResultView({
                       className="h-11 w-16 shrink-0 rounded-lg"
                     />
                     <div className="min-w-0 flex-1">
-                      <span className="inline-block rounded bg-[var(--bv-primary-soft)] px-1.5 py-0.2 text-[9px] font-bold text-[var(--bv-primary)]">
-                        {badge}
-                      </span>
-                      <div className="mt-0.5 truncate text-xs font-bold text-[var(--bv-text)]">
+                      <div className="truncate text-xs font-bold text-[var(--bv-text)]">
                         {recChart.title}
                       </div>
                       <div className="truncate text-[10px] text-[var(--bv-text-muted)]">
-                        {reason}
+                        {recChart.keyCount}K · Lv.{recChart.levelRating}
                       </div>
                     </div>
                     <button
                       type="button"
                       onClick={() => onPlayRecommended(recChart)}
                       title={`${recChart.title} 바로 플레이`}
-                      className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--bv-primary)] text-[#090A0D] transition hover:brightness-110"
+                      className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white text-[#090B10] transition hover:bg-white/90"
                     >
                       <Play className="ml-0.5 h-3.5 w-3.5 fill-current" />
                     </button>

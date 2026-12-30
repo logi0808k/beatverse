@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   ClipboardPaste,
   Copy,
+  Cpu,
   Download,
   Eraser,
   FileJson,
@@ -20,7 +21,6 @@ import {
   Save,
   ShieldCheck,
   SkipBack,
-  Sparkles,
   Trash2,
   Undo2,
   Upload,
@@ -620,16 +620,16 @@ export function StudioPage({
         {/* Left: Mode Switcher Capsule */}
         <div className="flex flex-wrap items-center gap-2.5">
           <div className="flex items-center gap-2 pr-1">
-            <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-[var(--bv-primary)]/18 text-[var(--bv-primary)]">
+            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-white/[0.06] text-white/80">
               <Wrench className="h-4 w-4" />
             </div>
-            <span className="text-sm font-black tracking-tight text-white">채보 스튜디오</span>
+            <span className="text-sm font-extrabold tracking-tight text-white">스튜디오</span>
           </div>
 
-          <div className="inline-flex items-center gap-1 rounded-full border border-white/12 bg-black/40 p-1">
+          <div className="inline-flex items-center gap-1 rounded-full border border-white/10 bg-black/40 p-1">
             {(
               [
-                { id: 'ai', label: 'AI 자동 생성', icon: Sparkles },
+                { id: 'ai', label: '자동 생성', icon: Cpu },
                 { id: 'editor', label: '채보 에디터', icon: Music2 },
                 { id: 'drafts', label: `임시 저장 (${drafts.length})`, icon: FolderOpen },
               ] as const
@@ -646,15 +646,15 @@ export function StudioPage({
                     setTab(t.id);
                   }}
                   className={cn(
-                    'relative flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-bold transition',
-                    active ? 'text-[#050912]' : 'text-white/65 hover:text-white'
+                    'relative flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold transition',
+                    active ? 'text-white' : 'text-white/55 hover:text-white'
                   )}
                 >
                   {active && (
                     <motion.span
                       layoutId="studio-mode-pill"
                       transition={SPRING_CHEWY}
-                      className="bv-gradient-bg absolute inset-0 rounded-full shadow"
+                      className="absolute inset-0 rounded-full border border-white/22 bg-white/[0.1]"
                     />
                   )}
                   <Icon className="relative z-10 h-3.5 w-3.5" />
@@ -773,7 +773,7 @@ export function StudioPage({
               </Button>
               <Button
                 size="sm"
-                variant="gold"
+                variant="primary"
                 icon={<Upload className="h-3.5 w-3.5" />}
                 onClick={() => setPublishOpen(true)}
               >
@@ -1495,10 +1495,10 @@ export function StudioPage({
                 onClick={togglePreview}
                 aria-label={previewPlaying ? '미리듣기 정지' : '미리듣기 재생'}
                 className={cn(
-                  'flex h-10 w-10 shrink-0 items-center justify-center rounded-full transition',
+                  'flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition',
                   previewPlaying
-                    ? 'bg-[#FB7185] text-white shadow-[0_0_20px_rgba(251,113,133,0.45)]'
-                    : 'bv-gradient-bg text-[#050912] shadow-[var(--bv-glow-primary)]'
+                    ? 'bg-[#F43F5E] text-white'
+                    : 'bg-white text-[#090B10] hover:bg-white/90'
                 )}
               >
                 {previewPlaying ? (

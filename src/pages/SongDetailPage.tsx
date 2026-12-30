@@ -14,11 +14,9 @@ import {
   Play,
   Send,
   Share2,
-  Sparkles,
   Trash2,
   User,
   Volume2,
-  Wand2,
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { usePreviewPlayer } from '../contexts/PreviewPlayerContext';
@@ -294,13 +292,14 @@ export function SongDetailPage({
             <div className="mt-6 flex flex-wrap items-center gap-2.5">
               <Button
                 size="lg"
-                icon={<Play className="h-5 w-5 fill-current" />}
+                variant="play"
+                icon={<Play className="h-4 w-4 fill-current" />}
                 onClick={() => {
                   stopPreview();
                   onPlay(chart);
                 }}
               >
-                플레이 시작
+                플레이
               </Button>
               <Button
                 size="md"
@@ -424,8 +423,8 @@ export function SongDetailPage({
                   </span>
                   <span className="text-[var(--bv-text-subtle)]">{s.noteCount} 노트</span>
                   {recommendedSiblingId === s.id && (
-                    <span className="inline-flex items-center gap-0.5 rounded-full bg-[var(--bv-success)]/16 px-2 py-0.5 text-[10px] font-bold text-[var(--bv-success)]">
-                      <Sparkles className="h-2.5 w-2.5" /> 추천 난이도
+                    <span className="rounded bg-white/10 px-1.5 py-0.5 text-[10px] font-semibold text-white/80">
+                      권장
                     </span>
                   )}
                 </button>
@@ -451,11 +450,11 @@ export function SongDetailPage({
               placeholder={
                 profile.isBanned
                   ? '계정이 정지되어 댓글을 작성할 수 없습니다.'
-                  : isConfigured && !chart.isBuiltin
-                    ? '채보에 대한 감상이나 피드백을 남겨보세요...'
-                    : 'Supabase에 게시된 커뮤니티 맵에서 댓글을 작성할 수 있습니다.'
+                  : !chart.isBuiltin
+                    ? '댓글 남기기...'
+                    : '유저 제작 맵에서 댓글을 남길 수 있습니다.'
               }
-              className="flex-1 rounded-xl border border-[var(--bv-border)] bg-[var(--bv-bg-elevated)] px-3.5 py-2 text-sm text-[var(--bv-text)] outline-none focus:border-[var(--bv-primary)] disabled:opacity-55"
+              className="flex-1 rounded-xl border border-[var(--bv-border)] bg-[var(--bv-bg-elevated)] px-3.5 py-2 text-sm text-[var(--bv-text)] outline-none focus:border-white/25 disabled:opacity-55"
             />
             <Button type="submit" disabled={Boolean(profile.isBanned)} icon={<Send className="h-4 w-4" />}>
               등록
@@ -464,9 +463,7 @@ export function SongDetailPage({
 
           {comments.length === 0 ? (
             <p className="py-4 text-center text-xs text-[var(--bv-text-subtle)]">
-              {chart.isBuiltin || !isConfigured
-                ? '공식 내장 곡 또는 Supabase 미연결 상태에서는 실시간 댓글 DB가 비활성화됩니다.'
-                : '첫 번째 댓글을 남겨보세요!'}
+              {chart.isBuiltin ? '공식 곡입니다.' : '아직 등록된 댓글이 없습니다.'}
             </p>
           ) : (
             <div className="space-y-3">
@@ -563,18 +560,10 @@ export function SongDetailPage({
         </Card>
       </div>
 
-      {/* Similar Songs Recommendation Section */}
+      {/* Similar Songs Section */}
       {similarSongs.length > 0 && (
         <section className="space-y-3">
-          <div className="flex items-center justify-between">
-            <h2 className="flex items-center gap-2 text-base font-bold text-[var(--bv-text)]">
-              <Wand2 className="h-4 w-4 text-[var(--bv-primary)]" />
-              이 곡과 비슷한 추천 곡
-            </h2>
-            <span className="text-xs text-[var(--bv-text-subtle)]">
-              BPM · 장르 태그 · 난이도 유사도 기반
-            </span>
-          </div>
+          <h2 className="text-base font-bold text-[var(--bv-text)]">비슷한 곡</h2>
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             {similarSongs.map((item) => (
               <Card
@@ -589,9 +578,6 @@ export function SongDetailPage({
                     className="h-full w-full"
                     imgClassName="transition duration-300 group-hover:scale-105"
                   />
-                  <span className="absolute right-2 top-2 rounded-full bg-black/75 px-2 py-0.5 font-display text-[10px] font-bold text-[var(--bv-success)]">
-                    {item.matchPercent}% 유사
-                  </span>
                 </div>
                 <div className="space-y-1.5 p-3">
                   <div className="truncate text-sm font-bold text-[var(--bv-text)]">
@@ -609,9 +595,6 @@ export function SongDetailPage({
                       {item.chart.keyCount}K · {item.chart.bpm} BPM
                     </span>
                   </div>
-                  <p className="truncate text-[10px] text-[var(--bv-primary)]">
-                    ✦ {item.primaryReason}
-                  </p>
                 </div>
               </Card>
             ))}

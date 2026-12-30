@@ -1,4 +1,4 @@
-import { AlertTriangle, Bug, CheckCircle2, Lock, Sparkles } from 'lucide-react';
+import { AlertTriangle, Bug, CheckCircle2, Lock } from 'lucide-react';
 import { APP_BETA_VERSION } from '../../types/beta';
 import { Button } from '../ui/Button';
 import { Modal } from '../ui/Modal';
@@ -16,8 +16,8 @@ export function BetaNoticeModal({
     <Modal
       open={open}
       onClose={onClose}
-      title="BEATVERSE 오픈 베타에 오신 것을 환영합니다"
-      subtitle={`Open Beta · ${APP_BETA_VERSION}`}
+      title="오픈 베타 안내"
+      subtitle={APP_BETA_VERSION}
       maxWidth="max-w-xl"
     >
       <div className="space-y-4 text-xs leading-relaxed text-[var(--bv-text-muted)]">
@@ -63,13 +63,9 @@ export function BetaNoticeModal({
           </div>
         </div>
 
-        <div className="flex items-start gap-2.5 rounded-xl bg-[var(--bv-bg-elevated)] p-3 text-[11px]">
-          <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-[#00D9FF]" />
-          <span>
-            플레이 중 오류나 불편한 점을 발견하시면 언제든지 상단 또는 우측 하단의{' '}
-            <strong className="text-[var(--bv-text)]">버그 제보</strong> 버튼으로 알려주세요.
-            제보 시 계정 정보나 민감한 키는 절대 수집하지 않습니다.
-          </span>
+        <div className="rounded-xl bg-[var(--bv-bg-elevated)] p-3 text-[11px]">
+          플레이 중 오류를 발견하시면 상단 알림 메뉴나 우측 하단의{' '}
+          <strong className="text-[var(--bv-text)]">버그 제보</strong>로 알려주세요.
         </div>
 
         <div className="flex flex-col gap-2 pt-2 sm:flex-row sm:justify-end">

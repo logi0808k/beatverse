@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Crown, Database, Loader2, Medal, Trophy } from 'lucide-react';
+import { Crown, Database, Loader2, Medal } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { fetchRankings } from '../services/repository';
 import { formatNumber } from '../lib/utils';
@@ -51,15 +51,7 @@ export function RankingPage({ onOpenCreator }: { onOpenCreator?: (userId: string
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="flex items-center gap-2 text-2xl font-extrabold text-[var(--bv-text)]">
-          <Trophy className="h-6 w-6 text-[#FFE066]" />
-          글로벌 랭킹
-        </h1>
-        <p className="mt-1 text-sm text-[var(--bv-text-muted)]">
-          Supabase PostgreSQL의 실제 서버 검증 기록을 기준으로 순위가 집계됩니다.
-        </p>
-      </div>
+      <h1 className="text-2xl font-extrabold text-white">랭킹</h1>
 
       <div className="flex flex-wrap gap-2">
         {TABS.map((t) => (
@@ -87,17 +79,13 @@ export function RankingPage({ onOpenCreator }: { onOpenCreator?: (userId: string
         <Card className="flex flex-col items-center justify-center gap-4 p-12 text-center">
           <Database className="h-10 w-10 text-[#FFBE3B]" />
           <div className="max-w-md space-y-1.5">
-            <h2 className="text-base font-bold text-[var(--bv-text)]">
-              Supabase 데이터베이스 연결이 필요합니다
-            </h2>
-            <p className="text-xs leading-relaxed text-[var(--bv-text-muted)]">
-              BEATVERSE는 가짜 랭킹 데이터를 표시하지 않습니다. <code>.env</code>에 Supabase
-              프로젝트 키를 연결하고 <code>supabase/migrations/001_initial_schema.sql</code>을
-              실행하면 실제 플레이어 랭킹이 표시됩니다.
+            <h2 className="text-base font-bold text-white">클라우드 연결이 필요합니다</h2>
+            <p className="text-xs leading-relaxed text-white/60">
+              온라인 서버가 연결되면 전체 플레이어 순위가 집계됩니다.
             </p>
           </div>
           <Button variant="secondary" onClick={() => setAuthModalOpen(true)}>
-            Supabase 연결 안내 보기
+            계정 연결 안내
           </Button>
         </Card>
       ) : error ? (

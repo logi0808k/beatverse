@@ -16,7 +16,7 @@ export function Badge({
     <span
       style={style}
       className={cn(
-        'inline-flex items-center gap-1 rounded-lg px-2 py-0.5 text-[11px] font-semibold tracking-wide',
+        'inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-semibold tracking-tight',
         className
       )}
     >
@@ -38,7 +38,7 @@ export function DifficultyBadge({
       style={{
         color: meta.color,
         backgroundColor: meta.bg,
-        border: `1px solid ${meta.color}40`,
+        border: `1px solid ${meta.color}36`,
       }}
     >
       <span>{meta.label}</span>
@@ -50,28 +50,28 @@ export function DifficultyBadge({
 export function SourceBadge({ source }: { source: ChartSource }) {
   if (source === 'ai') {
     return (
-      <Badge className="border border-[#00D9FF]/40 bg-[#00D9FF]/15 text-[#00D9FF]">
-        Gemini AI
+      <Badge className="border border-white/12 bg-white/[0.06] text-white/80">
+        AI
       </Badge>
     );
   }
   if (source === 'dsp') {
     return (
-      <Badge className="border border-[#FFBE3B]/40 bg-[#FFBE3B]/15 text-[#FFBE3B]">
-        DSP 베타
+      <Badge className="border border-white/12 bg-white/[0.06] text-white/75">
+        DSP
       </Badge>
     );
   }
   if (source === 'builtin') {
     return (
-      <Badge className="border border-[#9B6CFF]/40 bg-[#9B6CFF]/15 text-[#C1A3FF]">
-        공식 오리지널
+      <Badge className="border border-[#2DD4BF]/30 bg-[#2DD4BF]/12 text-[#5EEAD4]">
+        공식
       </Badge>
     );
   }
   return (
-    <Badge className="border border-white/15 bg-white/8 text-[var(--bv-text-muted)]">
-      수동 제작
+    <Badge className="border border-white/12 bg-white/[0.05] text-[var(--bv-text-muted)]">
+      유저
     </Badge>
   );
 }

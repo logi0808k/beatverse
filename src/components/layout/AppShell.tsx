@@ -53,16 +53,16 @@ const PRIMARY_HUBS: {
 ];
 
 const ARENA_SUB_TABS: { id: AppRoute; label: string; icon: typeof Swords }[] = [
-  { id: 'pvp', label: '1:1 실시간 대전', icon: Swords },
-  { id: 'mission', label: '라이선스 & 미션', icon: Target },
-  { id: 'ranking', label: '글로벌 랭킹', icon: Trophy },
+  { id: 'pvp', label: '1:1 대전', icon: Swords },
+  { id: 'mission', label: '미션 & 라이선스', icon: Target },
+  { id: 'ranking', label: '랭킹', icon: Trophy },
 ];
 
 const ACCOUNT_SUB_TABS: { id: AppRoute; label: string; icon: typeof User }[] = [
-  { id: 'profile', label: '계정 허브 & 스킨', icon: User },
-  { id: 'collection', label: '실력 레이더 & 주크박스', icon: Headphones },
-  { id: 'community', label: '커뮤니티 라운지', icon: Globe },
-  { id: 'settings', label: '게임 설정', icon: Settings },
+  { id: 'profile', label: '계정 & 스킨', icon: User },
+  { id: 'collection', label: '기록 분석 & OST', icon: Headphones },
+  { id: 'community', label: '커뮤니티', icon: Globe },
+  { id: 'settings', label: '설정', icon: Settings },
 ];
 
 function resolvePrimaryHub(route: AppRoute): PrimaryHubId | 'admin' {
@@ -210,32 +210,22 @@ export function AppShell({
           <div className="flex items-center gap-4 lg:gap-7">
             <motion.button
               type="button"
-              whileHover={{ scale: 1.03 }}
+              whileHover={{ scale: 1.02 }}
               whileTap={{ scale: 0.96 }}
               transition={SPRING_SNAPPY}
               onClick={() => handleNavClick('home')}
               className="flex shrink-0 items-center gap-2.5 focus:outline-none"
             >
-              <div className="bv-gradient-bg flex h-9 w-9 items-center justify-center rounded-xl shadow-[var(--bv-glow-primary)]">
-                <div className="flex h-4 items-end gap-[2.5px]">
-                  <span className="bv-eq-bar-1 h-3.5 w-[2.5px] rounded-full bg-[#060911]" />
-                  <span className="bv-eq-bar-2 h-4 w-[2.5px] rounded-full bg-[#060911]" />
-                  <span className="bv-eq-bar-3 h-2.5 w-[2.5px] rounded-full bg-[#060911]" />
+              <div className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/15 bg-white/[0.06]">
+                <div className="flex h-3.5 items-end gap-[2.5px]">
+                  <span className="bv-eq-bar-1 h-3 w-[2px] rounded-full bg-white" />
+                  <span className="bv-eq-bar-2 h-3.5 w-[2px] rounded-full bg-[#2DD4BF]" />
+                  <span className="bv-eq-bar-3 h-2 w-[2px] rounded-full bg-white/80" />
                 </div>
               </div>
-              <div className="hidden text-left leading-none sm:block">
-                <div className="flex items-center gap-1.5">
-                  <span className="font-display text-sm font-black tracking-wider text-white">
-                    BEATVERSE
-                  </span>
-                  <span
-                    title={`오픈 베타 (${APP_BETA_VERSION})`}
-                    className="rounded-md border border-[var(--bv-primary)]/40 bg-[var(--bv-primary-soft)] px-1.5 py-0.5 font-display text-[9px] font-black tracking-wider text-[var(--bv-primary)]"
-                  >
-                    V
-                  </span>
-                </div>
-              </div>
+              <span className="hidden font-display text-sm font-black tracking-wider text-white sm:inline">
+                BEATVERSE
+              </span>
             </motion.button>
 
             {/* 5 Clean Primary Launcher Pills */}
@@ -251,20 +241,20 @@ export function AppShell({
                     transition={SPRING_SNAPPY}
                     onClick={() => handleNavClick(hub.targetRoute)}
                     className={cn(
-                      'relative flex items-center gap-2 rounded-full px-4 py-2 text-xs font-bold transition-colors',
+                      'relative flex items-center gap-2 rounded-full px-4 py-1.5 text-xs font-semibold transition-colors',
                       isActive
                         ? 'text-white'
-                        : 'text-white/60 hover:text-white/95'
+                        : 'text-white/55 hover:text-white/90'
                     )}
                   >
                     {isActive && (
                       <motion.span
                         layoutId="launcher-primary-pill"
                         transition={SPRING_CHEWY}
-                        className="absolute inset-0 rounded-full border border-white/22 bg-white/[0.11] shadow-[0_4px_20px_rgba(56,189,248,0.18),inset_0_1px_0_rgba(255,255,255,0.22)]"
+                        className="absolute inset-0 rounded-full border border-white/25 bg-white/[0.08]"
                       />
                     )}
-                    <Icon className="relative z-10 h-4 w-4" />
+                    <Icon className="relative z-10 h-3.5 w-3.5" />
                     <span className="relative z-10">{hub.label}</span>
                   </motion.button>
                 );
@@ -573,15 +563,15 @@ export function AppShell({
                       whileTap={{ scale: 0.95 }}
                       onClick={() => handleNavClick(sub.id)}
                       className={cn(
-                        'relative flex shrink-0 items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors',
-                        active ? 'text-[#050811] font-bold' : 'text-white/65 hover:text-white'
+                        'relative flex shrink-0 items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium transition-colors',
+                        active ? 'text-white font-semibold' : 'text-white/55 hover:text-white'
                       )}
                     >
                       {active && (
                         <motion.span
                           layoutId="launcher-sub-pill"
                           transition={SPRING_CHEWY}
-                          className="bv-gradient-bg absolute inset-0 rounded-full shadow"
+                          className="absolute inset-0 rounded-full border border-white/20 bg-white/[0.1]"
                         />
                       )}
                       <SubIcon className="relative z-10 h-3.5 w-3.5" />
@@ -725,18 +715,18 @@ export function AppShell({
         </div>
       </footer>
 
-      {/* Always-accessible Floating Bug Report Pill (hidden in Studio editor where bottom-right zoom sits; Bell menu & Footer always have it) */}
+      {/* Subtle Floating Bug Report Button */}
       {route !== 'studio' && (
         <motion.button
           type="button"
-          whileHover={{ scale: 1.06, y: -2 }}
-          whileTap={{ scale: 0.94 }}
+          whileHover={{ scale: 1.04 }}
+          whileTap={{ scale: 0.95 }}
           transition={SPRING_SNAPPY}
           onClick={onOpenBugReport}
           aria-label="버그 제보 열기"
-          className="fixed bottom-[4.6rem] right-3.5 z-30 inline-flex items-center gap-2 rounded-full border border-[var(--bv-gold)]/40 bg-[#0E1526]/95 px-3.5 py-2 text-xs font-semibold text-white shadow-xl backdrop-blur-xl md:bottom-5 md:right-5 md:z-40"
+          className="fixed bottom-[4.6rem] right-3.5 z-30 inline-flex items-center gap-1.5 rounded-full border border-white/12 bg-[#11151E]/90 px-3 py-1.5 text-[11px] font-medium text-white/70 shadow-lg backdrop-blur-xl transition hover:border-white/25 hover:text-white md:bottom-5 md:right-5 md:z-40"
         >
-          <Bug className="h-3.5 w-3.5 text-[var(--bv-gold)]" />
+          <Bug className="h-3.5 w-3.5 text-white/60" />
           <span className="hidden sm:inline">버그 제보</span>
         </motion.button>
       )}

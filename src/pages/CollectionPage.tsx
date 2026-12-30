@@ -12,7 +12,6 @@ import {
   Pause,
   Play,
   Radar,
-  Sparkles,
   Trophy,
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
@@ -251,24 +250,15 @@ export function CollectionPage({
       <div className="grid gap-5 lg:grid-cols-3">
         <div className="bv-panel flex flex-col justify-between p-6 lg:col-span-2">
           <div>
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-[#C1A3FF]/40 bg-[#9B6CFF]/15 px-3 py-1 font-display text-[11px] font-black tracking-wider text-[#D2BAFF]">
-              <Sparkles className="h-3.5 w-3.5" /> DJ COLLECTION & ANALYTICS
-            </span>
-            <h1 className="mt-2 text-2xl font-black text-[var(--bv-text)] sm:text-3xl">
-              컬렉션 · 실력 레이더 · 주크박스
-            </h1>
-            <p className="mt-1 text-xs leading-relaxed text-[var(--bv-text-muted)] sm:text-sm">
-              5축 리듬 실력 레이더로 플레이 성향을 분석하고, PvP 아레나에 표시되는 나만의 DJ 플레이트와 칭호를
-              꾸미거나 오리지널 신스 트랙을 감상하세요.
-            </p>
+            <h1 className="text-2xl font-extrabold text-white sm:text-3xl">기록 분석 & 컬렉션</h1>
           </div>
 
-          <div className="mt-5 flex flex-wrap gap-2">
+          <div className="mt-5 inline-flex flex-wrap gap-1.5 self-start rounded-xl border border-white/10 bg-black/35 p-1">
             {(
               [
-                { id: 'radar', label: '실력 레이더 & 기록 분석', icon: Radar },
-                { id: 'plates', label: 'DJ 플레이트 & 칭호', icon: Palette },
-                { id: 'jukebox', label: 'OST 주크박스', icon: Headphones },
+                { id: 'radar', label: '실력 레이더', icon: Radar },
+                { id: 'plates', label: '플레이트 · 칭호', icon: Palette },
+                { id: 'jukebox', label: '주크박스', icon: Headphones },
               ] as const
             ).map((item) => {
               const Icon = item.icon;
@@ -285,13 +275,13 @@ export function CollectionPage({
                     }
                     setTab(item.id);
                   }}
-                  className={`inline-flex items-center gap-2 rounded-2xl border px-4 py-2.5 text-xs font-extrabold transition ${
+                  className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold transition ${
                     active
-                      ? 'bv-gradient-bg border-white/25 text-white shadow-[var(--bv-glow-primary)]'
-                      : 'border-[var(--bv-border)] bg-[var(--bv-bg-elevated)] text-[var(--bv-text-muted)] hover:text-white'
+                      ? 'bg-white text-[#090B10]'
+                      : 'text-white/60 hover:text-white'
                   }`}
                 >
-                  <Icon className="h-4 w-4" />
+                  <Icon className="h-3.5 w-3.5" />
                   <span>{item.label}</span>
                 </button>
               );
@@ -540,7 +530,7 @@ export function CollectionPage({
                       <button
                         type="button"
                         onClick={() => toggleJukeboxSong(song)}
-                        className="bv-gradient-bg absolute bottom-3 right-3 flex h-10 w-10 items-center justify-center rounded-full text-white shadow-lg transition hover:scale-110"
+                        className="absolute bottom-3 right-3 flex h-9 w-9 items-center justify-center rounded-full bg-white text-[#090B10] shadow-lg transition hover:scale-105"
                       >
                         {isPlaying ? (
                           <Pause className="h-4 w-4" />

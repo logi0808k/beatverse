@@ -8,8 +8,6 @@ import {
   Lock,
   Play,
   ShieldAlert,
-  Sparkles,
-  Target,
   Trophy,
 } from 'lucide-react';
 import { sharedAudioEngine } from '../lib/audioSynth';
@@ -53,42 +51,25 @@ export function MissionPage({
 
   return (
     <div className="space-y-7">
-      {/* Hero Banner */}
-      <div className="bv-panel relative overflow-hidden border-[var(--bv-border-strong)] p-6 sm:p-8">
-        <div className="pointer-events-none absolute -right-14 -top-14 h-56 w-56 rounded-full bg-[#9B6CFF]/18 blur-3xl" />
-        <div className="pointer-events-none absolute -bottom-16 left-20 h-48 w-48 rounded-full bg-[#00D9FF]/14 blur-3xl" />
+      {/* Header */}
+      <div className="bv-panel flex flex-col gap-4 p-6 md:flex-row md:items-center md:justify-between">
+        <div>
+          <h1 className="text-2xl font-extrabold tracking-tight text-white">미션 & 라이선스</h1>
+        </div>
 
-        <div className="relative z-10 flex flex-col gap-5 md:flex-row md:items-center md:justify-between">
-          <div className="space-y-2">
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-[#FFE066]/45 bg-[#FFE066]/15 px-3 py-1 font-display text-[11px] font-black tracking-wider text-[#FFE066]">
-              <Target className="h-3.5 w-3.5" /> DJ LICENSE & DAILY QUESTS
+        <div className="min-w-[220px] rounded-xl border border-white/10 bg-black/35 p-3.5">
+          <div className="flex items-center justify-between text-xs">
+            <span className="font-medium text-white/65">라이선스 진행도</span>
+            <span className="font-display font-bold text-white">
+              {highestClassCleared} / {ARCADE_MISSIONS.length}
             </span>
-            <h1 className="text-2xl font-black tracking-tight text-[var(--bv-text)] sm:text-3xl">
-              아케이드 미션 & 승급 라이선스
-            </h1>
-            <p className="max-w-2xl text-xs leading-relaxed text-[var(--bv-text-muted)] sm:text-sm">
-              일일 리듬 퀘스트를 달성해 보너스 경험치를 획득하고, CLASS I부터 GRANDMASTER까지 6단계 공식
-              DJ 라이선스 시험을 통과해 특별 칭호를 해금하세요.
-            </p>
           </div>
-
-          <div className="min-w-[230px] rounded-2xl border border-white/10 bg-black/35 p-4">
-            <div className="flex items-center justify-between text-xs">
-              <span className="font-semibold text-[var(--bv-text-muted)]">라이선스 달성률</span>
-              <span className="font-display font-black text-[#00D9FF]">
-                {highestClassCleared} / {ARCADE_MISSIONS.length}
-              </span>
-            </div>
-            <div className="mt-2">
-              <ProgressBar
-                value={highestClassCleared}
-                max={ARCADE_MISSIONS.length}
-                heightClass="h-2.5"
-              />
-            </div>
-            <div className="mt-2 text-[11px] text-[var(--bv-text-subtle)]">
-              2개 이상 클리어 시 <strong className="text-[#C1A3FF]">라이선스 스페셜리스트</strong> 칭호 해금!
-            </div>
+          <div className="mt-2">
+            <ProgressBar
+              value={highestClassCleared}
+              max={ARCADE_MISSIONS.length}
+              heightClass="h-2"
+            />
           </div>
         </div>
       </div>
@@ -249,11 +230,8 @@ export function MissionPage({
                     )}
 
                     {/* Pass Requirements */}
-                    <div className="space-y-1.5 rounded-2xl border border-white/8 bg-black/25 p-3 text-[11px]">
-                      <div className="flex items-center gap-1.5 font-bold text-[var(--bv-text)]">
-                        <Sparkles className="h-3.5 w-3.5 text-[#00D9FF]" />
-                        합격 조건
-                      </div>
+                    <div className="space-y-1.5 rounded-xl border border-white/[0.08] bg-black/25 p-3 text-[11px]">
+                      <div className="font-bold text-white">통과 기준</div>
                       <p className="text-[var(--bv-text-muted)]">{formatMissionObjective(m)}</p>
                       {(m.gaugeMode === 'hard' || m.hardJudge) && (
                         <div className="flex flex-wrap gap-1.5 pt-1">
