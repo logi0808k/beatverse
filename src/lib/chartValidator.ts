@@ -12,8 +12,8 @@ export const DIFFICULTY_DENSITY_BOUNDS: Record<
 > = {
   easy: { min: 1.0, max: 5.0, maxChord: 2, minSameLaneGapMs: 140, maxHoldMs: 5500 },
   normal: { min: 2.0, max: 7.8, maxChord: 3, minSameLaneGapMs: 95, maxHoldMs: 6000 },
-  hard: { min: 5.8, max: 16.0, maxChord: 4, minSameLaneGapMs: 56, maxHoldMs: 6500 },
-  expert: { min: 8.5, max: 24.0, maxChord: 4, minSameLaneGapMs: 42, maxHoldMs: 7000 },
+  hard: { min: 4.2, max: 13.0, maxChord: 3, minSameLaneGapMs: 64, maxHoldMs: 6500 },
+  expert: { min: 6.5, max: 18.0, maxChord: 4, minSameLaneGapMs: 48, maxHoldMs: 7000 },
 };
 
 export interface ValidateChartOptions {

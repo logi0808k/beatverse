@@ -4,7 +4,6 @@ import {
   AlertTriangle,
   Ban,
   Bell,
-  Bot,
   Bug,
   Disc3,
   Globe,
@@ -14,7 +13,6 @@ import {
   LogIn,
   Maximize2,
   Minimize2,
-  Radar,
   Search,
   Settings,
   Shield,
@@ -106,6 +104,11 @@ export function AppShell({
   onOpenBetaNotice: () => void;
   children: ReactNode;
 }) {
+  void pvpQueued;
+  void pvpQueueElapsedSec;
+  void onCancelQueue;
+  void onInstantAiMatch;
+
   const { profile, user, session, isConfigured, setAuthModalOpen } = useAuth();
   const { settings, updateSettings } = useSettings();
   const {
@@ -664,41 +667,6 @@ export function AppShell({
                 >
                   <X className="h-3.5 w-3.5" />
                 </button>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Global Live PvP Ladder Matchmaking Radar Bar */}
-      {pvpQueued && route !== 'pvp' && (
-        <div className="relative z-10 mx-auto w-full max-w-[1440px] px-4 pt-4 sm:px-6">
-          <div className="bv-glass flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--bv-primary)]/45 px-4 py-2.5 text-xs">
-            <div className="flex items-center gap-2.5">
-              <Radar className="h-4 w-4 animate-spin text-[var(--bv-primary)]" />
-              <span className="font-display font-black text-white">
-                LADDER MATCH 탐색 중 · {String(Math.floor(pvpQueueElapsedSec / 60)).padStart(2, '0')}:
-                {String(pvpQueueElapsedSec % 60).padStart(2, '0')}
-              </span>
-            </div>
-            <div className="flex items-center gap-2">
-              {onInstantAiMatch && (
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  icon={<Bot className="h-3.5 w-3.5 text-[var(--bv-primary)]" />}
-                  onClick={onInstantAiMatch}
-                >
-                  AI 라이벌 즉시 대전
-                </Button>
-              )}
-              <Button size="sm" variant="ghost" onClick={() => handleNavClick('pvp')}>
-                아레나로 이동
-              </Button>
-              {onCancelQueue && (
-                <Button size="sm" variant="danger" onClick={onCancelQueue}>
-                  취소
-                </Button>
               )}
             </div>
           </div>

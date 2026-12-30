@@ -1248,17 +1248,18 @@ describe('server shared modules', () => {
 
     expect(easyRes.addedCount).toBe(0);
     expect(normalRes.addedCount).toBe(0);
-    expect(hardRes.addedCount).toBeGreaterThan(60);
+    expect(hardRes.addedCount).toBeGreaterThan(40);
     expect(expertRes.addedCount).toBeGreaterThan(hardRes.addedCount);
 
-    // Ensure validated expert chart has zero errors and dense close spacing
+    // Ensure validated expert chart has zero errors and balanced high-tier spacing
     const expertValid = validateAndRepairChart(
       expertRes.notes,
       { keyCount: 4, durationMs: 20000, bpm: 128, difficulty: 'expert' },
       true
     );
     expect(expertValid.report.valid).toBe(true);
-    expect(expertValid.report.densityPerSec).toBeGreaterThanOrEqual(8.5);
+    expect(expertValid.report.densityPerSec).toBeGreaterThanOrEqual(7.5);
+    expect(expertValid.report.densityPerSec).toBeLessThanOrEqual(15.0);
 
     // Verify chunk sizing gives tighter windows for hard/expert on long songs
     const longAnalysis = { durationMs: 200000, musicStartMs: 0, musicEndMs: 199000 };
@@ -1323,6 +1324,6 @@ describe('server shared modules', () => {
 
     expect(capturedPrompt).toContain('반복 패턴 금지');
     expect(capturedPrompt).toContain('고난도 촘촘한 간격 필수');
-    expect(capturedPrompt).toContain('42ms');
+    expect(capturedPrompt).toContain('48ms');
   });
 });

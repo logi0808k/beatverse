@@ -154,4 +154,28 @@ describe('Phase 2 regression & stress tests', () => {
     expect(src).not.toContain('공식 DJ 라이선스 승급 시험');
     expect(src).toContain('오늘의 일일 리듬 퀘스트');
   });
+
+  it('removes 1:1 ladder matchmaking from PvpPage and disables red low-HP vignette in No Fail mode', () => {
+    const pvpSrc = fs.readFileSync(
+      path.resolve(__dirname, '../src/pages/PvpPage.tsx'),
+      'utf8'
+    );
+    expect(pvpSrc).not.toContain('1:1 래더 매칭');
+    expect(pvpSrc).not.toContain('래더 매치');
+    expect(pvpSrc).toContain('오픈 대기실');
+    expect(pvpSrc).toContain('AI 대전');
+
+    const gameplaySrc = fs.readFileSync(
+      path.resolve(__dirname, '../src/components/game/GamePlayView.tsx'),
+      'utf8'
+    );
+    expect(gameplaySrc).toContain("activeGauge === 'no_fail'");
+    expect(gameplaySrc).toContain('!isNoFailActive');
+
+    const engineSrc = fs.readFileSync(
+      path.resolve(__dirname, '../src/engine/RhythmEngine.ts'),
+      'utf8'
+    );
+    expect(engineSrc).toContain('if (this.cfg.enableFail === false)');
+  });
 });

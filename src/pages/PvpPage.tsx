@@ -13,7 +13,6 @@ import {
   LogOut,
   Play,
   Plus,
-  Radar,
   RefreshCw,
   Send,
   ShieldAlert,
@@ -188,9 +187,7 @@ export function PvpPage({
     pvpEligibleCharts.find((c) => c.keyCount === 4 && c.difficulty === 'normal') ??
     pvpEligibleCharts[0];
 
-  const [arenaTab, setArenaTab] = useState<'ladder' | 'open' | 'records'>(
-    initialInviteCode ? 'open' : 'ladder'
-  );
+  const [arenaTab, setArenaTab] = useState<'open' | 'ai' | 'records'>('open');
   const [nickname, setNickname] = useState(profile.username);
   const [nicknameEdited, setNicknameEdited] = useState(false);
   const [preferredKeys, setPreferredKeys] = useState<KeyCount | 'all'>('all');
@@ -282,23 +279,12 @@ export function PvpPage({
       ? profile.username
       : nickname.trim() || profile.username || 'Player';
 
-  const handleStartLadderQueue = () => {
-    if (chartPoolPayload.length === 0) {
-      pushToast('warning', '대전 가능한 곡이 없습니다', '스튜디오에서 먼저 곡을 게시해 주세요.');
-      return;
-    }
-    unlockGlobalMobileAudio();
-    sharedAudioEngine.playClickSfx(true);
-    onJoinQueue({
-      username: effectiveName,
-      level: profile.level,
-      lp: ladderLp,
-      title: myTitleLabel,
-      plateId: myPlateId,
-      preferredKeys,
-      chartPool: chartPoolPayload,
-    });
-  };
+  // Keep unused ladder props cleanly referenced for backwards-compatible App wiring
+  void queueCount;
+  void isQueued;
+  void queueElapsedSec;
+  void onJoinQueue;
+  void onLeaveQueue;
 
   const handleInstantAiLadder = (botTier: AiRivalTierKey) => {
     if (chartPoolPayload.length === 0) {
@@ -958,7 +944,7 @@ export function PvpPage({
               )}
             </Badge>
             <span className="rounded-md bg-white/[0.05] px-2.5 py-0.5 text-[11px] text-white/60">
-              접속 {Math.max(1, onlineCount)}명 · 대기 {queueCount}명
+              접속 {Math.max(1, onlineCount)}명
             </span>
           </div>
 
@@ -966,8 +952,8 @@ export function PvpPage({
           <div className="no-scrollbar mt-4 flex max-w-full items-center gap-1.5 overflow-x-auto rounded-xl border border-white/10 bg-black/35 p-1 sm:mt-5 sm:inline-flex sm:self-start">
             {(
               [
-                { id: 'ladder', label: '래더 매치', icon: Radar },
                 { id: 'open', label: '오픈 대기실', icon: Users },
+                { id: 'ai', label: 'AI 대전', icon: Bot },
                 { id: 'records', label: '티어 · 전적', icon: Trophy },
               ] as const
             ).map((t) => {
@@ -1065,153 +1051,106 @@ export function PvpPage({
         </div>
       </div>
 
-      {/* TAB 1: LADDER MATCH (Auto-Matchmaking + Instant AI Rivals) */}
-      {arenaTab === 'ladder' && (
-        <div className="grid gap-5 lg:grid-cols-5">
-          {/* Quick Ladder Queue Radar Card */}
-          <Card className="flex flex-col justify-between space-y-5 p-6 lg:col-span-3">
-            <div className="flex items-center justify-between">
-              <h2 className="text-lg font-extrabold text-white">1:1 래더 매칭</h2>
-              {(!user || profile.isLocalGuest) && (
-                <input
-                  value={nickname}
-                  onChange={(e) => {
-                    setNicknameEdited(true);
-                    setNickname(e.target.value);
-                  }}
-                  maxLength={24}
-                  placeholder="닉네임"
-                  className="w-36 rounded-xl border border-white/10 bg-black/35 px-2.5 py-1 text-xs text-white outline-none"
-                />
-              )}
-            </div>
-
-            {/* Preferred Key Selector */}
-            <div className="space-y-2">
-              <span className="text-xs font-semibold text-[var(--bv-text-muted)]">선호 키 모드</span>
-              <div className="grid grid-cols-5 gap-2">
-                {(['all', ...KEY_COUNT_OPTIONS] as const).map((k) => (
-                  <button
-                    key={k}
-                    type="button"
-                    disabled={isQueued}
-                    onClick={() => setPreferredKeys(k)}
-                    className={`rounded-xl border py-2.5 font-display text-xs font-black transition ${
-                      preferredKeys === k
-                        ? 'border-[#00D9FF] bg-[#00D9FF]/18 text-[#00D9FF] shadow-[0_0_18px_rgba(0,217,255,0.22)]'
-                        : 'border-[var(--bv-border)] bg-[var(--bv-bg-elevated)] text-[var(--bv-text-muted)] hover:text-white'
-                    }`}
-                  >
-                    {k === 'all' ? 'ALL' : `${k}K`}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {/* Active Radar / Launch Button */}
-            {isQueued ? (
-              <div className="space-y-4 rounded-2xl border border-[#00D9FF]/45 bg-[#00D9FF]/8 p-5 text-center">
-                <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full border-2 border-[#00D9FF] bg-[#00D9FF]/15 shadow-[0_0_28px_rgba(0,217,255,0.4)]">
-                  <Radar className="h-7 w-7 animate-spin text-[#00D9FF]" />
-                </div>
-                <div>
-                  <div className="font-display text-lg font-black text-white">
-                    상대 DJ 탐색 중... {String(Math.floor(queueElapsedSec / 60)).padStart(2, '0')}:
-                    {String(queueElapsedSec % 60).padStart(2, '0')}
-                  </div>
-                  <p className="mt-1 text-xs text-[var(--bv-text-muted)]">
-                    다른 탭(곡 목록·컬렉션·스킨)을 둘러보셔도 매칭이 잡히면 즉시 대전이 시작됩니다!
-                  </p>
-                </div>
-                <div className="flex flex-wrap justify-center gap-2.5">
-                  <Button
-                    size="sm"
-                    onClick={() => handleInstantAiLadder(selectedBotTier)}
-                    icon={<Bot className="h-4 w-4" />}
-                  >
-                    기다리지 않고 AI 라이벌과 즉시 시작
-                  </Button>
-                  <Button size="sm" variant="danger" onClick={onLeaveQueue}>
-                    매칭 취소
-                  </Button>
-                </div>
-              </div>
-            ) : (
-              <Button
-                size="lg"
-                disabled={!connected || chartPoolPayload.length === 0}
-                className="h-14 w-full text-base font-black tracking-wide"
-                icon={<Swords className="h-5 w-5" />}
-                onClick={handleStartLadderQueue}
-              >
-                {!connected
-                  ? '서버 연결 중...'
-                  : chartPoolPayload.length === 0
-                    ? '게시된 곡이 없습니다'
-                    : '매칭 시작'}
-              </Button>
+      {/* TAB 1: AI RIVAL DUEL (Instant solo practice vs AI opponents) */}
+      {arenaTab === 'ai' && (
+        <Card className="mx-auto max-w-3xl space-y-5 p-6">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h2 className="flex items-center gap-2 text-lg font-extrabold text-white">
+              <Bot className="h-5 w-5 text-[#00D9FF]" />
+              AI 라이벌 대전
+            </h2>
+            {(!user || profile.isLocalGuest) && (
+              <input
+                value={nickname}
+                onChange={(e) => {
+                  setNicknameEdited(true);
+                  setNickname(e.target.value);
+                }}
+                maxLength={24}
+                placeholder="닉네임"
+                className="w-36 rounded-xl border border-white/10 bg-black/35 px-2.5 py-1 text-xs text-white outline-none"
+              />
             )}
-          </Card>
+          </div>
 
-          {/* Instant AI Rival Challenge Card */}
-          <Card className="flex flex-col justify-between space-y-4 p-6 lg:col-span-2">
-            <div>
-              <h2 className="text-lg font-extrabold text-white">AI 라이벌 대전</h2>
+          {/* Preferred Key Selector */}
+          <div className="space-y-2">
+            <span className="text-xs font-semibold text-[var(--bv-text-muted)]">선호 키 모드</span>
+            <div className="grid grid-cols-5 gap-2">
+              {(['all', ...KEY_COUNT_OPTIONS] as const).map((k) => (
+                <button
+                  key={k}
+                  type="button"
+                  onClick={() => setPreferredKeys(k)}
+                  className={`rounded-xl border py-2 font-display text-xs font-black transition ${
+                    preferredKeys === k
+                      ? 'border-[#00D9FF] bg-[#00D9FF]/18 text-[#00D9FF] shadow-[0_0_18px_rgba(0,217,255,0.22)]'
+                      : 'border-[var(--bv-border)] bg-[var(--bv-bg-elevated)] text-[var(--bv-text-muted)] hover:text-white'
+                  }`}
+                >
+                  {k === 'all' ? 'ALL' : `${k}K`}
+                </button>
+              ))}
             </div>
+          </div>
 
-            <div className="space-y-2">
-              {AI_RIVAL_PRESETS.map((bot) => {
-                const bTier = getTierByLp(bot.lp);
-                const active = selectedBotTier === bot.id;
-                return (
-                  <button
-                    key={bot.id}
-                    type="button"
-                    onClick={() => setSelectedBotTier(bot.id)}
-                    className={`flex w-full items-center justify-between rounded-2xl border p-3 text-left transition ${
-                      active
-                        ? 'border-[#00D9FF] bg-[#00D9FF]/12'
-                        : 'border-[var(--bv-border)] bg-[var(--bv-bg-elevated)] hover:border-white/25'
-                    }`}
-                  >
-                    <div className="min-w-0 pr-2">
-                      <div className="flex items-center gap-2">
-                        <span className="text-xs font-black text-[var(--bv-text)]">
-                          {bot.username}
-                        </span>
-                        <span
-                          className="rounded px-1.5 py-0.5 font-display text-[9px] font-black"
-                          style={{
-                            backgroundColor: `${bTier.tier.color}24`,
-                            color: bTier.tier.color,
-                          }}
-                        >
-                          {bTier.tier.name}
-                        </span>
-                      </div>
-                      <div className="mt-0.5 truncate text-[11px] text-[var(--bv-text-muted)]">
-                        {bot.description}
-                      </div>
+          <div className="grid gap-2.5 sm:grid-cols-2">
+            {AI_RIVAL_PRESETS.map((bot) => {
+              const bTier = getTierByLp(bot.lp);
+              const active = selectedBotTier === bot.id;
+              return (
+                <button
+                  key={bot.id}
+                  type="button"
+                  onClick={() => setSelectedBotTier(bot.id)}
+                  className={`flex w-full items-center justify-between rounded-2xl border p-3.5 text-left transition ${
+                    active
+                      ? 'border-[#00D9FF] bg-[#00D9FF]/12'
+                      : 'border-[var(--bv-border)] bg-[var(--bv-bg-elevated)] hover:border-white/25'
+                  }`}
+                >
+                  <div className="min-w-0 pr-2">
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs font-black text-[var(--bv-text)]">
+                        {bot.username}
+                      </span>
+                      <span
+                        className="rounded px-1.5 py-0.5 font-display text-[9px] font-black"
+                        style={{
+                          backgroundColor: `${bTier.tier.color}24`,
+                          color: bTier.tier.color,
+                        }}
+                      >
+                        {bTier.tier.name}
+                      </span>
                     </div>
-                    <span className="shrink-0 font-display text-xs font-bold text-[#00D9FF]">
-                      {bot.targetAccuracyLabel}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
+                    <div className="mt-0.5 truncate text-[11px] text-[var(--bv-text-muted)]">
+                      {bot.description}
+                    </div>
+                  </div>
+                  <span className="shrink-0 font-display text-xs font-bold text-[#00D9FF]">
+                    {bot.targetAccuracyLabel}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
 
-            <Button
-              variant="secondary"
-              disabled={!connected || chartPoolPayload.length === 0}
-              className="w-full"
-              icon={<Play className="h-4 w-4 fill-current" />}
-              onClick={() => handleInstantAiLadder(selectedBotTier)}
-            >
-              {chartPoolPayload.length === 0 ? '게시된 곡이 없습니다' : '선택한 AI 라이벌과 즉시 대전'}
-            </Button>
-          </Card>
-        </div>
+          <Button
+            size="lg"
+            variant="play"
+            disabled={!connected || chartPoolPayload.length === 0}
+            className="w-full"
+            icon={<Play className="h-4 w-4 fill-current" />}
+            onClick={() => handleInstantAiLadder(selectedBotTier)}
+          >
+            {!connected
+              ? '서버 연결 중...'
+              : chartPoolPayload.length === 0
+                ? '게시된 곡이 없습니다'
+                : '선택한 AI 라이벌과 즉시 대전'}
+          </Button>
+        </Card>
       )}
 
       {/* TAB 2: OPEN MATCH (Create Custom Room / Invite Code / Room List) */}
@@ -1391,7 +1330,7 @@ export function PvpPage({
 
             {publicRooms.length === 0 ? (
               <Card className="p-10 text-center text-sm text-[var(--bv-text-muted)]">
-                현재 열려 있는 공개 방이 없습니다. 새 오픈 매치 방을 만들거나 래더 매치를 시작해 보세요!
+                현재 열려 있는 공개 방이 없습니다. 새 오픈 매치 방을 만들거나 AI 대전을 시작해 보세요!
               </Card>
             ) : (
               <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
@@ -1533,7 +1472,7 @@ export function PvpPage({
             </h2>
             {history.length === 0 ? (
               <Card className="p-10 text-center text-sm text-[var(--bv-text-muted)]">
-                아직 PvP 대전 기록이 없습니다. 래더 매치 또는 오픈 매치를 플레이하면 LP 변동과 상세 결과가 기록됩니다!
+                아직 PvP 대전 기록이 없습니다. 오픈 매치 또는 AI 대전을 플레이하면 LP 변동과 상세 결과가 기록됩니다!
               </Card>
             ) : (
               <Card className="divide-y divide-[var(--bv-border)] overflow-hidden p-0">

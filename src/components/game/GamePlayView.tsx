@@ -1039,14 +1039,18 @@ export function GamePlayView({
 
   const songDurationSec = Math.max(1, chart.endTimeSec - chart.startTimeSec);
   const diffMeta = DIFFICULTY_META[chart.difficulty];
+  const isNoFailActive = Boolean(
+    pvpConfig || autoPlayMode || effectiveRate < 1.0 || activeGauge === 'no_fail'
+  );
   const hpDangerRatio =
-    started && !paused && hud.health <= LOW_HEALTH_WARNING_THRESHOLD
+    started && !paused && !isNoFailActive && hud.health <= LOW_HEALTH_WARNING_THRESHOLD
       ? Math.max(
           0,
           Math.min(1, (LOW_HEALTH_WARNING_THRESHOLD - hud.health) / LOW_HEALTH_WARNING_THRESHOLD)
         )
       : 0;
-  const isCriticalHp = started && !paused && hud.health <= CRITICAL_HEALTH_THRESHOLD;
+  const isCriticalHp =
+    started && !paused && !isNoFailActive && hud.health <= CRITICAL_HEALTH_THRESHOLD;
 
   const renderQuickOptionsContent = (onBack?: () => void) => (
     <div className="space-y-3.5 text-xs">

@@ -35,8 +35,8 @@ const SUPPORTED_INLINE_AUDIO_MIMES = new Set([
 const TARGET_DENSITY = {
   easy: { min: 2.0, max: 3.6 },
   normal: { min: 3.4, max: 5.8 },
-  hard: { min: 7.8, max: 12.2 },
-  expert: { min: 11.5, max: 18.0 },
+  hard: { min: 5.8, max: 9.0 },
+  expert: { min: 8.4, max: 13.0 },
 };
 
 const CHUNK_ARCHETYPES_HIGH = [
@@ -362,13 +362,13 @@ export function densifySparseHighDifficultyChart(notes, { analysis, keyCount, di
   const activeSec = Math.max(1, (activeEndMs - activeStartMs) / 1000);
   const currentDensity = notes.length / activeSec;
 
-  const targetFloor = difficulty === 'expert' ? 11.5 : 7.8;
+  const targetFloor = difficulty === 'expert' ? 8.6 : 6.0;
   const bounds = DIFFICULTY_DENSITY_BOUNDS[difficulty];
-  const minInsertedStepMs = Math.max(beatMs * 0.25, difficulty === 'expert' ? 62 : 82);
+  const minInsertedStepMs = Math.max(beatMs * 0.25, difficulty === 'expert' ? 76 : 104);
   const maxAllowedGapMs =
     difficulty === 'expert'
-      ? Math.max(minInsertedStepMs * 1.45, beatMs * 0.36)
-      : Math.max(minInsertedStepMs * 1.45, beatMs * 0.56);
+      ? Math.max(minInsertedStepMs * 1.5, beatMs * 0.48)
+      : Math.max(minInsertedStepMs * 1.5, beatMs * 0.72);
 
   const sorted = [...notes].sort((a, b) => a.timeMs - b.timeMs || a.lane - b.lane);
   const stopMoments = Array.isArray(analysis?.keyMoments)
@@ -434,8 +434,8 @@ export function densifySparseHighDifficultyChart(notes, { analysis, keyCount, di
 
   // 1. Tighten sparse time gaps between existing consecutive slots
   const alreadyDenseEnough =
-    currentDensity >= (difficulty === 'expert' ? 14.5 : 10.2);
-  const gapFloorToFill = alreadyDenseEnough ? 950 : maxAllowedGapMs;
+    currentDensity >= (difficulty === 'expert' ? 11.2 : 7.8);
+  const gapFloorToFill = alreadyDenseEnough ? 1100 : maxAllowedGapMs;
 
   for (let i = 1; i < slotTimes.length; i++) {
     const prevT = slotTimes[i - 1];
@@ -474,8 +474,8 @@ export function densifySparseHighDifficultyChart(notes, { analysis, keyCount, di
       allOccupied.push(n);
       cursorLane = lane;
 
-      // Add occasional chord layer on Expert if still below density target
-      if (difficulty === 'expert' && currentDensity < targetFloor && s % 2 === 1) {
+      // Add occasional chord layer on Expert if still well below density target
+      if (difficulty === 'expert' && currentDensity < targetFloor * 0.85 && s % 3 === 1) {
         const pair = nextVariedLane(snappedT, lane);
         if (pair >= 0) {
           const pn = { lane: pair, timeMs: snappedT, durationMs: 0, type: 'tap', accent: true };
@@ -497,14 +497,14 @@ export function densifySparseHighDifficultyChart(notes, { analysis, keyCount, di
       bySlot.set(b, list);
     }
     const maxChord =
-      difficulty === 'expert' ? (safeKeys >= 6 ? 4 : 3) : 2;
+      difficulty === 'expert' ? (safeKeys >= 6 ? 3 : 3) : 2;
     let slotIdx = 0;
     for (const list of bySlot.values()) {
       slotIdx += 1;
       const t = list[0].timeMs;
       if (inStopWindow(t) || list.length >= maxChord) continue;
       const shouldLayer =
-        difficulty === 'expert' ? slotIdx % 2 === 0 : slotIdx % 3 === 0;
+        difficulty === 'expert' ? slotIdx % 3 === 0 : slotIdx % 4 === 0;
       if (!shouldLayer) continue;
       const pair = nextVariedLane(t, list[0].lane);
       if (pair >= 0 && !list.some((x) => x.lane === pair)) {
@@ -677,8 +677,8 @@ const CHUNK_NOTES_SCHEMA = {
 const DIFFICULTY_GUIDE = {
   easy: '기존 보통급 이상 밀도(2.0~3.6 노트/초), 정박 중심의 경쾌한 계단·교대 패턴, 클라이맥스와 스네어에서 간헐적 2동시 입력 및 8분음표 픽업.',
   normal: '기존 어려움급 밀도(3.4~5.8 노트/초), 역동적인 웨이브·계단, 8분음표 싱코페이션, 잦은 2동시 입력, 클라이맥스 짧은 16분음표 연타.',
-  hard: '고난도 아케이드 밀도(7.8~12.2 노트/초). 노트 간격을 촘촘하게 붙여 대부분의 구간을 16분음표 연속 스트림·점프스트림·트릴·2~3동시 입력으로 채우세요. 전환부와 드럼 필인에는 짧은 16~24분 연타를 배치하세요.',
-  expert: '최상위 마스터 오버드라이브 밀도(11.5~18.0 노트/초). 노트 사이 빈 공간을 최소화하고 매우 가까이 붙여 16분음표 연속 점프스트림·핸드스트림·코드잭(연속 2~3동시 입력)·분할 롱노트+타격·24분/32분 버스트·클라이맥스 3~4동시 입력(6K 이상 최대 5동시)을 쉴 틈 없이 구성하세요. 브레이크 구간에도 고속 아르페지오를 유지하세요.',
+  hard: '고난도 아케이드 밀도(5.8~9.0 노트/초). 8분음표 그루브를 기반으로 클라이맥스와 전환부에서 16분음표 스트림·트릴·강박 2동시 입력·분할 롱노트를 균형 있게 배치하세요. 무리한 3동시 연타나 24분 폭타는 피하고 손맛과 리듬감을 살리세요.',
+  expert: '상급 전문가 밀도(8.4~13.0 노트/초). 16분음표 스트림·점프스트림·변화감 있는 계단·분할 롱노트+타격·클라이맥스 강박 2~3동시 입력을 쫀득하게 구성하되, 브레이크 구간에는 숨 쉴 여지를 두고 무리한 4동시 코드잭 남발은 피하세요.',
 };
 
 /**
@@ -973,24 +973,31 @@ function synthesizeWindowNotes({ analysis, keyCount, difficulty, windowStartMs, 
         push(t + beatMs * 0.75, pickLane((lane + 2) % keyCount, t + beatMs * 0.75), 0, false);
       }
     } else if (difficulty === 'hard') {
-      // HARD (tightened & non-repetitive): continuous 16th jumpstreams, trills, hands, split holds & 24th fills
-      const isClimax = sec.name === 'climax' || sec.energy >= 0.72;
+      // HARD (balanced challenging): 8th grooves + climax 16th streams, crisp 2-chords, varied archetypes
+      const isClimax = sec.name === 'climax' || sec.energy >= 0.75;
       const isBreak = sec.name === 'break';
       const anchor = (i + barArchetype) % keyCount;
 
       if (barArchetype === 4 && barPos === 0 && !isClimax) {
-        // Split hold-stream: hold outer lane while streaming 16ths on other lanes
         const holdLane = i % 8 === 0 ? 0 : keyCount - 1;
         push(t, holdLane, beatMs * 0.9, true);
-        for (let s = 0; s < 4; s++) {
-          const st = t + (beatMs * s) / 4;
-          const freeLane = pickLane((holdLane + 1 + s + (s % 2)) % keyCount, st, holdLane);
+        for (let s = 0; s < 2; s++) {
+          const st = t + (beatMs * s) / 2;
+          const freeLane = pickLane((holdLane + 1 + s) % keyCount, st, holdLane);
           push(st, freeLane, 0, s === 0);
         }
         continue;
       }
 
-      const subdiv = isBreak ? 2 : isClimax || sec.energy > 0.42 || barPos >= 2 ? 4 : 2;
+      const subdiv = isBreak
+        ? 2
+        : isClimax
+          ? barPos % 2 === 0 || sec.energy >= 0.85
+            ? 4
+            : 2
+          : sec.energy > 0.62 && barPos === 3
+            ? 4
+            : 2;
       for (let s = 0; s < subdiv; s++) {
         const st = t + (beatMs * s) / subdiv;
         let pref = prevLane + 1;
@@ -1003,32 +1010,16 @@ function synthesizeWindowNotes({ analysis, keyCount, difficulty, windowStartMs, 
         const lane = pickLane(pref, st);
         push(st, lane, 0, s === 0 && (barPos % 2 === 0 || isClimax));
 
-        if (s === 0 && (hasKick || hasSnare || isClimax || barPos === 2)) {
+        if (s === 0 && ((barPos === 0 && sec.energy > 0.45) || (isClimax && barPos % 2 === 0) || (hasSnare && rand() < 0.55))) {
           const [pA, pB] = pickChordPair(i * 3 + barArchetype + s);
           const second = pA === lane ? pB : pA;
           const chordL = pickLane(second, st, lane);
           if (chordL >= 0) push(st, chordL, 0, true);
-          if (isClimax && barPos === 0 && keyCount >= 4) {
-            const third = pickLane((lane + chordL + 1) % keyCount, st, lane);
-            if (third >= 0 && third !== chordL) push(st, third, 0, true);
-          }
-        } else if (s === 2 && isClimax && barPos % 2 === 1) {
-          const offPair = pickLane((lane + 2) % keyCount, st, lane);
-          if (offPair >= 0) push(st, offPair, 0, true);
-        }
-      }
-
-      // Tight 24th mini-burst fill on climax bar ends
-      if (isClimax && barPos === 3 && beatMs / 6 >= 58) {
-        const fillStart = t + beatMs * 0.5;
-        for (let k = 1; k <= 2; k++) {
-          const ft = fillStart + (beatMs / 6) * k;
-          push(ft, pickLane(prevLane + (k % 2 === 0 ? 2 : 1), ft), 0, false);
         }
       }
     } else {
-      // EXPERT (Master Overdrive — ultra-close non-repetitive jumpstream / handstream / chordjack / 24th-32nd bursts)
-      const isClimax = sec.name === 'climax' || sec.energy >= 0.72;
+      // EXPERT (refined high-tier): tight 16th streams & jumpstreams, climax 2-3 chords, musical breathing on breaks
+      const isClimax = sec.name === 'climax' || sec.energy >= 0.74;
       const isBreak = sec.name === 'break';
       const anchor = (i * 3 + barArchetype + Math.floor(rand() * keyCount)) % keyCount;
 
@@ -1039,15 +1030,11 @@ function synthesizeWindowNotes({ analysis, keyCount, difficulty, windowStartMs, 
           const st = t + (beatMs * s) / 4;
           const freeLane = pickLane((holdLane + 1 + s + (barPos % 2)) % keyCount, st, holdLane);
           push(st, freeLane, 0, s === 0);
-          if (s === 0 || (isClimax && s === 2)) {
-            const p2 = pickLane((freeLane + 2) % keyCount, st, holdLane);
-            if (p2 >= 0 && p2 !== freeLane) push(st, p2, 0, true);
-          }
         }
         continue;
       }
 
-      const subdiv = isBreak && sec.energy < 0.36 ? 3 : 4;
+      const subdiv = isBreak ? 2 : isClimax || sec.energy > 0.52 || barPos >= 1 ? 4 : 2;
       for (let s = 0; s < subdiv; s++) {
         const st = t + (beatMs * s) / subdiv;
         let pref = (anchor + s) % keyCount;
@@ -1058,39 +1045,28 @@ function synthesizeWindowNotes({ analysis, keyCount, difficulty, windowStartMs, 
         else if (barArchetype === 5) pref = (prevLane + (s % 2 === 0 ? 1 : 2)) % keyCount;
 
         const lane = pickLane(pref, st);
-        push(st, lane, 0, s === 0 || s === 2);
+        push(st, lane, 0, s === 0 || (s === 2 && isClimax));
 
-        // Dense chordjacks & handstreams
         const wantsChord =
-          s === 0 ||
-          (s === 2 && (isClimax || barArchetype === 5 || !isBreak)) ||
-          (isClimax && barArchetype === 5 && s === 1 && beatMs / 4 >= 88);
+          (s === 0 && (!isBreak || barPos === 0)) ||
+          (s === 2 && isClimax && barPos % 2 === 0);
 
         if (wantsChord) {
           const [pA, pB] = pickChordPair(i * 5 + s * 2 + barArchetype);
           const second = pA === lane ? pB : pA;
           const chordL = pickLane(second, st, lane);
           if (chordL >= 0) push(st, chordL, 0, true);
-          if (s === 0 && (isClimax || barPos % 2 === 0)) {
+          if (s === 0 && isClimax && barPos === 0) {
             const third = pickLane((lane + chordL + 1) % keyCount, st, lane);
             if (third >= 0 && third !== chordL) push(st, third, 0, true);
-          }
-          if (s === 0 && isClimax && barPos === 0 && (keyCount >= 6 || hasKick)) {
-            const fourth = pickLane((lane + 2) % keyCount, st, lane);
-            if (fourth >= 0 && fourth !== chordL) push(st, fourth, 0, true);
           }
         }
       }
 
-      // Close-packed 24th / 32nd burst roll right before bar transitions in high energy
-      if (barPos === 3 && (isClimax || sec.energy > 0.58)) {
-        const fineStep = Math.max(46, beatMs / (isClimax && beatMs / 8 >= 46 ? 8 : 6));
-        const count = Math.min(3, Math.floor(beatMs / fineStep) - 2);
-        for (let k = 1; k <= count; k++) {
-          const ft = t + beatMs * 0.5 + fineStep * k;
-          if (ft < t + beatMs - 38) {
-            push(ft, pickLane((prevLane + (k % 2 === 0 ? 2 : 1)) % keyCount, ft), 0, false);
-          }
+      if (barPos === 3 && isClimax && beatMs / 6 >= 58) {
+        const ft = t + beatMs * 0.5 + beatMs / 6;
+        if (ft < t + beatMs - 45) {
+          push(ft, pickLane((prevLane + 1) % keyCount, ft), 0, false);
         }
       }
     }

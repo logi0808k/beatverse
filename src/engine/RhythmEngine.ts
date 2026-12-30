@@ -474,7 +474,11 @@ export class RhythmEngine {
     this.lastJudgementSeq += 1;
 
     const hpUpdate = applyHealthDelta(this.health, j, isHoldTailMiss);
-    if (hpUpdate.delta < 0 && this.cfg.hardGauge) {
+    if (this.cfg.enableFail === false) {
+      // In NO FAIL / Auto / Practice / PvP modes, keep HP full so no red danger state ever triggers
+      this.health = INITIAL_HEALTH;
+      this.displayHealth = INITIAL_HEALTH;
+    } else if (hpUpdate.delta < 0 && this.cfg.hardGauge) {
       const amplifiedLoss = hpUpdate.delta * 1.65;
       this.health = Math.max(0, Math.min(INITIAL_HEALTH, this.health + amplifiedLoss));
       this.damageSeq += 1;
