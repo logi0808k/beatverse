@@ -281,6 +281,7 @@ export function HomePage({
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== '/') return;
+      if (document.querySelector('[role="dialog"][aria-modal="true"]')) return;
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
       e.preventDefault();

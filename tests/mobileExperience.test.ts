@@ -162,4 +162,32 @@ describe('mobile YouTube Error 153 & multi-touch optimizations', () => {
     expect(resolveLaneIndexFromX(20, desktop4k)).toBe(-1);
     expect(resolveLaneIndexFromX(1420, desktop4k)).toBe(-1);
   });
+
+  it('prevents Modal from stealing focus on every keystroke and hardens AuthModal inputs for PC and Mobile', () => {
+    const modalSrc = fs.readFileSync(
+      path.join(ROOT, 'src/components/ui/Modal.tsx'),
+      'utf8'
+    );
+    const authSrc = fs.readFileSync(
+      path.join(ROOT, 'src/components/ui/AuthModal.tsx'),
+      'utf8'
+    );
+
+    // Modal focus effect MUST NOT depend on onClose (inline arrows would blur inputs every keystroke!)
+    expect(modalSrc).toContain('onCloseRef.current = onClose');
+    expect(modalSrc).toContain('}, [open]);');
+    expect(modalSrc).not.toContain('}, [open, onClose]);');
+    // Mobile virtual keyboard safe height
+    expect(modalSrc).toContain('100dvh');
+    expect(modalSrc).toContain('EDITABLE_FOCUS_SELECTOR');
+
+    // AuthModal prevents iOS auto-zoom (< 16px) and supports Korean IME + mobile keyboard hints
+    expect(authSrc).toContain('text-[16px]');
+    expect(authSrc).toContain('sm:text-sm');
+    expect(authSrc).toContain('inputMode="email"');
+    expect(authSrc).toContain('autoCapitalize="none"');
+    expect(authSrc).toContain('onCompositionStart');
+    expect(authSrc).toContain('onCompositionEnd');
+    expect(authSrc).toContain('showPassword');
+  });
 });

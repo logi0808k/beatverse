@@ -298,6 +298,7 @@ export default function App() {
     const onGlobalKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         if (playingChart || pvpPlayingChart) return;
+        if (document.querySelector('[role="dialog"][aria-modal="true"]')) return;
         e.preventDefault();
         handleSearchNavigate({ tab: 'recommend' });
       }

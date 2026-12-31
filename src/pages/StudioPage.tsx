@@ -731,6 +731,7 @@ export function StudioPage({
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (document.querySelector('[role="dialog"][aria-modal="true"]')) return;
       const target = e.target as HTMLElement | null;
       if (
         target &&
@@ -778,6 +779,7 @@ export function StudioPage({
     if (tab !== 'editor') return;
     const bindings = settings.keyBindings[chart.keyCount] ?? [];
     const onKey = (e: KeyboardEvent) => {
+      if (document.querySelector('[role="dialog"][aria-modal="true"]')) return;
       const target = e.target as HTMLElement | null;
       if (
         target &&
