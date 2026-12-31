@@ -24,7 +24,7 @@ import { DIFFICULTY_META } from '../data/keyLayouts';
 import { ACHIEVEMENTS } from '../lib/achievements';
 import { sharedAudioEngine } from '../lib/audioSynth';
 import { loadLocalRecords } from '../lib/localStore';
-import { SPRING_CHEWY, SPRING_SNAPPY } from '../lib/motion';
+import { SPRING_CHEWY } from '../lib/motion';
 import { SKIN_CATEGORIES, SKINS } from '../lib/skins';
 import { fetchCreatorProfile } from '../services/repository';
 import { cn, formatNumber } from '../lib/utils';
@@ -35,6 +35,7 @@ import { Button } from '../components/ui/Button';
 import { Card } from '../components/ui/Card';
 import { DifficultyBadge } from '../components/ui/Badge';
 import { ProgressBar } from '../components/ui/ProgressBar';
+import { SlidingHighlight } from '../components/ui/SlidingHighlight';
 
 export function ProfilePage({
   charts,
@@ -68,6 +69,8 @@ export function ProfilePage({
   const { pushToast } = useToast();
 
   const workspaceRef = useRef<HTMLDivElement | null>(null);
+  const workspaceTabRef = useRef<HTMLDivElement | null>(null);
+  const skinCatRef = useRef<HTMLDivElement | null>(null);
 
   const isViewingOther = Boolean(viewingCreatorId && viewingCreatorId !== user?.id);
   const [creatorProfile, setCreatorProfile] = useState<UserProfile | null>(null);
@@ -557,7 +560,15 @@ export function ProfilePage({
       {/* CUSTOMIZATION & CONTENT WORKSPACE (Skins · Achievements · Maps)       */}
       {/* ===================================================================== */}
       <div ref={workspaceRef} className="space-y-5 scroll-mt-24">
-        <div className="inline-flex flex-wrap items-center gap-1 rounded-full border border-white/12 bg-[#0B101D]/80 p-1">
+        <div
+          ref={workspaceTabRef}
+          className="relative inline-flex flex-wrap items-center gap-1 rounded-full border border-white/12 bg-[#0B101D]/80 p-1"
+        >
+          <SlidingHighlight
+            containerRef={workspaceTabRef}
+            activeKey={`${isViewingOther ? 'other' : 'own'}:${tab}`}
+            className="rounded-full border border-white/22 bg-white/[0.1] shadow-[0_6px_16px_rgba(0,0,0,0.3)]"
+          />
           {(isViewingOther
             ? [{ id: 'created', label: `제작한 맵 (${createdCharts.length})`, icon: Sparkles }]
             : [
@@ -577,24 +588,18 @@ export function ProfilePage({
               <button
                 key={t.id}
                 type="button"
+                data-slide-active={active ? 'true' : undefined}
                 onClick={() => {
                   sharedAudioEngine.playClickSfx(false);
                   setTab(t.id as typeof tab);
                 }}
                 className={cn(
-                  'relative inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-semibold transition',
+                  'relative z-10 inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-semibold transition-colors duration-150',
                   active ? 'text-white' : 'text-white/60 hover:text-white'
                 )}
               >
-                {active && (
-                  <motion.span
-                    layoutId="profile-workspace-tab-pill"
-                    transition={SPRING_CHEWY}
-                    className="absolute inset-0 rounded-full border border-white/22 bg-white/[0.1]"
-                  />
-                )}
-                <Icon className="relative z-10 h-3.5 w-3.5" />
-                <span className="relative z-10">{t.label}</span>
+                <Icon className="h-3.5 w-3.5" />
+                <span>{t.label}</span>
               </button>
             );
           })}
@@ -604,27 +609,37 @@ export function ProfilePage({
         {!isViewingOther && tab === 'skins' && (
           <div className="grid gap-6 lg:grid-cols-3">
             <div className="space-y-4 lg:col-span-2">
-              <div className="flex flex-wrap gap-1.5">
-                {SKIN_CATEGORIES.map((cat) => (
-                  <motion.button
-                    key={cat.id}
-                    type="button"
-                    whileTap={{ scale: 0.95 }}
-                    transition={SPRING_SNAPPY}
-                    onClick={() => {
-                      setSkinCategory(cat.id);
-                      setPreviewSkinId(settings.equippedSkins[cat.id]);
-                    }}
-                    className={cn(
-                      'rounded-full border px-3.5 py-1.5 text-xs font-bold transition',
-                      skinCategory === cat.id
-                        ? 'border-[var(--bv-primary)] bg-[var(--bv-primary)]/18 text-[var(--bv-primary)]'
-                        : 'border-white/10 bg-white/[0.04] text-white/65 hover:text-white'
-                    )}
-                  >
-                    {cat.label}
-                  </motion.button>
-                ))}
+              <div
+                ref={skinCatRef}
+                className="relative inline-flex flex-wrap gap-1 rounded-full border border-white/10 bg-white/[0.03] p-1"
+              >
+                <SlidingHighlight
+                  containerRef={skinCatRef}
+                  activeKey={skinCategory}
+                  className="rounded-full border border-[var(--bv-primary)]/50 bg-[var(--bv-primary)]/20"
+                />
+                {SKIN_CATEGORIES.map((cat) => {
+                  const active = skinCategory === cat.id;
+                  return (
+                    <button
+                      key={cat.id}
+                      type="button"
+                      data-slide-active={active ? 'true' : undefined}
+                      onClick={() => {
+                        setSkinCategory(cat.id);
+                        setPreviewSkinId(settings.equippedSkins[cat.id]);
+                      }}
+                      className={cn(
+                        'relative z-10 rounded-full px-3.5 py-1.5 text-xs font-bold transition-colors duration-150',
+                        active
+                          ? 'text-[var(--bv-primary)]'
+                          : 'text-white/65 hover:text-white'
+                      )}
+                    >
+                      {cat.label}
+                    </button>
+                  );
+                })}
               </div>
 
               <div className="grid gap-3.5 sm:grid-cols-2">

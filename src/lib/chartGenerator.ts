@@ -38,7 +38,7 @@ export function generateChartFromAnalysis(
   let patternDir = 1;
   const lastEndByLane = new Array<number>(keyCount).fill(-9999);
 
-  const minLaneGap = difficulty === 'expert' ? 48 : difficulty === 'hard' ? 64 : 68;
+  const minLaneGap = difficulty === 'expert' ? 48 : difficulty === 'hard' ? 74 : 68;
   const pickFreeLane = (preferred: number, timeMs: number, avoid = -1): number => {
     const norm = ((preferred % keyCount) + keyCount) % keyCount;
     if (norm !== avoid && timeMs >= lastEndByLane[norm] + minLaneGap) return norm;
@@ -166,13 +166,14 @@ export function generateChartFromAnalysis(
       }
     }
   } else if (difficulty === 'hard') {
-    // HARD (balanced challenging arcade): crisp 8th/16th streams in energetic parts, 2-chords, varied bar archetypes
+    // HARD (crisp challenging arcade): rhythmic 8th grooves + clean 16th highlight bursts without clumping chords onto streams
     for (let b = 0; b < totalBeats; b++) {
       const t = startBeat + b * beatMs;
       const { energy, name } = getSectionEnergy(t);
       const isClimax = name === 'climax' || energy >= 0.75;
       const isBreak = name === 'break';
       const barPos = b % 4;
+      const barIdx = Math.floor(b / 4);
 
       if (barPos === 0) {
         let nextArch = Math.floor(rand() * 6);
@@ -191,13 +192,14 @@ export function generateChartFromAnalysis(
         continue;
       }
 
+      // Climax call-and-response: punchy 8th+chord on beats 0/2, crisp single-line 16th bursts on beat 1 (and beat 3 on odd bars)
       const subdiv = isBreak
         ? 2
         : isClimax
-          ? barPos % 2 === 0 || energy >= 0.85
+          ? barPos === 1 || (barPos === 3 && barIdx % 2 === 1)
             ? 4
             : 2
-          : energy > 0.62 && barPos === 3
+          : energy > 0.65 && barPos === 3
             ? 4
             : 2;
       const anchor = (b + barArch + Math.floor(rand() * keyCount)) % keyCount;
@@ -212,7 +214,14 @@ export function generateChartFromAnalysis(
         const lane = pickFreeLane(pref, st);
         placeNote(st, lane, 0, s === 0 && (barPos % 2 === 0 || isClimax));
 
-        if (s === 0 && ((barPos === 0 && energy > 0.45) || (isClimax && barPos % 2 === 0) || (snareNear(st) && rand() < 0.55))) {
+        // Keep chords crisp on 8th-groove beats (never stack chords directly onto 16th streams in Hard highlights!)
+        if (
+          s === 0 &&
+          subdiv === 2 &&
+          ((barPos === 0 && energy > 0.45) ||
+            (isClimax && barPos === 2) ||
+            (snareNear(st) && rand() < 0.45))
+        ) {
           const [pA, pB] = pickChordPair(b * 3 + barArch + s);
           const pair = pickFreeLane(pA === lane ? pB : pA, st, lane);
           if (pair >= 0) placeNote(st, pair, 0, true);

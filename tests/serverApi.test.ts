@@ -12,6 +12,7 @@ import {
   normalizeAudioMimeType,
   normalizeYouTubeWatchUri,
   planSongChunks,
+  relieveHardClimaxClumps,
   resetCachedGeminiModel,
   verifyGeminiKeyAndModel,
 } from '../server/geminiChartService.js';
@@ -1469,5 +1470,43 @@ describe('server shared modules', () => {
     expect(capturedPrompt).toContain('반복 패턴 금지');
     expect(capturedPrompt).toContain('고난도 촘촘한 간격 필수');
     expect(capturedPrompt).toContain('48ms');
+  });
+
+  it('gently relieves clumped Hard climax bursts while leaving Expert untouched and keeping Hard challenging', () => {
+    // Construct a 4-second highlight burst with 16th streams + stacked 2-chords (~12 notes/sec)
+    const clumped: Array<{ lane: number; timeMs: number; durationMs: number; type: 'tap' | 'hold'; accent: boolean }> = [];
+    const step = 115; // ~16th at 130 BPM
+    for (let i = 0; i < 32; i++) {
+      const t = 10000 + i * step;
+      clumped.push({ lane: i % 4, timeMs: t, durationMs: 0, type: 'tap', accent: i % 4 === 0 });
+      if (i % 2 === 0) {
+        clumped.push({ lane: (i + 2) % 4, timeMs: t, durationMs: 0, type: 'tap', accent: true });
+      }
+    }
+
+    const hardRes = relieveHardClimaxClumps(clumped, { bpm: 130, difficulty: 'hard', keyCount: 4 });
+    const expertRes = relieveHardClimaxClumps(clumped, { bpm: 130, difficulty: 'expert', keyCount: 4 });
+
+    // Expert must remain 100% untouched
+    expect(expertRes.relievedCount).toBe(0);
+    expect(expertRes.notes.length).toBe(clumped.length);
+
+    // Hard must gently loosen the 12+ NPS clump so peak 1s window <= 8 notes, while still staying lively (>= 5.5 NPS)
+    expect(hardRes.relievedCount).toBeGreaterThan(0);
+    expect(hardRes.notes.length).toBeLessThan(clumped.length);
+    const spanSec = (hardRes.notes[hardRes.notes.length - 1].timeMs - hardRes.notes[0].timeMs) / 1000;
+    const avgNps = hardRes.notes.length / spanSec;
+    expect(avgNps).toBeGreaterThanOrEqual(5.5);
+
+    let maxIn1s = 0;
+    for (let i = 0; i < hardRes.notes.length; i++) {
+      const start = hardRes.notes[i].timeMs;
+      let count = 0;
+      for (let j = i; j < hardRes.notes.length && hardRes.notes[j].timeMs <= start + 1000; j++) {
+        count += 1;
+      }
+      if (count > maxIn1s) maxIn1s = count;
+    }
+    expect(maxIn1s).toBeLessThanOrEqual(8);
   });
 });

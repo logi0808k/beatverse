@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent } from 'react';
+import { useMemo, useRef, useState, type FormEvent } from 'react';
 import { AlertCircle, Bug, CheckCircle2, Search, Send, ShieldCheck } from 'lucide-react';
 import { useSettings } from '../../contexts/SettingsContext';
 import { useToast } from '../../contexts/ToastContext';
@@ -14,6 +14,7 @@ import {
 import type { AppRoute } from '../../types/game';
 import { Button } from '../ui/Button';
 import { Modal } from '../ui/Modal';
+import { SlidingHighlight } from '../ui/SlidingHighlight';
 
 function getSafeBrowserSummary(): string {
   if (typeof navigator === 'undefined') return 'Unknown';
@@ -48,6 +49,7 @@ export function BugReportModal({
   const { pushToast } = useToast();
 
   const [modeTab, setModeTab] = useState<'submit' | 'status'>('submit');
+  const modeTabRef = useRef<HTMLDivElement | null>(null);
   const [category, setCategory] = useState<BugReportCategory>('gameplay_sync');
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
@@ -166,13 +168,22 @@ export function BugReportModal({
       maxWidth="max-w-lg"
     >
       {/* Mode Switcher */}
-      <div className="mb-4 grid grid-cols-2 gap-1.5 rounded-xl bg-[var(--bv-bg-elevated)] p-1 text-xs">
+      <div
+        ref={modeTabRef}
+        className="relative mb-4 grid grid-cols-2 gap-1.5 rounded-xl bg-[var(--bv-bg-elevated)] p-1 text-xs"
+      >
+        <SlidingHighlight
+          containerRef={modeTabRef}
+          activeKey={modeTab}
+          className="rounded-lg bg-[var(--bv-surface)] shadow-sm"
+        />
         <button
           type="button"
+          data-slide-active={modeTab === 'submit' ? 'true' : undefined}
           onClick={() => setModeTab('submit')}
-          className={`rounded-lg py-2 font-semibold transition ${
+          className={`relative z-10 rounded-lg py-2 font-semibold transition-colors duration-150 ${
             modeTab === 'submit'
-              ? 'bg-[var(--bv-surface)] text-[var(--bv-text)]'
+              ? 'text-[var(--bv-text)]'
               : 'text-[var(--bv-text-muted)] hover:text-[var(--bv-text)]'
           }`}
         >
@@ -180,10 +191,11 @@ export function BugReportModal({
         </button>
         <button
           type="button"
+          data-slide-active={modeTab === 'status' ? 'true' : undefined}
           onClick={() => setModeTab('status')}
-          className={`rounded-lg py-2 font-semibold transition ${
+          className={`relative z-10 rounded-lg py-2 font-semibold transition-colors duration-150 ${
             modeTab === 'status'
-              ? 'bg-[var(--bv-surface)] text-[var(--bv-text)]'
+              ? 'text-[var(--bv-text)]'
               : 'text-[var(--bv-text-muted)] hover:text-[var(--bv-text)]'
           }`}
         >

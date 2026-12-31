@@ -35,7 +35,7 @@ const SUPPORTED_INLINE_AUDIO_MIMES = new Set([
 const TARGET_DENSITY = {
   easy: { min: 2.0, max: 3.6 },
   normal: { min: 3.4, max: 5.8 },
-  hard: { min: 5.8, max: 9.0 },
+  hard: { min: 5.0, max: 7.4 },
   expert: { min: 8.4, max: 13.0 },
 };
 
@@ -362,13 +362,13 @@ export function densifySparseHighDifficultyChart(notes, { analysis, keyCount, di
   const activeSec = Math.max(1, (activeEndMs - activeStartMs) / 1000);
   const currentDensity = notes.length / activeSec;
 
-  const targetFloor = difficulty === 'expert' ? 8.6 : 6.0;
+  const targetFloor = difficulty === 'expert' ? 8.6 : 5.2;
   const bounds = DIFFICULTY_DENSITY_BOUNDS[difficulty];
-  const minInsertedStepMs = Math.max(beatMs * 0.25, difficulty === 'expert' ? 76 : 104);
+  const minInsertedStepMs = Math.max(beatMs * 0.25, difficulty === 'expert' ? 76 : 118);
   const maxAllowedGapMs =
     difficulty === 'expert'
       ? Math.max(minInsertedStepMs * 1.5, beatMs * 0.48)
-      : Math.max(minInsertedStepMs * 1.5, beatMs * 0.72);
+      : Math.max(minInsertedStepMs * 1.5, beatMs * 0.85);
 
   const sorted = [...notes].sort((a, b) => a.timeMs - b.timeMs || a.lane - b.lane);
   const stopMoments = Array.isArray(analysis?.keyMoments)
@@ -434,7 +434,7 @@ export function densifySparseHighDifficultyChart(notes, { analysis, keyCount, di
 
   // 1. Tighten sparse time gaps between existing consecutive slots
   const alreadyDenseEnough =
-    currentDensity >= (difficulty === 'expert' ? 11.2 : 7.8);
+    currentDensity >= (difficulty === 'expert' ? 11.2 : 6.6);
   const gapFloorToFill = alreadyDenseEnough ? 1100 : maxAllowedGapMs;
 
   for (let i = 1; i < slotTimes.length; i++) {
@@ -524,6 +524,146 @@ export function densifySparseHighDifficultyChart(notes, { analysis, keyCount, di
     notes: [...sorted, ...added].sort((a, b) => a.timeMs - b.timeMs || a.lane - b.lane),
     addedCount: added.length,
   };
+}
+
+/**
+ * Gently loosens over-clumped highlight/climax bursts ONLY for `hard` charts.
+ * Preserves Hard's arcade excitement (8th grooves, punchy 2-chords, 16th highlight bursts),
+ * while trimming chord stacks embedded inside rapid 16th streams and capping local 1-second
+ * clumps at ~8 notes/sec so highlights stay crisp, readable, and fun.
+ */
+export function relieveHardClimaxClumps(notes, { bpm = 126, difficulty = 'hard', keyCount = 4 } = {}) {
+  if (difficulty !== 'hard' || !Array.isArray(notes) || notes.length < 12) {
+    return { notes: Array.isArray(notes) ? [...notes] : [], relievedCount: 0 };
+  }
+
+  const safeBpm = Math.max(55, Math.min(240, Number(bpm) || 126));
+  const beatMs = 60000 / safeBpm;
+  const rapidStreamThresholdMs = Math.max(135, beatMs * 0.34);
+  const maxLocalWindowNotes = 8; // <= 8 notes in any 1000ms climax window (keeps bursts crisp, never a 11+ wall)
+  const maxChordForHard = Number(keyCount) <= 4 ? 2 : 3;
+
+  const working = notes
+    .map((n) => ({ ...n }))
+    .sort((a, b) => a.timeMs - b.timeMs || a.lane - b.lane);
+
+  const buildSlots = (arr) => {
+    const slots = [];
+    for (const n of arr) {
+      if (n._drop) continue;
+      const last = slots[slots.length - 1];
+      if (last && Math.abs(n.timeMs - last.timeMs) <= 22) {
+        last.notes.push(n);
+      } else {
+        slots.push({ timeMs: n.timeMs, notes: [n] });
+      }
+    }
+    return slots;
+  };
+
+  let relievedCount = 0;
+
+  // Pass 1: Trim oversized 4K chords (>2) and de-stack chords jammed directly inside rapid 16th streams
+  const slots1 = buildSlots(working);
+  for (let i = 0; i < slots1.length; i++) {
+    const slot = slots1[i];
+    if (slot.notes.length > maxChordForHard) {
+      const sortedInSlot = [...slot.notes].sort((a, b) => {
+        const scoreA = (a.type === 'hold' ? 4 : 0) + (a.accent ? 2 : 0);
+        const scoreB = (b.type === 'hold' ? 4 : 0) + (b.accent ? 2 : 0);
+        return scoreB - scoreA;
+      });
+      for (let k = maxChordForHard; k < sortedInSlot.length; k++) {
+        sortedInSlot[k]._drop = true;
+        relievedCount += 1;
+      }
+    }
+
+    const activeInSlot = slot.notes.filter((n) => !n._drop);
+    if (activeInSlot.length >= 2) {
+      const prevGap = i > 0 ? slot.timeMs - slots1[i - 1].timeMs : 9999;
+      const nextGap = i + 1 < slots1.length ? slots1[i + 1].timeMs - slot.timeMs : 9999;
+      // Chord sandwiched tightly between rapid 16th neighbors -> keep single primary note so the burst flows cleanly
+      if (prevGap <= rapidStreamThresholdMs && nextGap <= rapidStreamThresholdMs) {
+        const keep = activeInSlot.find((n) => n.type === 'hold') || activeInSlot[0];
+        for (const n of activeInSlot) {
+          if (n !== keep) {
+            n._drop = true;
+            relievedCount += 1;
+          }
+        }
+      }
+    }
+  }
+
+  // Pass 2: Rolling 1000ms climax density cap — gently relieve only excessive clumps (>8 notes/s)
+  let guard = 0;
+  while (guard < 400) {
+    guard += 1;
+    const slots = buildSlots(working);
+    let trimmedInPass = false;
+
+    for (let i = 0; i < slots.length; i++) {
+      const winStart = slots[i].timeMs;
+      const winEnd = winStart + 1000;
+      const winSlotIndices = [];
+      let winNoteCount = 0;
+      for (let j = i; j < slots.length && slots[j].timeMs <= winEnd; j++) {
+        winSlotIndices.push(j);
+        winNoteCount += slots[j].notes.length;
+      }
+      if (winNoteCount <= maxLocalWindowNotes) continue;
+
+      // Priority 1: Trim an extra chord note inside the clumped window (preferring non-first slot so downbeat punch stays)
+      let candidate = null;
+      for (let idx = winSlotIndices.length - 1; idx >= 0; idx--) {
+        const sl = slots[winSlotIndices[idx]];
+        if (sl.notes.length >= 2) {
+          const removable = sl.notes.find((n) => n.type !== 'hold') || sl.notes[sl.notes.length - 1];
+          if (removable) {
+            candidate = removable;
+            break;
+          }
+        }
+      }
+
+      // Priority 2: Drop one tightly packed non-hold, non-accent intermediate 16th filler note (keep accents & breathing!)
+      if (!candidate) {
+        let bestScore = Infinity;
+        for (let k = 1; k < winSlotIndices.length - 1; k++) {
+          const sIdx = winSlotIndices[k];
+          const sl = slots[sIdx];
+          if (sl.notes.length !== 1) continue;
+          const note = sl.notes[0];
+          if (note.type === 'hold') continue;
+          const prevGap = sl.timeMs - slots[sIdx - 1].timeMs;
+          const nextGap = slots[sIdx + 1].timeMs - sl.timeMs;
+          if (prevGap > 180 && nextGap > 180) continue;
+          const score = Math.min(prevGap, nextGap) + (note.accent ? 95 : 0);
+          if (score < bestScore) {
+            bestScore = score;
+            candidate = note;
+          }
+        }
+      }
+
+      if (candidate) {
+        candidate._drop = true;
+        relievedCount += 1;
+        trimmedInPass = true;
+        break;
+      }
+    }
+
+    if (!trimmedInPass) break;
+  }
+
+  const finalNotes = working
+    .filter((n) => !n._drop)
+    .map(({ _drop, ...clean }) => clean)
+    .sort((a, b) => a.timeMs - b.timeMs || a.lane - b.lane);
+
+  return { notes: finalNotes, relievedCount };
 }
 
 export function normalizeAudioMimeType(mime) {
@@ -677,7 +817,7 @@ const CHUNK_NOTES_SCHEMA = {
 const DIFFICULTY_GUIDE = {
   easy: '기존 보통급 이상 밀도(2.0~3.6 노트/초), 정박 중심의 경쾌한 계단·교대 패턴, 클라이맥스와 스네어에서 간헐적 2동시 입력 및 8분음표 픽업.',
   normal: '기존 어려움급 밀도(3.4~5.8 노트/초), 역동적인 웨이브·계단, 8분음표 싱코페이션, 잦은 2동시 입력, 클라이맥스 짧은 16분음표 연타.',
-  hard: '고난도 아케이드 밀도(5.8~9.0 노트/초). 8분음표 그루브를 기반으로 클라이맥스와 전환부에서 16분음표 스트림·트릴·강박 2동시 입력·분할 롱노트를 균형 있게 배치하세요. 무리한 3동시 연타나 24분 폭타는 피하고 손맛과 리듬감을 살리세요.',
+  hard: '도전적인 아케이드 어려움 밀도(5.0~7.4 노트/초). 8분음표 그루브와 강박 2동시 입력을 중심으로 구성하고, 하이라이트·클라이맥스에서는 3~4연타 16분음표 버스트와 트릴을 마디마다 완급 있게 배치하세요. 하이라이트에서 16분 연타 위에 동시 입력을 겹쳐 노트가 지나치게 뭉치지 않도록 숨통을 확보하되, 손맛과 리듬감은 확실히 살리세요.',
   expert: '상급 전문가 밀도(8.4~13.0 노트/초). 16분음표 스트림·점프스트림·변화감 있는 계단·분할 롱노트+타격·클라이맥스 강박 2~3동시 입력을 쫀득하게 구성하되, 브레이크 구간에는 숨 쉴 여지를 두고 무리한 4동시 코드잭 남발은 피하세요.',
 };
 
@@ -771,7 +911,7 @@ function buildChunkPrompt({
     difficulty === 'expert' && keyCount >= 6
       ? Math.min(keyCount, 5)
       : difficulty === 'hard' && keyCount === 4
-        ? 3
+        ? 2
         : Math.min(keyCount, bounds.maxChord);
 
   const lines = [
@@ -812,9 +952,11 @@ function buildChunkPrompt({
     '[채보 제작 핵심 원칙]',
     '1. 난이도에 맞는 완전히 독립적인 채보를 설계하세요. (단순 축소 금지)',
     '2. 강한 킥 드럼에는 주요 노트, 스네어에는 강조 노트(accent: true), 하이햇/클라이맥스에는 난이도별 추가 노트를 배치하세요.',
-    isHighDiff
+    difficulty === 'expert'
       ? `3. [고난도 촘촘한 간격 필수] 노트 간격이 멀어져 쉬워지지 않도록 16분음표(${Math.round(60000 / Math.max(55, analysis.estimatedBpm || 126) / 4)}ms) 기준의 촘촘한 스트림·점프·핸드·코드잭을 연속 배치하고, 조용한 구간에서도 성긴 4분음표 공백 없이 밀도를 높게 유지하세요.`
-      : '3. 조용한 break/intro/outro 구간에서는 노트 밀도를 낮추고 여운 있는 롱 노트를 활용하세요.',
+      : difficulty === 'hard'
+        ? `3. [어려움 완급 조절 필수] 8분음표 그루브와 포인트 16분음표(${Math.round(60000 / Math.max(55, analysis.estimatedBpm || 126) / 4)}ms) 3~4연타 버스트를 교차 배치해 도전적인 손맛을 살리세요. 단, 하이라이트/클라이맥스에서 16분 스트림 위에 동시 입력을 겹쳐 뭉치지 않게 하고 마디 내 완급과 가독성을 유지하세요.`
+        : '3. 조용한 break/intro/outro 구간에서는 노트 밀도를 낮추고 여운 있는 롱 노트를 활용하세요.',
     isRepetitive
       ? '4. [반복 리듬 유지] 이 구간은 실제 음악 자체가 반복되는 루프/후렴 구간입니다. 핵심 리듬 모티프를 살리되 프레이즈 끝부분에는 미러나 짧은 필인으로 단조로움을 완화하세요.'
       : '4. [반복 패턴 금지 — 최우선] 이 곡(또는 이 구간)은 반복 루프 비트가 아닙니다! 똑같은 4음/8음 레인 시퀀스(예: 0-1-2-3-0-1-2-3, 0-2-1-3-0-2-1-3, 1-2-1-2)를 연속 2회 이상 복사하지 마세요. 매 마디마다 시작 레인, 진행 방향(상향/하향/지그재그/대칭), 동시 입력 조합(0+2, 1+3, 0+1, 2+3, 1+2 등), 리듬 분할(16분·24분·싱코페이션)을 다채롭게 변주하세요.',
@@ -973,9 +1115,10 @@ function synthesizeWindowNotes({ analysis, keyCount, difficulty, windowStartMs, 
         push(t + beatMs * 0.75, pickLane((lane + 2) % keyCount, t + beatMs * 0.75), 0, false);
       }
     } else if (difficulty === 'hard') {
-      // HARD (balanced challenging): 8th grooves + climax 16th streams, crisp 2-chords, varied archetypes
+      // HARD (crisp challenging arcade): rhythmic 8th grooves + clean 16th highlight bursts without clumping chords onto streams
       const isClimax = sec.name === 'climax' || sec.energy >= 0.75;
       const isBreak = sec.name === 'break';
+      const barIdx = Math.floor(i / 4);
       const anchor = (i + barArchetype) % keyCount;
 
       if (barArchetype === 4 && barPos === 0 && !isClimax) {
@@ -989,13 +1132,14 @@ function synthesizeWindowNotes({ analysis, keyCount, difficulty, windowStartMs, 
         continue;
       }
 
+      // Climax call-and-response: punchy 8th+chord on beats 0/2, crisp single-line 16th bursts on beat 1 (and beat 3 on odd bars)
       const subdiv = isBreak
         ? 2
         : isClimax
-          ? barPos % 2 === 0 || sec.energy >= 0.85
+          ? barPos === 1 || (barPos === 3 && barIdx % 2 === 1)
             ? 4
             : 2
-          : sec.energy > 0.62 && barPos === 3
+          : sec.energy > 0.65 && barPos === 3
             ? 4
             : 2;
       for (let s = 0; s < subdiv; s++) {
@@ -1010,7 +1154,14 @@ function synthesizeWindowNotes({ analysis, keyCount, difficulty, windowStartMs, 
         const lane = pickLane(pref, st);
         push(st, lane, 0, s === 0 && (barPos % 2 === 0 || isClimax));
 
-        if (s === 0 && ((barPos === 0 && sec.energy > 0.45) || (isClimax && barPos % 2 === 0) || (hasSnare && rand() < 0.55))) {
+        // Keep chords crisp on 8th-groove beats (never stack chords directly onto 16th streams in Hard highlights!)
+        if (
+          s === 0 &&
+          subdiv === 2 &&
+          ((barPos === 0 && sec.energy > 0.45) ||
+            (isClimax && barPos === 2) ||
+            (hasSnare && rand() < 0.45))
+        ) {
           const [pA, pB] = pickChordPair(i * 3 + barArchetype + s);
           const second = pA === lane ? pB : pA;
           const chordL = pickLane(second, st, lane);
@@ -1666,8 +1817,20 @@ export async function generateChartWithGemini(reqBody, config, fetchImpl = fetch
     );
   }
 
+  // Step 3.6: Gently de-clump overly dense highlight bursts on Hard only (keeps Hard fun & readable)
+  const declumped = relieveHardClimaxClumps(densified.notes, {
+    bpm: Number(primaryParsed?.metadata?.bpm) || analysis.estimatedBpm,
+    difficulty,
+    keyCount,
+  });
+  if (declumped.relievedCount > 0) {
+    warnings.push(
+      `어려움 난이도 하이라이트 구간의 과도한 노트 뭉침(${declumped.relievedCount}개)을 자연스럽게 풀어 가독성을 높였습니다.`
+    );
+  }
+
   // Step 3.8: Break overly repetitive lane loops outside genuinely repetitive music regions
-  const diversified = diversifyRepetitivePatterns(densified.notes, {
+  const diversified = diversifyRepetitivePatterns(declumped.notes, {
     keyCount,
     difficulty,
     repeatRegions: analysis.repeatRegions || [],

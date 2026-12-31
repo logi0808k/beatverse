@@ -60,7 +60,7 @@ import {
   probeLocalMediaElement,
   type LocalMediaAsset,
 } from '../lib/localMedia';
-import { SPRING_CHEWY, SPRING_SNAPPY } from '../lib/motion';
+import { SPRING_SNAPPY } from '../lib/motion';
 import {
   buildPlaytestChartFromPosition,
   EDITOR_PLAYBACK_RATES,
@@ -98,6 +98,7 @@ import { Button } from '../components/ui/Button';
 import { Card } from '../components/ui/Card';
 import { DifficultyBadge, SourceBadge } from '../components/ui/Badge';
 import { Modal } from '../components/ui/Modal';
+import { SlidingHighlight } from '../components/ui/SlidingHighlight';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -246,6 +247,14 @@ export function StudioPage({
 
   const activeRecordHoldsRef = useRef<Map<number, number>>(new Map());
   const recordUndoCapturedRef = useRef<boolean>(false);
+
+  // Refs for persistent smooth sliding pill highlights inside Studio
+  const studioModeRef = useRef<HTMLDivElement | null>(null);
+  const studioToolRef = useRef<HTMLDivElement | null>(null);
+  const editorDiffRef = useRef<HTMLDivElement | null>(null);
+  const editorKeyRef = useRef<HTMLDivElement | null>(null);
+  const editorRateRef = useRef<HTMLDivElement | null>(null);
+  const editorSnapRef = useRef<HTMLDivElement | null>(null);
 
   const revokeOwnedObjectUrl = useCallback((keepUrl?: string | null) => {
     if (ownedObjectUrlRef.current && ownedObjectUrlRef.current !== keepUrl) {
@@ -1478,13 +1487,19 @@ export function StudioPage({
           </div>
 
           <div
+            ref={studioModeRef}
             className={cn(
-              'items-center gap-1 rounded-full border border-white/10 bg-black/40 p-1',
+              'relative items-center gap-1 rounded-full border border-white/10 bg-black/40 p-1',
               isMobileUi
                 ? 'no-scrollbar flex max-w-full overflow-x-auto'
                 : 'inline-flex flex-wrap'
             )}
           >
+            <SlidingHighlight
+              containerRef={studioModeRef}
+              activeKey={`${tab}:${drafts.length}:${aiGenerating ? 'g' : 'i'}`}
+              className="rounded-full border border-white/24 bg-white/[0.13] shadow-[0_2px_10px_rgba(0,0,0,0.35),inset_0_1px_0_rgba(255,255,255,0.14)]"
+            />
             {(
               [
                 { id: 'manage', label: '내 작품', icon: Layers },
@@ -1499,39 +1514,33 @@ export function StudioPage({
                 <button
                   key={t.id}
                   type="button"
+                  data-slide-active={active ? 'true' : undefined}
                   onClick={() => {
                     stopPreview();
                     sharedAudioEngine.playClickSfx(false);
                     setTab(t.id);
                   }}
                   className={cn(
-                    'relative flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3 py-1.5 text-xs font-semibold transition sm:px-3.5',
+                    'relative z-10 flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3 py-1.5 text-xs font-semibold transition-colors duration-200 active:opacity-80 sm:px-3.5',
                     active ? 'text-white' : 'text-white/55 hover:text-white'
                   )}
                 >
-                  {active && (
-                    <motion.span
-                      layoutId="studio-mode-pill"
-                      transition={SPRING_CHEWY}
-                      className="absolute inset-0 rounded-full border border-white/22 bg-white/[0.1]"
-                    />
-                  )}
-                  <Icon className="relative z-10 h-3.5 w-3.5" />
-                  <span className="relative z-10">{t.label}</span>
+                  <Icon className="h-3.5 w-3.5" />
+                  <span>{t.label}</span>
                   {t.id === 'ai' && aiGenerating && (
-                    <span className="relative z-10 inline-flex items-center gap-1 rounded-full bg-white/10 px-1.5 py-0.5 font-display text-[10px] font-bold text-white bv-tabular">
+                    <span className="inline-flex items-center gap-1 rounded-full bg-white/10 px-1.5 py-0.5 font-display text-[10px] font-bold text-white bv-tabular">
                       <Loader2 className="h-2.5 w-2.5 animate-spin" />
                       {aiGenProgress}%
                     </span>
                   )}
                   {t.id === 'ai' && !aiGenerating && aiHasUnreadResult && (
-                    <span className="relative z-10 h-1.5 w-1.5 rounded-full bg-[#34D399]" />
+                    <span className="h-1.5 w-1.5 rounded-full bg-[#34D399]" />
                   )}
                   {t.id === 'ai' && !aiGenerating && !aiHasUnreadResult && aiHasUnreadError && (
-                    <span className="relative z-10 h-1.5 w-1.5 rounded-full bg-[#F43F5E]" />
+                    <span className="h-1.5 w-1.5 rounded-full bg-[#F43F5E]" />
                   )}
                   {t.id === 'editor' && isEditingPublished && (
-                    <span className="relative z-10 rounded bg-white/10 px-1 py-0.5 font-display text-[9px] font-bold text-white/80">
+                    <span className="rounded bg-white/10 px-1 py-0.5 font-display text-[9px] font-bold text-white/80">
                       v{chart.version}
                     </span>
                   )}
@@ -1607,7 +1616,15 @@ export function StudioPage({
       {tab === 'editor' && (
         <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-white/[0.09] bg-[#11151E]/90 px-3.5 py-2">
           <div className="flex flex-wrap items-center gap-2">
-            <div className="inline-flex flex-wrap items-center gap-1 rounded-full border border-white/12 bg-black/45 p-1">
+            <div
+              ref={studioToolRef}
+              className="relative inline-flex flex-wrap items-center gap-1 rounded-full border border-white/12 bg-black/45 p-1"
+            >
+              <SlidingHighlight
+                containerRef={studioToolRef}
+                activeKey={tool}
+                className="rounded-full border border-white/25 bg-white/[0.14] shadow-[0_2px_10px_rgba(0,0,0,0.35)]"
+              />
               {(
                 [
                   { id: 'select', label: '선택', shortcut: '1', icon: MousePointer2 },
@@ -1622,25 +1639,19 @@ export function StudioPage({
                   <button
                     key={t.id}
                     type="button"
+                    data-slide-active={active ? 'true' : undefined}
                     onClick={() => {
                       sharedAudioEngine.playClickSfx(false);
                       setTool(t.id);
                     }}
                     className={cn(
-                      'relative inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-bold transition',
+                      'relative z-10 inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-bold transition-colors duration-200 active:opacity-80',
                       active ? 'text-white' : 'text-white/55 hover:text-white'
                     )}
                   >
-                    {active && (
-                      <motion.span
-                        layoutId="studio-tool-pill"
-                        transition={SPRING_CHEWY}
-                        className="absolute inset-0 rounded-full border border-white/25 bg-white/[0.12]"
-                      />
-                    )}
-                    <Icon className="relative z-10 h-3.5 w-3.5" />
-                    <span className="relative z-10">{t.label}</span>
-                    <span className="relative z-10 hidden font-mono text-[10px] text-white/45 sm:inline">
+                    <Icon className="h-3.5 w-3.5" />
+                    <span>{t.label}</span>
+                    <span className="hidden font-mono text-[10px] text-white/45 sm:inline">
                       {t.shortcut}
                     </span>
                   </button>
@@ -2311,7 +2322,19 @@ export function StudioPage({
 
               <div className="space-y-1.5 text-xs">
                 <span className="text-white/60">난이도 · 키 모드</span>
-                <div className="grid grid-cols-4 gap-1">
+                <div
+                  ref={editorDiffRef}
+                  className="relative grid grid-cols-4 gap-1 rounded-xl border border-white/10 bg-black/35 p-1"
+                >
+                  <SlidingHighlight
+                    containerRef={editorDiffRef}
+                    activeKey={chart.difficulty}
+                    style={{
+                      borderColor: DIFFICULTY_META[chart.difficulty].color,
+                      backgroundColor: DIFFICULTY_META[chart.difficulty].bg,
+                    }}
+                    className="rounded-lg border transition-[background-color,border-color] duration-200"
+                  />
                   {(['easy', 'normal', 'hard', 'expert'] as DifficultyKey[]).map((d) => {
                     const meta = DIFFICULTY_META[d];
                     const active = chart.difficulty === d;
@@ -2319,15 +2342,15 @@ export function StudioPage({
                       <button
                         key={d}
                         type="button"
-                        onClick={() => setChart((c) => ({ ...c, difficulty: d }))}
-                        style={{
-                          borderColor: active ? meta.color : undefined,
-                          backgroundColor: active ? meta.bg : undefined,
-                          color: active ? meta.color : undefined,
+                        data-slide-active={active ? 'true' : undefined}
+                        onClick={() => {
+                          sharedAudioEngine.playClickSfx(false);
+                          setChart((c) => ({ ...c, difficulty: d }));
                         }}
+                        style={{ color: active ? meta.color : undefined }}
                         className={cn(
-                          'rounded-lg border py-1.5 text-[11px] font-bold transition',
-                          !active && 'border-white/10 bg-black/35 text-white/60'
+                          'relative z-10 rounded-lg py-1.5 text-[11px] font-bold transition-colors duration-200',
+                          !active && 'text-white/60 hover:text-white'
                         )}
                       >
                         {meta.label}
@@ -2336,17 +2359,27 @@ export function StudioPage({
                   })}
                 </div>
 
-                <div className="grid grid-cols-4 gap-1 pt-1">
+                <div
+                  ref={editorKeyRef}
+                  className="relative mt-1 grid grid-cols-4 gap-1 rounded-xl border border-white/10 bg-black/35 p-1"
+                >
+                  <SlidingHighlight
+                    containerRef={editorKeyRef}
+                    activeKey={chart.keyCount}
+                    className="rounded-lg border border-white/28 bg-white/14"
+                  />
                   {KEY_COUNT_OPTIONS.map((k) => (
                     <button
                       key={k}
                       type="button"
-                      onClick={() => setChart((c) => ({ ...c, keyCount: k }))}
+                      data-slide-active={chart.keyCount === k ? 'true' : undefined}
+                      onClick={() => {
+                        sharedAudioEngine.playClickSfx(false);
+                        setChart((c) => ({ ...c, keyCount: k }));
+                      }}
                       className={cn(
-                        'rounded-lg border py-1.5 font-display text-[11px] font-bold transition',
-                        chart.keyCount === k
-                          ? 'border-white/30 bg-white/14 text-white'
-                          : 'border-white/10 bg-black/35 text-white/60'
+                        'relative z-10 rounded-lg py-1.5 font-display text-[11px] font-bold transition-colors duration-200',
+                        chart.keyCount === k ? 'text-white' : 'text-white/60 hover:text-white'
                       )}
                     >
                       {k}K
@@ -2835,17 +2868,24 @@ export function StudioPage({
               </div>
 
               {/* Playback Speed Pills */}
-              <div className="inline-flex items-center gap-0.5 rounded-full border border-white/10 bg-black/40 p-0.5">
+              <div
+                ref={editorRateRef}
+                className="relative inline-flex items-center gap-0.5 rounded-full border border-white/10 bg-black/40 p-0.5"
+              >
+                <SlidingHighlight
+                  containerRef={editorRateRef}
+                  activeKey={playbackRate}
+                  className="rounded-full bg-white shadow-sm"
+                />
                 {EDITOR_PLAYBACK_RATES.map((r) => (
                   <button
                     key={r}
                     type="button"
+                    data-slide-active={playbackRate === r ? 'true' : undefined}
                     onClick={() => handleChangePlaybackRate(r)}
                     className={cn(
-                      'rounded-full px-2 py-0.5 font-display text-[10px] font-bold transition bv-tabular',
-                      playbackRate === r
-                        ? 'bg-white text-[#090B10]'
-                        : 'text-white/50 hover:text-white'
+                      'relative z-10 rounded-full px-2 py-0.5 font-display text-[10px] font-bold transition-colors duration-200 bv-tabular',
+                      playbackRate === r ? 'text-[#090B10]' : 'text-white/50 hover:text-white'
                     )}
                   >
                     {r}x
@@ -2907,17 +2947,27 @@ export function StudioPage({
 
             {/* Right: Extended Beat Snap Divisors + Zoom Controls */}
             <div className="flex flex-wrap items-center justify-between gap-2 xl:justify-end">
-              <div className="inline-flex items-center gap-0.5 rounded-full border border-white/10 bg-black/40 p-0.5">
+              <div
+                ref={editorSnapRef}
+                className="relative inline-flex items-center gap-0.5 rounded-full border border-white/10 bg-black/40 p-0.5"
+              >
+                <SlidingHighlight
+                  containerRef={editorSnapRef}
+                  activeKey={snapDiv}
+                  className="rounded-full bg-white shadow-sm"
+                />
                 {EDITOR_SNAP_DIVISORS.map((d) => (
                   <button
                     key={d}
                     type="button"
-                    onClick={() => setSnapDiv(d)}
+                    data-slide-active={snapDiv === d ? 'true' : undefined}
+                    onClick={() => {
+                      sharedAudioEngine.playClickSfx(false);
+                      setSnapDiv(d);
+                    }}
                     className={cn(
-                      'rounded-full px-2 py-1 font-display text-[10px] font-bold transition',
-                      snapDiv === d
-                        ? 'bg-white text-[#090B10]'
-                        : 'text-white/50 hover:text-white'
+                      'relative z-10 rounded-full px-2 py-1 font-display text-[10px] font-bold transition-colors duration-200',
+                      snapDiv === d ? 'text-[#090B10]' : 'text-white/50 hover:text-white'
                     )}
                   >
                     1/{d}

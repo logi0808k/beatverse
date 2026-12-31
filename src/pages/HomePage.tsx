@@ -60,6 +60,7 @@ import { Card } from '../components/ui/Card';
 import { ChartArtwork } from '../components/ui/ChartArtwork';
 import { DifficultyBadge } from '../components/ui/Badge';
 import { ProgressBar } from '../components/ui/ProgressBar';
+import { SlidingHighlight } from '../components/ui/SlidingHighlight';
 
 function seededShuffle<T>(items: T[], seed: number): T[] {
   if (seed === 0 || items.length <= 1) return items;
@@ -320,6 +321,7 @@ export function HomePage({
   const [homeScope, setHomeScope] = useState<SourceScope>('all');
   const [recentQueries, setRecentQueries] = useState<string[]>(() => loadRecentSearchQueries());
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const homeScopeRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -914,20 +916,29 @@ export function HomePage({
           </div>
 
           <div className="flex items-center gap-2">
-            <div className="inline-flex h-11 items-center rounded-xl border border-white/10 bg-[#121620]/90 p-1">
+            <div
+              ref={homeScopeRef}
+              className="relative inline-flex h-11 items-center rounded-xl border border-white/10 bg-[#121620]/90 p-1"
+            >
+              <SlidingHighlight
+                containerRef={homeScopeRef}
+                activeKey={homeScope}
+                className="rounded-lg bg-white/14 shadow-sm"
+              />
               {SOURCE_SCOPES.map((sc) => {
                 const active = homeScope === sc.id;
                 return (
                   <button
                     key={sc.id}
                     type="button"
+                    data-slide-active={active ? 'true' : undefined}
                     onClick={() => {
                       sharedAudioEngine.playClickSfx(false);
                       setHomeScope(sc.id);
                     }}
                     className={cn(
-                      'relative rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors',
-                      active ? 'bg-white/14 text-white' : 'text-white/55 hover:text-white'
+                      'relative z-10 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors duration-200',
+                      active ? 'text-white' : 'text-white/55 hover:text-white'
                     )}
                   >
                     {sc.label}

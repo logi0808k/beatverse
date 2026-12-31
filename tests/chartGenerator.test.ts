@@ -48,11 +48,17 @@ describe('independent multi-difficulty chartGenerator', () => {
     expect(easy.notes.length).toBeLessThan(normal.notes.length);
     expect(normal.notes.length).toBeLessThan(hard.notes.length);
     expect(hard.notes.length).toBeLessThan(expert.notes.length);
-    // Hard & Expert tuned slightly gentler while remaining distinctly challenging
-    expect(hard.validation.densityPerSec).toBeGreaterThanOrEqual(5.0);
-    expect(hard.validation.densityPerSec).toBeLessThanOrEqual(10.5);
+    // Hard tuned slightly gentler (especially de-clumped highlights) while remaining distinctly challenging
+    expect(hard.validation.densityPerSec).toBeGreaterThanOrEqual(4.8);
+    expect(hard.validation.densityPerSec).toBeLessThanOrEqual(8.2);
     expect(expert.validation.densityPerSec).toBeGreaterThanOrEqual(7.8);
     expect(expert.validation.densityPerSec).toBeLessThanOrEqual(14.5);
+
+    // Ensure Hard climax (25s..42s) stays exciting (>= 5.2 NPS) without clumping into 10+ NPS walls
+    const climaxNotes = hard.notes.filter((n) => n.timeMs >= 25000 && n.timeMs <= 42000);
+    const climaxNps = climaxNotes.length / 17;
+    expect(climaxNps).toBeGreaterThanOrEqual(5.2);
+    expect(climaxNps).toBeLessThanOrEqual(8.4);
   });
 
   it('supports 6K, 7K, and 8K lane ranges safely', () => {

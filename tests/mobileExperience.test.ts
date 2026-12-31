@@ -110,7 +110,7 @@ describe('mobile YouTube Error 153 & multi-touch optimizations', () => {
       path.join(ROOT, 'src/components/game/GamePlayView.tsx'),
       'utf8'
     );
-    expect(gameplaySrc).toContain('isMobileUi && started && !paused && !autoPlayMode');
+    expect(gameplaySrc).toContain('isMobileUi && started && !paused && countdown === null && !autoPlayMode');
     expect(gameplaySrc).not.toContain('navigator.maxTouchPoints');
   });
   it('sets strict-origin-when-cross-origin referrer policy in server Helmet and index.html', () => {

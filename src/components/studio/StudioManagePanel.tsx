@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   Copy,
@@ -54,6 +54,7 @@ import type { Chart, DifficultyKey, KeyCount, Visibility } from '../../types/gam
 import { DifficultyBadge, SourceBadge } from '../ui/Badge';
 import { Button } from '../ui/Button';
 import { Modal } from '../ui/Modal';
+import { SlidingHighlight } from '../ui/SlidingHighlight';
 
 const VISIBILITY_META: Record<
   Visibility,
@@ -131,6 +132,7 @@ export function StudioManagePanel({
   const [query, setQuery] = useState('');
   const [visibilityFilter, setVisibilityFilter] = useState<'all' | Visibility>('all');
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const visFilterRef = useRef<HTMLDivElement | null>(null);
 
   // Modal 1: Create New Song Wizard (Rhythm Plus V2 style)
   const [newSongOpen, setNewSongOpen] = useState(false);
@@ -534,7 +536,15 @@ export function StudioManagePanel({
             />
           </div>
 
-          <div className="inline-flex rounded-xl border border-white/10 bg-[#11151E] p-1 text-xs">
+          <div
+            ref={visFilterRef}
+            className="relative inline-flex rounded-xl border border-white/10 bg-[#11151E] p-1 text-xs"
+          >
+            <SlidingHighlight
+              containerRef={visFilterRef}
+              activeKey={visibilityFilter}
+              className="rounded-lg bg-white shadow-sm"
+            />
             {(
               [
                 { id: 'all', label: '전체' },
@@ -546,11 +556,12 @@ export function StudioManagePanel({
               <button
                 key={f.id}
                 type="button"
+                data-slide-active={visibilityFilter === f.id ? 'true' : undefined}
                 onClick={() => setVisibilityFilter(f.id)}
                 className={cn(
-                  'rounded-lg px-2.5 py-1 text-[11px] font-semibold transition',
+                  'relative z-10 rounded-lg px-2.5 py-1 text-[11px] font-semibold transition-colors duration-200',
                   visibilityFilter === f.id
-                    ? 'bg-white text-[#090B10]'
+                    ? 'text-[#090B10]'
                     : 'text-white/55 hover:text-white'
                 )}
               >

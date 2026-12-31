@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { Bookmark, CheckCircle2, Cpu, Database, Heart, Play, TrendingUp, Users, Wrench } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { formatTime } from '../lib/utils';
@@ -7,6 +7,7 @@ import { Button } from '../components/ui/Button';
 import { Card } from '../components/ui/Card';
 import { ChartArtwork } from '../components/ui/ChartArtwork';
 import { DifficultyBadge, SourceBadge } from '../components/ui/Badge';
+import { SlidingHighlight } from '../components/ui/SlidingHighlight';
 
 export function CommunityPage({
   charts,
@@ -25,6 +26,7 @@ export function CommunityPage({
 }) {
   const { setAuthModalOpen, isConfigured } = useAuth();
   const [tab, setTab] = useState<'popular' | 'latest' | 'ai' | 'favorites'>('popular');
+  const communityTabRef = useRef<HTMLDivElement | null>(null);
 
   const favSet = useMemo(() => new Set(favoriteIds), [favoriteIds]);
 
@@ -76,7 +78,15 @@ export function CommunityPage({
       )}
 
       {/* Tabs */}
-      <div className="flex flex-wrap gap-2">
+      <div
+        ref={communityTabRef}
+        className="relative inline-flex flex-wrap gap-1 rounded-2xl border border-white/10 bg-[var(--bv-panel)] p-1"
+      >
+        <SlidingHighlight
+          containerRef={communityTabRef}
+          activeKey={tab}
+          className="rounded-xl border border-[var(--bv-primary)]/60 bg-[var(--bv-primary-soft)] shadow-sm"
+        />
         {[
           { id: 'popular', label: '인기', icon: TrendingUp },
           { id: 'latest', label: '최신', icon: Users },
@@ -89,11 +99,12 @@ export function CommunityPage({
             <button
               key={t.id}
               type="button"
+              data-slide-active={active ? 'true' : undefined}
               onClick={() => setTab(t.id as typeof tab)}
-              className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-semibold transition ${
+              className={`relative z-10 inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition-colors duration-200 ${
                 active
-                  ? 'border-[var(--bv-primary)] bg-[var(--bv-primary-soft)] text-[var(--bv-text)]'
-                  : 'border-[var(--bv-border)] bg-[var(--bv-panel)] text-[var(--bv-text-muted)] hover:text-[var(--bv-text)]'
+                  ? 'text-[var(--bv-text)]'
+                  : 'text-[var(--bv-text-muted)] hover:text-[var(--bv-text)]'
               }`}
             >
               <Icon className="h-3.5 w-3.5" />

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   Bot,
@@ -53,6 +53,7 @@ import type {
 import { Button } from '../components/ui/Button';
 import { Card } from '../components/ui/Card';
 import { Badge, DifficultyBadge } from '../components/ui/Badge';
+import { SlidingHighlight } from '../components/ui/SlidingHighlight';
 
 const PRESET_CHAT = ['안녕하세요! 잘 부탁드려요 🎵', 'READY 완료!', '갓곡 가시죠 🔥', 'GG WP! 👏', '한 판 더 해요!'];
 
@@ -190,6 +191,7 @@ export function PvpPage({
     pvpEligibleCharts[0];
 
   const [arenaTab, setArenaTab] = useState<'open' | 'ai' | 'records'>('open');
+  const arenaTabRef = useRef<HTMLDivElement | null>(null);
   const [nickname, setNickname] = useState(profile.username);
   const [nicknameEdited, setNicknameEdited] = useState(false);
   const [preferredKeys, setPreferredKeys] = useState<KeyCount | 'all'>('all');
@@ -952,12 +954,18 @@ export function PvpPage({
 
           {/* Arena Mode Tabs */}
           <div
+            ref={arenaTabRef}
             className={
               isMobileUi
-                ? 'no-scrollbar mt-4 flex max-w-full items-center gap-1.5 overflow-x-auto rounded-xl border border-white/10 bg-black/35 p-1'
-                : 'mt-5 inline-flex flex-wrap gap-1.5 self-start rounded-xl border border-white/10 bg-black/35 p-1'
+                ? 'no-scrollbar relative mt-4 flex max-w-full items-center gap-1.5 overflow-x-auto rounded-xl border border-white/10 bg-black/35 p-1'
+                : 'relative mt-5 inline-flex flex-wrap gap-1.5 self-start rounded-xl border border-white/10 bg-black/35 p-1'
             }
           >
+            <SlidingHighlight
+              containerRef={arenaTabRef}
+              activeKey={arenaTab}
+              className="rounded-lg bg-white shadow-sm"
+            />
             {(
               [
                 { id: 'open', label: '오픈 대기실', icon: Users },
@@ -971,14 +979,13 @@ export function PvpPage({
                 <button
                   key={t.id}
                   type="button"
+                  data-slide-active={active ? 'true' : undefined}
                   onClick={() => {
                     sharedAudioEngine.playClickSfx(false);
                     setArenaTab(t.id);
                   }}
-                  className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-3.5 py-2 text-xs font-semibold transition sm:gap-2 sm:px-4 ${
-                    active
-                      ? 'bg-white text-[#090B10]'
-                      : 'text-white/60 hover:text-white'
+                  className={`relative z-10 inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors duration-200 sm:gap-2 sm:px-4 ${
+                    active ? 'text-[#090B10]' : 'text-white/60 hover:text-white'
                   }`}
                 >
                   <Icon className="h-3.5 w-3.5" />

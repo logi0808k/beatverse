@@ -223,6 +223,11 @@ export function GamePlayView({
   const [ytBuffering, setYtBuffering] = useState(false);
   const [started, setStarted] = useState(false);
   const [countdown, setCountdown] = useState<number | null>(null);
+  const [countdownPhase, setCountdownPhase] = useState<'start' | 'resume' | null>(null);
+  const countdownRef = useRef<number | null>(null);
+  const countdownPhaseRef = useRef<'start' | 'resume' | null>(null);
+  countdownRef.current = countdown;
+  countdownPhaseRef.current = countdownPhase;
   const [paused, setPaused] = useState(false);
   const [ytError, setYtError] = useState<string | null>(null);
   const [showSyncDebug, setShowSyncDebug] = useState(false);
@@ -523,6 +528,10 @@ export function GamePlayView({
     releaseAllTouchLanes();
     sessionActiveRef.current = false;
     bufferingRef.current = false;
+    countdownRef.current = null;
+    countdownPhaseRef.current = null;
+    setCountdown(null);
+    setCountdownPhase(null);
     setYtBuffering(false);
     setAudioBlockedRescue(false);
     monoClockRef.current.running = false;
@@ -742,8 +751,11 @@ export function GamePlayView({
       setStarted(true);
       setPaused(false);
 
-      // Count 1 -> 2 -> 3 first while music & YouTube/MP4 remain strictly paused, THEN start music!
-      setCountdown(1);
+      // Count 3 -> 2 -> 1 first while music & YouTube/MP4 remain strictly paused, THEN start music!
+      countdownPhaseRef.current = 'start';
+      countdownRef.current = 3;
+      setCountdownPhase('start');
+      setCountdown(3);
       sharedAudioEngine.playClickSfx(false);
 
       if (hasLocalMedia && localVideoRef.current) {
@@ -751,7 +763,7 @@ export function GamePlayView({
       }
       if (hasYouTube && ytRef.current?.isReady()) {
         if (!pvpConfig) {
-          // Synchronously prime YouTube inside the user's tap gesture so mobile Safari/Chrome allows audio after 1-2-3!
+          // Synchronously prime YouTube inside the user's tap gesture so mobile Safari/Chrome allows audio after 3-2-1!
           ytRef.current.primeForMobilePlayback(chart.startTimeSec);
         } else {
           ytRef.current.pause();
@@ -759,13 +771,16 @@ export function GamePlayView({
         }
       }
 
-      let countStep = 1;
+      let remaining = 3;
       countdownTimerRef.current = window.setInterval(() => {
-        countStep += 1;
-        if (countStep > 3) {
+        remaining -= 1;
+        if (remaining <= 0) {
           clearCountdown();
           if (!engineRef.current) return;
+          countdownRef.current = null;
+          countdownPhaseRef.current = null;
           setCountdown(null);
+          setCountdownPhase(null);
           sharedAudioEngine.playClickSfx(true);
           sessionActiveRef.current = true;
           monoClockRef.current = {
@@ -852,7 +867,8 @@ export function GamePlayView({
 
           engine.start();
         } else {
-          setCountdown(countStep);
+          countdownRef.current = remaining;
+          setCountdown(remaining);
           sharedAudioEngine.playClickSfx(false);
         }
       }, 720);
@@ -917,7 +933,7 @@ export function GamePlayView({
           engineRef.current.setPaused(false);
         }
       } else if (state === 2) {
-        if (!pausedRef.current && !bufferingRef.current) {
+        if (!pausedRef.current && !bufferingRef.current && countdownRef.current === null) {
           monoClockRef.current.anchorTrackMs = getActiveTimeMs();
           monoClockRef.current.running = false;
           pausedRef.current = true;
@@ -934,76 +950,130 @@ export function GamePlayView({
   const cancelCountdownToPrestart = useCallback(() => {
     stopAllMedia();
     pausedRef.current = false;
-    setCountdown(null);
     setPaused(false);
     setStarted(false);
   }, [stopAllMedia]);
 
-  const togglePause = useCallback(() => {
-    if (!started) return;
-    if (countdown !== null) {
-      if (!pvpConfig) {
-        cancelCountdownToPrestart();
+  const cancelResumeCountdownToPause = useCallback(() => {
+    clearCountdown();
+    countdownRef.current = null;
+    countdownPhaseRef.current = null;
+    setCountdown(null);
+    setCountdownPhase(null);
+    pausedRef.current = true;
+    setPaused(true);
+    engineRef.current?.setPaused(true);
+  }, [clearCountdown]);
+
+  const resumePlaybackNow = useCallback(() => {
+    if (!engineRef.current || !sessionActiveRef.current) return;
+    countdownRef.current = null;
+    countdownPhaseRef.current = null;
+    setCountdown(null);
+    setCountdownPhase(null);
+    pausedRef.current = false;
+    setPaused(false);
+    sharedAudioEngine.playClickSfx(true);
+
+    monoClockRef.current.anchorPerfMs = performance.now();
+    monoClockRef.current.running = !bufferingRef.current;
+    audioRef.current?.resume();
+    const rate = pvpConfig ? 1.0 : playbackRateRef.current;
+    const curSec = chart.startTimeSec + getActiveTimeMs() / 1000;
+    if (hasLocalMedia && localVideoRef.current) {
+      localVideoRef.current.setPlaybackRate(rate);
+      if (muteLocalVideoForVisualOnly) {
+        localVideoRef.current.setMuted(true);
+        localVideoRef.current.seekTo(curSec);
+        void localVideoRef.current.play();
+      } else if (useLocalMediaAudio) {
+        void localVideoRef.current.unmuteAndPlay(curSec, settings.musicVolume * 100);
       }
-      return;
     }
-    setPauseOptionsOpen(false);
-    setPaused((prev) => {
-      const next = !prev;
-      pausedRef.current = next;
-      if (next) {
-        releaseAllTouchLanes();
-        monoClockRef.current.anchorTrackMs = getActiveTimeMs();
-        monoClockRef.current.running = false;
-        audioRef.current?.pause();
-        ytRef.current?.pause();
-        localVideoRef.current?.pause();
-        engineRef.current?.setPaused(true);
+    if (hasYouTube && ytRef.current?.isReady()) {
+      ytRef.current.setPlaybackRate(rate);
+      if (muteYouTubeForVisualOnly) {
+        ytRef.current.setMuted(true);
+        ytRef.current.seekTo(curSec);
+        ytRef.current.play();
       } else {
-        unlockGlobalMobileAudio();
-        monoClockRef.current.anchorPerfMs = performance.now();
-        monoClockRef.current.running = !bufferingRef.current;
-        audioRef.current?.resume();
-        const rate = pvpConfig ? 1.0 : playbackRateRef.current;
-        const curSec = chart.startTimeSec + getActiveTimeMs() / 1000;
-        if (hasLocalMedia && localVideoRef.current) {
-          localVideoRef.current.setPlaybackRate(rate);
-          if (muteLocalVideoForVisualOnly) {
-            localVideoRef.current.setMuted(true);
-            localVideoRef.current.seekTo(curSec);
-            void localVideoRef.current.play();
-          } else if (useLocalMediaAudio) {
-            void localVideoRef.current.unmuteAndPlay(curSec, settings.musicVolume * 100);
-          }
-        }
-        if (hasYouTube && ytRef.current?.isReady()) {
-          ytRef.current.setPlaybackRate(rate);
-          if (muteYouTubeForVisualOnly) {
-            ytRef.current.setMuted(true);
-            ytRef.current.seekTo(curSec);
-            ytRef.current.play();
-          } else {
-            ytRef.current.unmuteAndPlay(undefined, settings.musicVolume * 100);
-          }
-        }
-        engineRef.current?.setPaused(bufferingRef.current);
+        ytRef.current.unmuteAndPlay(undefined, settings.musicVolume * 100);
       }
-      return next;
-    });
+    }
+    engineRef.current?.setPaused(bufferingRef.current);
   }, [
     chart.startTimeSec,
-    cancelCountdownToPrestart,
-    countdown,
     getActiveTimeMs,
     hasLocalMedia,
     hasYouTube,
     muteLocalVideoForVisualOnly,
     muteYouTubeForVisualOnly,
     pvpConfig,
-    releaseAllTouchLanes,
     settings.musicVolume,
-    started,
     useLocalMediaAudio,
+  ]);
+
+  const togglePause = useCallback(() => {
+    if (!started) return;
+    if (countdownRef.current !== null) {
+      if (countdownPhaseRef.current === 'resume') {
+        cancelResumeCountdownToPause();
+      } else if (!pvpConfig) {
+        cancelCountdownToPrestart();
+      }
+      return;
+    }
+    setPauseOptionsOpen(false);
+    if (!pausedRef.current) {
+      // Enter Pause immediately
+      pausedRef.current = true;
+      setPaused(true);
+      releaseAllTouchLanes();
+      monoClockRef.current.anchorTrackMs = getActiveTimeMs();
+      monoClockRef.current.running = false;
+      audioRef.current?.pause();
+      ytRef.current?.pause();
+      localVideoRef.current?.pause();
+      engineRef.current?.setPaused(true);
+      return;
+    }
+
+    // Resume from Pause -> close pause overlay and run a 3 -> 2 -> 1 countdown before unpausing audio/notes!
+    unlockGlobalMobileAudio();
+    sharedAudioEngine.ensureContext();
+    clearCountdown();
+    setPaused(false);
+    // Keep pausedRef & engine paused while counting down 3 -> 2 -> 1
+    pausedRef.current = true;
+    engineRef.current?.setPaused(true);
+
+    countdownPhaseRef.current = 'resume';
+    countdownRef.current = 3;
+    setCountdownPhase('resume');
+    setCountdown(3);
+    sharedAudioEngine.playClickSfx(false);
+
+    let remaining = 3;
+    countdownTimerRef.current = window.setInterval(() => {
+      remaining -= 1;
+      if (remaining <= 0) {
+        clearCountdown();
+        resumePlaybackNow();
+      } else {
+        countdownRef.current = remaining;
+        setCountdown(remaining);
+        sharedAudioEngine.playClickSfx(false);
+      }
+    }, 680);
+  }, [
+    cancelCountdownToPrestart,
+    cancelResumeCountdownToPause,
+    clearCountdown,
+    getActiveTimeMs,
+    pvpConfig,
+    releaseAllTouchLanes,
+    resumePlaybackNow,
+    started,
   ]);
 
   // Keep engine visual & calibration settings live-synced
@@ -1081,8 +1151,12 @@ export function GamePlayView({
       }
       if (e.code === 'Escape' && started) {
         e.preventDefault();
-        if (countdown !== null) {
-          if (!pvpConfig) cancelCountdownToPrestart();
+        if (countdownRef.current !== null) {
+          if (countdownPhaseRef.current === 'resume') {
+            cancelResumeCountdownToPause();
+          } else if (!pvpConfig) {
+            cancelCountdownToPrestart();
+          }
           return;
         }
         if (pvpConfig) {
@@ -1094,7 +1168,7 @@ export function GamePlayView({
         }
         return;
       }
-      if (pausedRef.current && !pauseOptionsOpen && !pvpConfig && countdown === null) {
+      if (pausedRef.current && !pauseOptionsOpen && !pvpConfig && countdownRef.current === null) {
         const tag = (e.target as HTMLElement | null)?.tagName;
         if (tag !== 'INPUT' && tag !== 'BUTTON' && tag !== 'SELECT') {
           if (e.code === 'Space') {
@@ -1108,9 +1182,13 @@ export function GamePlayView({
       }
     };
     const onVis = () => {
-      if (document.hidden && started && !pausedRef.current && countdown === null && !pvpConfig) {
-        togglePause();
-        pushToast('info', '자동 일시정지', '탭이 비활성화되어 싱크 보호를 위해 게임을 멈췄습니다.');
+      if (document.hidden && started && !pvpConfig) {
+        if (countdownRef.current !== null && countdownPhaseRef.current === 'resume') {
+          cancelResumeCountdownToPause();
+        } else if (!pausedRef.current && countdownRef.current === null) {
+          togglePause();
+          pushToast('info', '자동 일시정지', '탭이 비활성화되어 싱크 보호를 위해 게임을 멈췄습니다.');
+        }
       }
     };
     window.addEventListener('keydown', onKey);
@@ -1123,7 +1201,7 @@ export function GamePlayView({
     activePopover,
     calibModalOpen,
     cancelCountdownToPrestart,
-    countdown,
+    cancelResumeCountdownToPause,
     onExit,
     pauseOptionsOpen,
     pushToast,
@@ -1147,14 +1225,14 @@ export function GamePlayView({
     pvpConfig || autoPlayMode || effectiveRate < 1.0 || activeGauge === 'no_fail'
   );
   const hpDangerRatio =
-    started && !paused && !isNoFailActive && hud.health <= LOW_HEALTH_WARNING_THRESHOLD
+    started && !paused && countdown === null && !isNoFailActive && hud.health <= LOW_HEALTH_WARNING_THRESHOLD
       ? Math.max(
           0,
           Math.min(1, (LOW_HEALTH_WARNING_THRESHOLD - hud.health) / LOW_HEALTH_WARNING_THRESHOLD)
         )
       : 0;
   const isCriticalHp =
-    started && !paused && !isNoFailActive && hud.health <= CRITICAL_HEALTH_THRESHOLD;
+    started && !paused && countdown === null && !isNoFailActive && hud.health <= CRITICAL_HEALTH_THRESHOLD;
 
   const renderQuickOptionsContent = (onBack?: () => void) => (
     <div className="space-y-3.5 text-xs">
@@ -1324,7 +1402,7 @@ export function GamePlayView({
 
   const handleTouchSurfacePointerDown = useCallback(
     (e: ReactPointerEvent<HTMLDivElement>) => {
-      if (!isMobileUi || !started || paused || autoPlayMode) return;
+      if (!isMobileUi || !started || paused || countdownRef.current !== null || autoPlayMode) return;
       e.preventDefault();
 
       // Auto-rescue blocked mobile audio on the very first lane tap!
@@ -1438,14 +1516,19 @@ export function GamePlayView({
         />
       ) : null}
 
-      {/* Rich Atmospheric Poster Cover (opaque on Start & 1-2-3 Countdown so unstarted YT/MP4 chrome never flashes, then cross-fades cleanly into live MV!) */}
+      {/* Rich Atmospheric Poster Cover (opaque on Start, 3-2-1 Start Countdown, & paused YouTube Resume Countdown so YT pause cards never flash, while z-10 highway stays crisp!) */}
       {(() => {
         const hasBackdropVideo = hasYouTube || hasLocalVideo;
+        const isStartCountdown = countdown !== null && countdownPhase === 'start';
+        const isResumeCountdown = countdown !== null && countdownPhase === 'resume';
         const keepCoverForYtWarmup =
           hasYouTube && settings.showVideo && ytState !== 1 && ytState !== 2 && !ytError;
+        const maskPausedYtDuringResume =
+          isResumeCountdown && hasYouTube && settings.showVideo && ytState === 2;
         const showPosterCover =
           !started ||
-          countdown !== null ||
+          isStartCountdown ||
+          maskPausedYtDuringResume ||
           !hasBackdropVideo ||
           !settings.showVideo ||
           keepCoverForYtWarmup;
@@ -1465,7 +1548,7 @@ export function GamePlayView({
                   }
                 }}
                 className={`h-full w-full scale-105 object-cover transition-all duration-500 ${
-                  !started || countdown !== null
+                  !started || isStartCountdown
                     ? 'opacity-78 blur-xl'
                     : 'opacity-38 blur-xl'
                 }`}
@@ -1475,7 +1558,7 @@ export function GamePlayView({
               className="absolute inset-0"
               style={{
                 background:
-                  !started || countdown !== null
+                  !started || isStartCountdown
                     ? 'linear-gradient(180deg, rgba(6,6,12,0.68) 0%, rgba(8,8,15,0.22) 22%, rgba(8,8,15,0.24) 76%, rgba(6,6,12,0.78) 100%)'
                     : 'linear-gradient(180deg, rgba(8,8,15,0.68) 0%, rgba(8,8,15,0.52) 50%, rgba(8,8,15,0.88) 100%)',
               }}
@@ -1484,11 +1567,15 @@ export function GamePlayView({
         );
       })()}
 
-      {/* Pre-Start Background Soft Blur (sits BEHIND z-10 highway canvas so rails stay razor-sharp!) */}
+      {/* Pre-Start / Resume Background Soft Blur (sits BEHIND z-10 highway canvas so rails & upcoming notes stay razor-sharp!) */}
       {(!started || countdown !== null) && !pvpConfig && (
         <div
           className={`pointer-events-none absolute inset-0 z-[8] backdrop-blur-md transition-opacity duration-300 ${
-            !started ? 'bg-black/22 opacity-100' : 'bg-black/14 opacity-75'
+            !started
+              ? 'bg-black/22 opacity-100'
+              : countdownPhase === 'resume'
+                ? 'bg-black/28 opacity-85'
+                : 'bg-black/14 opacity-75'
           }`}
         />
       )}
@@ -1498,7 +1585,7 @@ export function GamePlayView({
         <canvas ref={canvasRef} className="block h-full w-full" />
 
         {/* Mobile-ONLY Multi-Touch Surface & Pixel-Aligned Touch Pads (NEVER rendered on Desktop PC) */}
-        {isMobileUi && started && !paused && !autoPlayMode && (
+        {isMobileUi && started && !paused && countdown === null && !autoPlayMode && (
           <div
             data-testid="mobile-touch-surface"
             aria-label="모바일 멀티터치 노트 입력 영역"
@@ -2322,17 +2409,20 @@ export function GamePlayView({
       </AnimatePresence>
 
       {/* ===================================================================== */}
-      {/* 1 -> 2 -> 3 ANIMATED PRE-MUSIC COUNTDOWN IN CENTER OF HIGHWAY         */}
+      {/* 3 -> 2 -> 1 ANIMATED START / RESUME COUNTDOWN IN CENTER OF HIGHWAY    */}
       {/* ===================================================================== */}
       <AnimatePresence mode="wait">
         {countdown !== null && (
           <motion.div
-            key={`cnt-${countdown}`}
-            initial={{ opacity: 0, scale: 0.55 }}
+            key={`cnt-${countdownPhase ?? 'start'}-${countdown}`}
+            data-testid="gameplay-countdown"
+            data-countdown-phase={countdownPhase ?? 'start'}
+            data-countdown-value={String(countdown)}
+            initial={{ opacity: 0, scale: 0.62 }}
             animate={{ opacity: 1, scale: 1 }}
-            exit={{ opacity: 0, scale: 1.35 }}
-            transition={{ duration: 0.28, ease: 'easeOut' }}
-            className="pointer-events-none absolute inset-0 z-40 flex items-center justify-center"
+            exit={{ opacity: 0, scale: 1.28 }}
+            transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+            className="pointer-events-none absolute inset-0 z-40 flex flex-col items-center justify-center gap-3"
           >
             <div className="relative flex items-center justify-center">
               <span className="absolute h-28 w-28 rounded-full border border-[#00D9FF]/45 bg-[#00D9FF]/10 blur-[1px]" />
@@ -2340,6 +2430,11 @@ export function GamePlayView({
                 {countdown}
               </span>
             </div>
+            {countdownPhase === 'resume' && (
+              <span className="rounded-full border border-white/15 bg-black/55 px-3 py-1 text-[11px] font-semibold tracking-wider text-white/85 backdrop-blur-md">
+                재개 준비
+              </span>
+            )}
           </motion.div>
         )}
       </AnimatePresence>

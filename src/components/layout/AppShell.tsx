@@ -38,6 +38,7 @@ import { cn } from '../../lib/utils';
 import type { AppRoute, Chart } from '../../types/game';
 import { AmbientBackdrop } from './AmbientBackdrop';
 import { Button } from '../ui/Button';
+import { SlidingHighlight } from '../ui/SlidingHighlight';
 
 type PrimaryHubId = 'home' | 'play' | 'studio' | 'arena' | 'account';
 
@@ -140,6 +141,9 @@ export function AppShell({
   });
 
   const utilDockRef = useRef<HTMLDivElement | null>(null);
+  const desktopNavRef = useRef<HTMLElement | null>(null);
+  const subNavRef = useRef<HTMLDivElement | null>(null);
+  const mobileNavRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     const onFs = () => setIsFullscreen(Boolean(document.fullscreenElement));
@@ -254,62 +258,64 @@ export function AppShell({
               )}
             </motion.button>
 
-            {/* Desktop PC-ONLY Primary Launcher Pills */}
+            {/* Desktop PC-ONLY Primary Launcher Pills (Smooth persistent sliding pill!) */}
             {!isMobileUi && (
-              <nav className="flex items-center gap-1" aria-label="메인 런처 메뉴">
-              {PRIMARY_HUBS.map((hub) => {
-                const Icon = hub.icon;
-                const isActive = activeHub === hub.id;
-                return (
-                  <motion.button
-                    key={hub.id}
+              <nav
+                ref={desktopNavRef}
+                className="relative flex items-center gap-0.5 rounded-full border border-white/[0.08] bg-white/[0.035] p-1"
+                aria-label="메인 런처 메뉴"
+              >
+                <SlidingHighlight
+                  containerRef={desktopNavRef}
+                  activeKey={`${activeHub}:${isVerifiedAdmin ? 'adm' : 'usr'}`}
+                  className={cn(
+                    'rounded-full border shadow-[0_2px_12px_rgba(0,0,0,0.35),inset_0_1px_0_rgba(255,255,255,0.16)]',
+                    activeHub === 'admin'
+                      ? 'border-[var(--bv-primary)]/45 bg-[var(--bv-primary-soft)]'
+                      : 'border-white/22 bg-white/[0.14]'
+                  )}
+                />
+                {PRIMARY_HUBS.map((hub) => {
+                  const Icon = hub.icon;
+                  const isActive = activeHub === hub.id;
+                  return (
+                    <button
+                      key={hub.id}
+                      type="button"
+                      data-slide-active={isActive ? 'true' : undefined}
+                      onClick={() => handleNavClick(hub.targetRoute)}
+                      className={cn(
+                        'relative z-10 flex items-center gap-2 rounded-full px-4 py-1.5 text-xs font-semibold transition-colors duration-200 active:opacity-80',
+                        isActive ? 'text-white' : 'text-white/55 hover:text-white/90'
+                      )}
+                    >
+                      <Icon
+                        className={cn(
+                          'h-3.5 w-3.5 transition-colors duration-200',
+                          isActive && 'text-[var(--bv-primary)]'
+                        )}
+                      />
+                      <span>{hub.label}</span>
+                    </button>
+                  );
+                })}
+
+                {isVerifiedAdmin && (
+                  <button
                     type="button"
-                    whileTap={{ scale: 0.95 }}
-                    transition={SPRING_SNAPPY}
-                    onClick={() => handleNavClick(hub.targetRoute)}
+                    data-slide-active={activeHub === 'admin' ? 'true' : undefined}
+                    onClick={() => handleNavClick('admin')}
                     className={cn(
-                      'relative flex items-center gap-2 rounded-full px-4 py-1.5 text-xs font-semibold transition-colors',
-                      isActive
-                        ? 'text-white'
-                        : 'text-white/55 hover:text-white/90'
+                      'relative z-10 flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-bold transition-colors duration-200 active:opacity-80',
+                      activeHub === 'admin'
+                        ? 'text-[var(--bv-primary)]'
+                        : 'text-[var(--bv-primary)]/80 hover:text-[var(--bv-primary)]'
                     )}
                   >
-                    {isActive && (
-                      <motion.span
-                        layoutId="launcher-primary-pill"
-                        transition={SPRING_CHEWY}
-                        className="absolute inset-0 rounded-full border border-white/25 bg-white/[0.08]"
-                      />
-                    )}
-                    <Icon className="relative z-10 h-3.5 w-3.5" />
-                    <span className="relative z-10">{hub.label}</span>
-                  </motion.button>
-                );
-              })}
-
-              {isVerifiedAdmin && (
-                <motion.button
-                  type="button"
-                  whileTap={{ scale: 0.95 }}
-                  onClick={() => handleNavClick('admin')}
-                  className={cn(
-                    'relative flex items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-bold transition-colors',
-                    activeHub === 'admin'
-                      ? 'text-[var(--bv-primary)]'
-                      : 'text-[var(--bv-primary)]/80 hover:text-[var(--bv-primary)]'
-                  )}
-                >
-                  {activeHub === 'admin' && (
-                    <motion.span
-                      layoutId="launcher-primary-pill"
-                      transition={SPRING_CHEWY}
-                      className="absolute inset-0 rounded-full border border-[var(--bv-primary)]/45 bg-[var(--bv-primary-soft)]"
-                    />
-                  )}
-                  <Shield className="relative z-10 h-3.5 w-3.5" />
-                  <span className="relative z-10">Admin</span>
-                </motion.button>
-              )}
+                    <Shield className="h-3.5 w-3.5" />
+                    <span>Admin</span>
+                  </button>
+                )}
               </nav>
             )}
           </div>
@@ -583,31 +589,32 @@ export function AppShell({
               transition={SPRING_CHEWY}
               className="overflow-hidden border-t border-white/[0.05] bg-black/25"
             >
-              <div className="mx-auto flex max-w-[1440px] items-center gap-1.5 overflow-x-auto px-4 py-2 sm:px-6">
+              <div
+                ref={subNavRef}
+                className="relative mx-auto flex max-w-[1440px] items-center gap-1.5 overflow-x-auto px-4 py-2 sm:px-6"
+              >
+                <SlidingHighlight
+                  containerRef={subNavRef}
+                  activeKey={`${activeHub}:${route}`}
+                  className="rounded-full border border-white/22 bg-white/[0.12] shadow-[inset_0_1px_0_rgba(255,255,255,0.14)]"
+                />
                 {subTabs.map((sub) => {
                   const SubIcon = sub.icon;
                   const active = route === sub.id;
                   return (
-                    <motion.button
+                    <button
                       key={sub.id}
                       type="button"
-                      whileTap={{ scale: 0.95 }}
+                      data-slide-active={active ? 'true' : undefined}
                       onClick={() => handleNavClick(sub.id)}
                       className={cn(
-                        'relative flex shrink-0 items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium transition-colors',
-                        active ? 'text-white font-semibold' : 'text-white/55 hover:text-white'
+                        'relative z-10 flex shrink-0 items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium transition-colors duration-200 active:opacity-80',
+                        active ? 'font-semibold text-white' : 'text-white/55 hover:text-white'
                       )}
                     >
-                      {active && (
-                        <motion.span
-                          layoutId="launcher-sub-pill"
-                          transition={SPRING_CHEWY}
-                          className="absolute inset-0 rounded-full border border-white/20 bg-white/[0.1]"
-                        />
-                      )}
-                      <SubIcon className="relative z-10 h-3.5 w-3.5" />
-                      <span className="relative z-10">{sub.label}</span>
-                    </motion.button>
+                      <SubIcon className="h-3.5 w-3.5" />
+                      <span>{sub.label}</span>
+                    </button>
                   );
                 })}
               </div>
@@ -814,33 +821,34 @@ export function AppShell({
       {/* Mobile-ONLY Bottom Navigation Bar (NEVER rendered on Desktop PC) */}
       {isMobileUi && (
         <nav
+          ref={mobileNavRef}
           aria-label="모바일 하단 메뉴"
           className="bv-glass fixed inset-x-0 bottom-0 z-40 grid grid-cols-5 border-t border-white/10 px-1.5 py-1.5 pb-[max(0.4rem,env(safe-area-inset-bottom))]"
         >
+          <SlidingHighlight
+            containerRef={mobileNavRef}
+            activeKey={activeHub}
+            insetX={6}
+            insetY={2}
+            className="rounded-xl border border-white/14 bg-white/12"
+          />
           {PRIMARY_HUBS.map((hub) => {
             const Icon = hub.icon;
             const isActive = activeHub === hub.id;
             return (
-              <motion.button
+              <button
                 key={hub.id}
                 type="button"
-                whileTap={{ scale: 0.9 }}
+                data-slide-active={isActive ? 'true' : undefined}
                 onClick={() => handleNavClick(hub.targetRoute)}
                 className={cn(
-                  'relative flex flex-col items-center justify-center gap-0.5 rounded-xl py-1 text-[10px] font-bold transition',
+                  'relative z-10 flex flex-col items-center justify-center gap-0.5 rounded-xl py-1 text-[10px] font-bold transition-colors duration-200 active:opacity-80',
                   isActive ? 'text-white' : 'text-white/55'
                 )}
               >
-                {isActive && (
-                  <motion.span
-                    layoutId="mobile-bottom-hub-pill"
-                    transition={SPRING_CHEWY}
-                    className="absolute inset-x-1.5 inset-y-0.5 rounded-xl bg-white/12"
-                  />
-                )}
-                <Icon className={cn('relative z-10 h-4 w-4', isActive && 'text-[var(--bv-primary)]')} />
-                <span className="relative z-10 truncate">{hub.label}</span>
-              </motion.button>
+                <Icon className={cn('h-4 w-4', isActive && 'text-[var(--bv-primary)]')} />
+                <span className="truncate">{hub.label}</span>
+              </button>
             );
           })}
         </nav>

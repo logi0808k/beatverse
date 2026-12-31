@@ -125,6 +125,7 @@ import { Button } from '../components/ui/Button';
 import { Card } from '../components/ui/Card';
 import { ChartArtwork } from '../components/ui/ChartArtwork';
 import { DifficultyBadge, SourceBadge } from '../components/ui/Badge';
+import { SlidingHighlight } from '../components/ui/SlidingHighlight';
 
 const PAGE_SIZE = 18;
 
@@ -346,6 +347,11 @@ export function PlayPage({
   const [showScrollTop, setShowScrollTop] = useState(false);
 
   const rowRefs = useRef<Map<string, HTMLDivElement>>(new Map());
+  const catalogTabRef = useRef<HTMLDivElement | null>(null);
+  const resultCatRef = useRef<HTMLDivElement | null>(null);
+  const sourceScopeRef = useRef<HTMLDivElement | null>(null);
+  const deckKeyDeskRef = useRef<HTMLDivElement | null>(null);
+  const deckKeyMobRef = useRef<HTMLDivElement | null>(null);
 
   // Apply incoming searchIntent from HomePage
   useEffect(() => {
@@ -1247,30 +1253,32 @@ export function PlayPage({
             </span>
           </div>
 
-          <div className="flex items-center gap-1 rounded-full border border-white/10 bg-black/45 p-0.5">
+          <div
+            ref={isMobileSheet ? deckKeyMobRef : deckKeyDeskRef}
+            className="relative flex items-center gap-1 rounded-full border border-white/10 bg-black/45 p-0.5"
+          >
+            <SlidingHighlight
+              containerRef={isMobileSheet ? deckKeyMobRef : deckKeyDeskRef}
+              activeKey={keyCount}
+              className="rounded-full bg-white shadow-sm"
+            />
             {(['all', ...KEY_COUNT_OPTIONS] as const).map((k) => {
               const active = keyCount === k;
               return (
                 <button
                   key={String(k)}
                   type="button"
+                  data-slide-active={active ? 'true' : undefined}
                   onClick={() => {
                     sharedAudioEngine.playClickSfx(false);
                     setKeyCount(k);
                   }}
                   className={cn(
-                    'relative rounded-full px-2 py-0.5 font-display text-[10px] font-bold transition',
+                    'relative z-10 rounded-full px-2 py-0.5 font-display text-[10px] font-bold transition-colors duration-200',
                     active ? 'text-[#090B10]' : 'text-white/55 hover:text-white'
                   )}
                 >
-                  {active && (
-                    <motion.span
-                      layoutId={isMobileSheet ? 'deck-key-pill-mob' : 'deck-key-pill'}
-                      transition={SPRING_CHEWY}
-                      className="absolute inset-0 rounded-full bg-white"
-                    />
-                  )}
-                  <span className="relative z-10">{k === 'all' ? 'ALL' : `${k}B`}</span>
+                  <span>{k === 'all' ? 'ALL' : `${k}B`}</span>
                 </button>
               );
             })}
@@ -1984,28 +1992,30 @@ export function PlayPage({
 
         {/* Category Capsule Bar (플레이리스트 | 추천 · 즐겨찾기 · 팔로잉 · 인기곡 · 모든 곡) + Random */}
         <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex max-w-full flex-wrap items-center gap-1 rounded-full border border-white/12 bg-[#0B101D]/80 p-1 backdrop-blur-xl">
+          <div
+            ref={catalogTabRef}
+            className="relative inline-flex max-w-full flex-wrap items-center gap-1 rounded-full border border-white/12 bg-[#0B101D]/80 p-1 backdrop-blur-xl"
+          >
+            <SlidingHighlight
+              containerRef={catalogTabRef}
+              activeKey={activeTab}
+              className="rounded-full border border-white/24 bg-white/[0.14] shadow-[0_2px_10px_rgba(0,0,0,0.35)]"
+            />
             <button
               type="button"
+              data-slide-active={activeTab === 'playlists' ? 'true' : undefined}
               onClick={() => {
                 sharedAudioEngine.playClickSfx(false);
                 setActiveTab('playlists');
                 setResultCategory('all');
               }}
               className={cn(
-                'relative inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-bold transition',
+                'relative z-10 inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-bold transition-colors duration-200',
                 activeTab === 'playlists' ? 'text-white' : 'text-white/60 hover:text-white'
               )}
             >
-              {activeTab === 'playlists' && (
-                <motion.span
-                  layoutId="play-catalog-tab-pill"
-                  transition={SPRING_CHEWY}
-                  className="absolute inset-0 rounded-full border border-white/22 bg-white/12 shadow"
-                />
-              )}
-              <ListMusic className="relative z-10 h-3.5 w-3.5 text-[#34D399]" />
-              <span className="relative z-10">플레이리스트</span>
+              <ListMusic className="h-3.5 w-3.5 text-[#34D399]" />
+              <span>플레이리스트</span>
             </button>
 
             <span className="mx-0.5 hidden h-4 w-px bg-white/10 sm:inline-block" />
@@ -2017,24 +2027,18 @@ export function PlayPage({
                 <button
                   key={tab.id}
                   type="button"
+                  data-slide-active={active ? 'true' : undefined}
                   onClick={() => {
                     sharedAudioEngine.playClickSfx(false);
                     setActiveTab(tab.id);
                   }}
                   className={cn(
-                    'relative inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-bold transition',
+                    'relative z-10 inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-bold transition-colors duration-200',
                     active ? 'text-white' : 'text-white/60 hover:text-white'
                   )}
                 >
-                  {active && (
-                    <motion.span
-                      layoutId="play-catalog-tab-pill"
-                      transition={SPRING_CHEWY}
-                      className="absolute inset-0 rounded-full border border-white/22 bg-white/12 shadow"
-                    />
-                  )}
-                  <Icon className="relative z-10 h-3.5 w-3.5" style={{ color: tab.accent }} />
-                  <span className="relative z-10">{tab.label}</span>
+                  <Icon className="h-3.5 w-3.5" style={{ color: tab.accent }} />
+                  <span>{tab.label}</span>
                 </button>
               );
             })}
@@ -2466,7 +2470,15 @@ export function PlayPage({
 
           {/* Search Category Tabs (All · Songs · Charts · Creators) + Source Scope Pills */}
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-            <div className="inline-flex items-center gap-1 rounded-full border border-white/10 bg-[#0B101D]/80 p-1">
+            <div
+              ref={resultCatRef}
+              className="relative inline-flex items-center gap-1 rounded-full border border-white/10 bg-[#0B101D]/80 p-1"
+            >
+              <SlidingHighlight
+                containerRef={resultCatRef}
+                activeKey={resultCategory}
+                className="rounded-full bg-white/14 shadow-sm"
+              />
               {(
                 [
                   { id: 'all', label: '전체', count: songGroups.length },
@@ -2478,15 +2490,15 @@ export function PlayPage({
                 <button
                   key={cat.id}
                   type="button"
+                  data-slide-active={resultCategory === cat.id ? 'true' : undefined}
                   onClick={() => {
+                    sharedAudioEngine.playClickSfx(false);
                     setResultCategory(cat.id);
                     setVisibleCount(PAGE_SIZE);
                   }}
                   className={cn(
-                    'rounded-full px-2.5 py-1 text-[11px] font-bold transition',
-                    resultCategory === cat.id
-                      ? 'bg-white/14 text-white'
-                      : 'text-white/55 hover:text-white'
+                    'relative z-10 rounded-full px-2.5 py-1 text-[11px] font-bold transition-colors duration-200',
+                    resultCategory === cat.id ? 'text-white' : 'text-white/55 hover:text-white'
                   )}
                 >
                   {cat.label}{' '}
@@ -2495,19 +2507,29 @@ export function PlayPage({
               ))}
             </div>
 
-            <div className="flex flex-wrap items-center gap-1">
+            <div
+              ref={sourceScopeRef}
+              className="relative inline-flex flex-wrap items-center gap-1 rounded-full border border-white/[0.08] bg-white/[0.03] p-0.5"
+            >
+              <SlidingHighlight
+                containerRef={sourceScopeRef}
+                activeKey={sourceScope}
+                className="rounded-full border border-[var(--bv-primary)]/45 bg-[var(--bv-primary)]/14"
+              />
               {SOURCE_SCOPE_LABELS.map((sc) => {
                 const active = sourceScope === sc.id;
                 return (
                   <button
                     key={sc.id}
                     type="button"
-                    onClick={() => setSourceScope(sc.id)}
+                    data-slide-active={active ? 'true' : undefined}
+                    onClick={() => {
+                      sharedAudioEngine.playClickSfx(false);
+                      setSourceScope(sc.id);
+                    }}
                     className={cn(
-                      'rounded-full border px-2.5 py-1 text-[11px] font-semibold transition',
-                      active
-                        ? 'border-[var(--bv-primary)]/45 bg-[var(--bv-primary)]/14 text-[var(--bv-primary)]'
-                        : 'border-transparent bg-white/[0.04] text-white/60 hover:text-white'
+                      'relative z-10 rounded-full px-2.5 py-1 text-[11px] font-semibold transition-colors duration-200',
+                      active ? 'text-[var(--bv-primary)]' : 'text-white/60 hover:text-white'
                     )}
                   >
                     {sc.label}

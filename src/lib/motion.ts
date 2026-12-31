@@ -21,6 +21,14 @@ export const SPRING_CHEWY: Transition = {
   mass: 0.85,
 };
 
+/** Buttery, zero-jitter iOS UISegmentedControl & desktop launcher pill glide physics */
+export const SPRING_SLIDE: Transition = {
+  type: 'spring',
+  stiffness: 390,
+  damping: 32,
+  mass: 0.78,
+};
+
 /** Smooth, weighty Apple sheet / inspector / page morphing physics */
 export const SPRING_FLUID: Transition = {
   type: 'spring',

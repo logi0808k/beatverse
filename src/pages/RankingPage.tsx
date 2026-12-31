@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Crown, Database, Loader2, Medal } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { fetchRankings } from '../services/repository';
@@ -6,6 +6,7 @@ import { formatNumber } from '../lib/utils';
 import type { RankingEntry } from '../types/database';
 import { Button } from '../components/ui/Button';
 import { Card } from '../components/ui/Card';
+import { SlidingHighlight } from '../components/ui/SlidingHighlight';
 
 type RankCat = 'level' | 'xp' | 'score' | 'accuracy' | 'creator';
 
@@ -20,6 +21,7 @@ const TABS: { id: RankCat; label: string }[] = [
 export function RankingPage({ onOpenCreator }: { onOpenCreator?: (userId: string) => void } = {}) {
   const { setAuthModalOpen } = useAuth();
   const [category, setCategory] = useState<RankCat>('level');
+  const rankingTabRef = useRef<HTMLDivElement | null>(null);
   const [loading, setLoading] = useState(true);
   const [connected, setConnected] = useState(false);
   const [entries, setEntries] = useState<RankingEntry[]>([]);
@@ -53,16 +55,25 @@ export function RankingPage({ onOpenCreator }: { onOpenCreator?: (userId: string
     <div className="space-y-6">
       <h1 className="text-2xl font-extrabold text-white">랭킹</h1>
 
-      <div className="flex flex-wrap gap-2">
+      <div
+        ref={rankingTabRef}
+        className="relative inline-flex flex-wrap gap-1 rounded-2xl border border-white/10 bg-[var(--bv-panel)] p-1"
+      >
+        <SlidingHighlight
+          containerRef={rankingTabRef}
+          activeKey={category}
+          className="rounded-xl border border-[var(--bv-primary)]/60 bg-[var(--bv-primary-soft)] shadow-sm"
+        />
         {TABS.map((t) => (
           <button
             key={t.id}
             type="button"
+            data-slide-active={category === t.id ? 'true' : undefined}
             onClick={() => setCategory(t.id)}
-            className={`rounded-xl border px-3.5 py-2 text-xs font-bold transition ${
+            className={`relative z-10 rounded-xl px-3.5 py-2 text-xs font-bold transition-colors duration-200 ${
               category === t.id
-                ? 'border-[var(--bv-primary)] bg-[var(--bv-primary-soft)] text-[var(--bv-text)]'
-                : 'border-[var(--bv-border)] bg-[var(--bv-panel)] text-[var(--bv-text-muted)] hover:text-[var(--bv-text)]'
+                ? 'text-[var(--bv-text)]'
+                : 'text-[var(--bv-text-muted)] hover:text-[var(--bv-text)]'
             }`}
           >
             {t.label}

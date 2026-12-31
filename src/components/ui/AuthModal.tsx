@@ -16,6 +16,7 @@ import { useToast } from '../../contexts/ToastContext';
 import { useDeviceMode } from '../../lib/device';
 import { Button } from './Button';
 import { Modal } from './Modal';
+import { SlidingHighlight } from './SlidingHighlight';
 
 type NicknameStatus =
   | { state: 'idle' }
@@ -44,6 +45,7 @@ export function AuthModal() {
   const usernameInputRef = useRef<HTMLInputElement | null>(null);
   const emailInputRef = useRef<HTMLInputElement | null>(null);
   const passwordInputRef = useRef<HTMLInputElement | null>(null);
+  const authModeTabRef = useRef<HTMLDivElement | null>(null);
 
   const [mode, setMode] = useState<'signin' | 'signup' | 'reset'>('signin');
   const [email, setEmail] = useState('');
@@ -335,7 +337,15 @@ VITE_SUPABASE_ANON_KEY=YOUR_PUBLIC_ANON_KEY`}
         </div>
       ) : (
         <form onSubmit={handleSubmit} noValidate className="space-y-4">
-          <div className="grid grid-cols-3 gap-1 rounded-xl bg-white/5 p-1">
+          <div
+            ref={authModeTabRef}
+            className="relative grid grid-cols-3 gap-1 rounded-xl bg-white/5 p-1"
+          >
+            <SlidingHighlight
+              containerRef={authModeTabRef}
+              activeKey={mode}
+              className="rounded-lg bg-[var(--bv-primary)] shadow-sm"
+            />
             {([
               { id: 'signin', label: '로그인' },
               { id: 'signup', label: '회원가입' },
@@ -344,10 +354,11 @@ VITE_SUPABASE_ANON_KEY=YOUR_PUBLIC_ANON_KEY`}
               <button
                 key={t.id}
                 type="button"
+                data-slide-active={mode === t.id ? 'true' : undefined}
                 onClick={() => switchMode(t.id)}
-                className={`rounded-lg py-2 text-xs font-semibold transition ${
+                className={`relative z-10 rounded-lg py-2 text-xs font-semibold transition-colors duration-200 ${
                   mode === t.id
-                    ? 'bg-[var(--bv-primary)] text-[#071118]'
+                    ? 'text-[#071118]'
                     : 'text-[var(--bv-text-muted)] hover:text-[var(--bv-text)]'
                 }`}
               >

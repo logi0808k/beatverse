@@ -29,6 +29,7 @@ import { useAiGeneration } from '../../contexts/AiGenerationContext';
 import { Button } from '../ui/Button';
 import { Badge, DifficultyBadge } from '../ui/Badge';
 import { ProgressBar } from '../ui/ProgressBar';
+import { SlidingHighlight } from '../ui/SlidingHighlight';
 
 export interface AiGeneratedChartPayload {
   draftId?: string;
@@ -404,6 +405,9 @@ export function AiGeneratorPanel({
   } = useAiGeneration();
 
   const tapTimesRef = useRef<number[]>([]);
+  const aiModeRef = useRef<HTMLDivElement | null>(null);
+  const aiKeyRef = useRef<HTMLDivElement | null>(null);
+  const aiDiffRef = useRef<HTMLDivElement | null>(null);
 
   // Register panel visibility so background jobs know whether to raise unread status
   // without ever aborting when switching inner tabs or top-level routes.
@@ -562,16 +566,25 @@ export function AiGeneratorPanel({
 
       {/* Mode Switcher + Server Status */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div className="inline-flex self-start rounded-xl border border-white/10 bg-[#11151E] p-1">
+        <div
+          ref={aiModeRef}
+          className="relative inline-flex self-start rounded-xl border border-white/10 bg-[#11151E] p-1"
+        >
+          <SlidingHighlight
+            containerRef={aiModeRef}
+            activeKey={inputMode}
+            className="rounded-lg bg-white shadow-sm"
+          />
           <button
             type="button"
+            data-slide-active={inputMode === 'youtube' ? 'true' : undefined}
             onClick={() => {
               setInputMode('youtube');
               setGenError(null);
             }}
-            className={`flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-semibold transition ${
+            className={`relative z-10 flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors duration-200 ${
               inputMode === 'youtube'
-                ? 'bg-white text-[#090B10]'
+                ? 'text-[#090B10]'
                 : 'text-[var(--bv-text-muted)] hover:text-white'
             }`}
           >
@@ -580,13 +593,14 @@ export function AiGeneratorPanel({
           </button>
           <button
             type="button"
+            data-slide-active={inputMode === 'audio' ? 'true' : undefined}
             onClick={() => {
               setInputMode('audio');
               setGenError(null);
             }}
-            className={`flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-semibold transition ${
+            className={`relative z-10 flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors duration-200 ${
               inputMode === 'audio'
-                ? 'bg-white text-[#090B10]'
+                ? 'text-[#090B10]'
                 : 'text-[var(--bv-text-muted)] hover:text-white'
             }`}
           >
@@ -810,16 +824,23 @@ export function AiGeneratorPanel({
           <div className="grid gap-4 border-t border-white/[0.08] pt-4 sm:grid-cols-2">
             <div className="space-y-2">
               <span className="text-xs font-medium text-white/65">키 모드</span>
-              <div className="flex gap-1.5">
+              <div
+                ref={aiKeyRef}
+                className="relative flex gap-1.5 rounded-xl border border-white/10 bg-black/35 p-1"
+              >
+                <SlidingHighlight
+                  containerRef={aiKeyRef}
+                  activeKey={keyCount}
+                  className="rounded-lg border border-white/28 bg-white/14"
+                />
                 {KEY_COUNT_OPTIONS.map((k) => (
                   <button
                     key={k}
                     type="button"
+                    data-slide-active={keyCount === k ? 'true' : undefined}
                     onClick={() => setKeyCount(k)}
-                    className={`flex-1 rounded-lg border py-2 font-display text-xs font-bold transition ${
-                      keyCount === k
-                        ? 'border-white/30 bg-white/14 text-white'
-                        : 'border-white/10 bg-black/35 text-white/55 hover:border-white/20 hover:text-white'
+                    className={`relative z-10 flex-1 rounded-lg py-1.5 font-display text-xs font-bold transition-colors duration-200 ${
+                      keyCount === k ? 'text-white' : 'text-white/55 hover:text-white'
                     }`}
                   >
                     {k}K
@@ -830,7 +851,19 @@ export function AiGeneratorPanel({
 
             <div className="space-y-2">
               <span className="text-xs font-medium text-white/65">난이도</span>
-              <div className="grid grid-cols-4 gap-1.5">
+              <div
+                ref={aiDiffRef}
+                className="relative grid grid-cols-4 gap-1.5 rounded-xl border border-white/10 bg-black/35 p-1"
+              >
+                <SlidingHighlight
+                  containerRef={aiDiffRef}
+                  activeKey={difficulty}
+                  style={{
+                    borderColor: DIFFICULTY_META[difficulty].color,
+                    backgroundColor: DIFFICULTY_META[difficulty].bg,
+                  }}
+                  className="rounded-lg border transition-[background-color,border-color] duration-200"
+                />
                 {(['easy', 'normal', 'hard', 'expert'] as DifficultyKey[]).map((d) => {
                   const meta = DIFFICULTY_META[d];
                   const active = difficulty === d;
@@ -838,16 +871,11 @@ export function AiGeneratorPanel({
                     <button
                       key={d}
                       type="button"
+                      data-slide-active={active ? 'true' : undefined}
                       onClick={() => setDifficulty(d)}
-                      style={{
-                        borderColor: active ? meta.color : undefined,
-                        backgroundColor: active ? meta.bg : undefined,
-                        color: active ? meta.color : undefined,
-                      }}
-                      className={`rounded-lg border py-2 text-xs font-bold transition ${
-                        active
-                          ? ''
-                          : 'border-white/10 bg-black/35 text-white/55 hover:text-white'
+                      style={{ color: active ? meta.color : undefined }}
+                      className={`relative z-10 rounded-lg py-1.5 text-xs font-bold transition-colors duration-200 ${
+                        active ? '' : 'text-white/55 hover:text-white'
                       }`}
                     >
                       {meta.label}

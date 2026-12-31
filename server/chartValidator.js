@@ -13,7 +13,7 @@
 export const DIFFICULTY_DENSITY_BOUNDS = {
   easy: { min: 1.0, max: 5.0, maxChord: 2, minSameLaneGapMs: 140, maxHoldMs: 5500 },
   normal: { min: 2.0, max: 7.8, maxChord: 3, minSameLaneGapMs: 95, maxHoldMs: 6000 },
-  hard: { min: 4.2, max: 13.0, maxChord: 3, minSameLaneGapMs: 64, maxHoldMs: 6500 },
+  hard: { min: 3.8, max: 10.2, maxChord: 3, minSameLaneGapMs: 74, maxHoldMs: 6500 },
   expert: { min: 6.5, max: 18.0, maxChord: 4, minSameLaneGapMs: 48, maxHoldMs: 7000 },
 };
 
