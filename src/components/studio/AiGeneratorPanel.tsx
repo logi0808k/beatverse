@@ -33,6 +33,7 @@ export interface AiGeneratedChartPayload {
   draftId?: string;
   targetSongId?: string;
   targetSong?: Song;
+  songTitle?: string;
   levelRating?: number;
   startTimeSec?: number;
   tags?: string[];
@@ -357,6 +358,7 @@ export function AiGeneratorPanel({
     refreshHealth,
     title,
     setTitle,
+    sourceMediaTitle,
     artist,
     setArtist,
     youtubeUrl,
@@ -438,14 +440,20 @@ export function AiGeneratorPanel({
   const buildPayload = (): AiGeneratedChartPayload | null => {
     if (!result) return null;
     const ytId = youtubeId || (youtubeUrl ? extractYouTubeId(youtubeUrl) ?? undefined : undefined);
+    const resolvedSongTitle =
+      targetSongContext?.songTitle ||
+      sourceMediaTitle ||
+      title.trim() ||
+      result.metadata.title;
     return {
       draftId: resultDraftId,
       targetSongId: targetSongContext?.songId,
       targetSong: targetSongContext?.sourceSong,
+      songTitle: resolvedSongTitle,
       levelRating: targetSongContext?.levelRating,
       startTimeSec: targetSongContext?.startTimeSec ?? 0,
       tags: targetSongContext?.tags,
-      title: result.metadata.title,
+      title: title.trim() || result.metadata.title,
       artist: result.metadata.artist,
       bpm: result.metadata.bpm,
       durationSec: result.metadata.durationSec,
@@ -474,6 +482,7 @@ export function AiGeneratorPanel({
       draftId: resultDraftId,
       targetSongId: targetSongContext.songId,
       targetSong: targetSongContext.sourceSong,
+      songTitle: targetSongContext.songTitle,
       levelRating: targetSongContext.levelRating,
       startTimeSec: targetSongContext.startTimeSec ?? 0,
       tags: targetSongContext.tags,
@@ -638,13 +647,22 @@ export function AiGeneratorPanel({
                 </div>
               </div>
 
+              {(targetSongContext?.songTitle || sourceMediaTitle) && (
+                <div className="flex items-center justify-between gap-2 rounded-xl border border-white/[0.08] bg-black/30 px-3 py-2 text-xs">
+                  <span className="shrink-0 text-white/50">곡 대제목 (YouTube)</span>
+                  <span className="truncate font-semibold text-white">
+                    {targetSongContext?.songTitle || sourceMediaTitle}
+                  </span>
+                </div>
+              )}
+
               <div className="grid gap-3 sm:grid-cols-2">
                 <label className="space-y-1 text-xs">
-                  <span className="text-white/60">곡 제목</span>
+                  <span className="text-white/60">채보 제목</span>
                   <input
                     value={title}
                     onChange={(e) => setTitle(e.target.value)}
-                    placeholder="자동 입력"
+                    placeholder="난이도별 채보 제목 (자동 입력)"
                     className="w-full rounded-xl border border-white/10 bg-black/35 px-3 py-2 text-sm text-white placeholder:text-white/35 outline-none focus:border-white/25"
                   />
                 </label>
@@ -741,11 +759,20 @@ export function AiGeneratorPanel({
                   className="w-full rounded-xl border border-white/10 bg-black/35 px-3.5 py-2 text-xs text-white placeholder:text-white/35 outline-none focus:border-white/25"
                 />
 
+                {(targetSongContext?.songTitle || sourceMediaTitle) && (
+                  <div className="flex items-center justify-between gap-2 rounded-xl border border-white/[0.08] bg-black/30 px-3 py-2 text-xs">
+                    <span className="shrink-0 text-white/50">곡 대제목 (파일명/YouTube)</span>
+                    <span className="truncate font-semibold text-white">
+                      {targetSongContext?.songTitle || sourceMediaTitle}
+                    </span>
+                  </div>
+                )}
+
                 <div className="grid gap-3 sm:grid-cols-2">
                   <input
                     value={title}
                     onChange={(e) => setTitle(e.target.value)}
-                    placeholder="곡 제목"
+                    placeholder="채보 제목 (예: 곡명-normal)"
                     className="rounded-xl border border-white/10 bg-black/35 px-3 py-2 text-sm text-white placeholder:text-white/35"
                   />
                   <input

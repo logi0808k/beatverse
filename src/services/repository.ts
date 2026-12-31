@@ -39,13 +39,15 @@ function mapDbChartRow(row: Record<string, unknown>, notes: ChartNote[] = []): C
   const songRow = ((rawSong ?? {}) as Record<string, unknown>);
   const creatorRow = ((rawCreator ?? {}) as Record<string, unknown>);
   const title = String(row.title ?? songRow.title ?? 'Untitled');
+  const songTitle = String(songRow.title ?? title);
   const youtubeUrl = (row.youtube_url ?? songRow.youtube_url) as string | undefined;
   const youtubeId = (row.youtube_id ?? songRow.youtube_id) as string | undefined;
+  const songCover =
+    resolveThumbnailUrl(songRow.cover_url as string | undefined, youtubeId || youtubeUrl) ||
+    generateCoverDataUrl(songTitle, '#9B6CFF', '#00D9FF');
   const resolvedThumb =
-    resolveThumbnailUrl(
-      (row.thumbnail_url ?? songRow.cover_url) as string | undefined,
-      youtubeId || youtubeUrl
-    ) || generateCoverDataUrl(title, '#9B6CFF', '#00D9FF');
+    resolveThumbnailUrl(row.thumbnail_url as string | undefined, youtubeId || youtubeUrl) ||
+    songCover;
 
   const creatorIsAdmin = Boolean(creatorRow.is_admin);
   const isOfficial = creatorIsAdmin || row.source === 'builtin';
@@ -55,9 +57,9 @@ function mapDbChartRow(row: Record<string, unknown>, notes: ChartNote[] = []): C
     songId: String(row.song_id),
     song: {
       id: String(songRow.id ?? row.song_id),
-      title: String(songRow.title ?? title),
+      title: songTitle,
       artist: String(songRow.artist ?? 'Unknown'),
-      coverUrl: resolvedThumb,
+      coverUrl: songCover,
       youtubeUrl,
       youtubeId,
       durationSec: Number(songRow.duration_sec ?? Number(row.end_time_sec ?? 60) - Number(row.start_time_sec ?? 0)),
@@ -400,12 +402,17 @@ export async function publishChartToSupabase(
   }
 
   if (!targetSongRow) {
+    const resolvedSongTitle = (chart.song?.title || '').trim() || chart.title;
+    const songCover =
+      normalizedThumbnail ||
+      resolveThumbnailUrl(chart.song?.coverUrl, chart.youtubeId || chart.youtubeUrl) ||
+      null;
     const { data: insertedSong, error: sErr } = await supabase
       .from('songs')
       .insert({
-        title: chart.song?.title || chart.title,
+        title: resolvedSongTitle,
         artist: chart.song?.artist || 'Unknown Artist',
-        cover_url: normalizedThumbnail,
+        cover_url: songCover,
         youtube_url: chart.youtubeUrl || null,
         youtube_id: chart.youtubeId || null,
         duration_sec: Math.max(5, chart.endTimeSec - chart.startTimeSec),
@@ -420,6 +427,15 @@ export async function publishChartToSupabase(
   }
 
   const songRow = targetSongRow;
+  const inheritedThumbnail =
+    normalizedThumbnail ||
+    resolveThumbnailUrl(
+      songRow.cover_url as string | undefined,
+      (chart.youtubeId || chart.youtubeUrl || songRow.youtube_id || songRow.youtube_url) as
+        | string
+        | undefined
+    ) ||
+    null;
 
   const { data: chartRow, error: cErr } = await supabase
     .from('charts')
@@ -437,9 +453,9 @@ export async function publishChartToSupabase(
       source: chart.source === 'builtin' ? 'manual' : chart.source,
       visibility: chart.visibility,
       version: 1,
-      thumbnail_url: normalizedThumbnail,
-      youtube_url: chart.youtubeUrl || null,
-      youtube_id: chart.youtubeId || null,
+      thumbnail_url: inheritedThumbnail,
+      youtube_url: chart.youtubeUrl || (songRow.youtube_url as string | null) || null,
+      youtube_id: chart.youtubeId || (songRow.youtube_id as string | null) || null,
       tags: chart.tags,
       note_count: chart.notes.length,
     })

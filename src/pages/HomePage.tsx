@@ -36,15 +36,25 @@ import {
 } from '../lib/localStore';
 import { SPRING_CHEWY, SPRING_FLUID, SPRING_SNAPPY } from '../lib/motion';
 import { DJ_TITLES, getPlateById, getTierByLp } from '../lib/pvpLadder';
+import { DIFFICULTY_META } from '../data/keyLayouts';
 import {
   buildPersonalizedRecommendations,
+  groupChartsIntoSongSets,
   matchesSourceScope,
   scoreSearchRelevance,
   type PlaySearchIntent,
+  type SongGroupItem,
   type SourceScope,
 } from '../lib/recommendations';
+import { resolveSongMainTitle } from '../lib/songTitle';
 import { cn, formatNumber, formatRelativeDate, formatTime } from '../lib/utils';
-import { isOfficialChart, type AppRoute, type Chart, type PlayResult } from '../types/game';
+import {
+  isOfficialChart,
+  type AppRoute,
+  type Chart,
+  type DifficultyKey,
+  type PlayResult,
+} from '../types/game';
 import { Button } from '../components/ui/Button';
 import { Card } from '../components/ui/Card';
 import { ChartArtwork } from '../components/ui/ChartArtwork';
@@ -66,30 +76,35 @@ function seededShuffle<T>(items: T[], seed: number): T[] {
 }
 
 /**
- * Clean 16:7 Song Banner Card (Rhythm Plus V2 style — artwork first, minimal bottom frosted label)
+ * Clean 16:7 Song Banner Card (Rhythm Plus V2 style — 1 unified card per song with
+ * main song title and bundled difficulty badges)
  */
 function WideSongBannerCard({
-  chart,
+  group,
   isPreviewing,
   onHoverChart,
   onTogglePreview,
   onSelect,
   onQuickPlay,
 }: {
-  chart: Chart;
+  group: SongGroupItem;
   isPreviewing: boolean;
   onHoverChart?: (c: Chart) => void;
   onTogglePreview: (c: Chart) => void;
   onSelect: (c: Chart) => void;
   onQuickPlay: (c: Chart) => void;
 }) {
+  const chart = group.representative;
   const handlePointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
     e.currentTarget.style.setProperty('--spot-x', `${e.clientX - rect.left}px`);
     e.currentTarget.style.setProperty('--spot-y', `${e.clientY - rect.top}px`);
   };
 
-  const isVerifiedOrOfficial = isOfficialChart(chart);
+  const isVerifiedOrOfficial = group.isOfficial || isOfficialChart(chart);
+  const uniqueDifficulties: DifficultyKey[] = Array.from(
+    new Set(group.charts.map((c) => c.difficulty))
+  );
 
   return (
     <motion.div
@@ -112,15 +127,42 @@ function WideSongBannerCard({
     >
       <ChartArtwork
         chart={chart}
+        fallbackCharts={group.charts}
+        alt={group.title}
         className="absolute inset-0 h-full w-full"
         imgClassName="transition-transform duration-500 ease-out group-hover:scale-[1.03]"
       />
 
       {/* Quiet Bottom Frosted Band */}
-      <div className="absolute inset-0 bg-gradient-to-t from-[#090C13]/92 via-[#090C13]/35 to-transparent" />
+      <div className="absolute inset-0 bg-gradient-to-t from-[#090C13]/92 via-[#090C13]/35 to-black/15" />
       <div className="absolute inset-x-0 bottom-0 h-[46%] bg-gradient-to-t from-[#090C13]/95 via-[#0B0F18]/65 to-transparent backdrop-blur-[2px]" />
 
-      {/* Bottom Song Title + Artist + Subtle Controls */}
+      {/* Top Left: Unified Difficulty Pills for this Song */}
+      <div className="pointer-events-none absolute left-3 top-2.5 flex flex-wrap items-center gap-1">
+        {uniqueDifficulties.map((d) => {
+          const meta = DIFFICULTY_META[d];
+          return (
+            <span
+              key={d}
+              style={{
+                borderColor: `${meta.color}55`,
+                backgroundColor: 'rgba(8, 11, 18, 0.72)',
+                color: meta.color,
+              }}
+              className="rounded-md border px-1.5 py-0.5 text-[10px] font-bold backdrop-blur-md"
+            >
+              {meta.label}
+            </span>
+          );
+        })}
+        {group.charts.length > uniqueDifficulties.length && (
+          <span className="rounded-md border border-white/15 bg-black/65 px-1.5 py-0.5 font-display text-[10px] font-semibold text-white/75 backdrop-blur-md bv-tabular">
+            {group.charts.length} 채보
+          </span>
+        )}
+      </div>
+
+      {/* Bottom Song Main Title + Artist + Subtle Controls */}
       <div className="absolute inset-x-4 bottom-3.5 flex items-end justify-between gap-3">
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-1.5">
@@ -131,14 +173,14 @@ function WideSongBannerCard({
               />
             )}
             <h3 className="truncate text-[15px] font-bold tracking-tight text-white">
-              {chart.title}
+              {group.title}
             </h3>
             <span className="hidden shrink-0 text-xs text-white/50 sm:inline">
-              ({chart.creatorName})
+              ({group.creatorName})
             </span>
           </div>
           <p className="mt-0.5 truncate text-xs text-white/65">
-            {chart.song?.artist || chart.creatorName}
+            {group.artist}
           </p>
         </div>
 
@@ -151,7 +193,7 @@ function WideSongBannerCard({
               onTogglePreview(chart);
             }}
             title={isPreviewing ? '미리듣기 정지' : '미리듣기'}
-            aria-label={`${chart.title} 미리듣기`}
+            aria-label={`${group.title} 미리듣기`}
             className={cn(
               'flex h-8 w-8 items-center justify-center rounded-full border backdrop-blur-md transition',
               isPreviewing
@@ -173,7 +215,7 @@ function WideSongBannerCard({
               sharedAudioEngine.playClickSfx(true);
               onQuickPlay(chart);
             }}
-            aria-label={`${chart.title} 바로 플레이`}
+            aria-label={`${group.title} 바로 플레이`}
             className="flex h-8 items-center gap-1 rounded-full bg-white px-3 font-display text-[11px] font-extrabold text-[#090B10] shadow transition hover:bg-white/90"
           >
             <Play className="h-3 w-3 fill-current" />
@@ -270,6 +312,7 @@ export function HomePage({
     usePreviewPlayer();
 
   const [featuredIndex, setFeaturedIndex] = useState(0);
+  const [featuredSheetByGroup, setFeaturedSheetByGroup] = useState<Record<string, string>>({});
   const [trendingShuffleSeed, setTrendingShuffleSeed] = useState(0);
   const [recommendShuffleSeed, setRecommendShuffleSeed] = useState(0);
 
@@ -296,34 +339,6 @@ export function HomePage({
     DJ_TITLES.find((t) => t.id === settings.djTitleId)?.label ?? '신입 비트러너';
   const myTier = getTierByLp(ladderLp);
 
-  const featuredSlides = useMemo(() => {
-    const candidates = [
-      ...charts.filter((c) => c.featured),
-      ...[...charts].sort(
-        (a, b) => b.playCount + b.likeCount * 2 - (a.playCount + a.likeCount * 2)
-      ),
-    ];
-    const seenSongs = new Set<string>();
-    const uniqueBySong: Chart[] = [];
-    for (const c of candidates) {
-      const songKey =
-        c.songId || c.title.replace(/\s*\(\d+[kKbB]\)\s*$/i, '').trim().toLowerCase();
-      if (seenSongs.has(songKey)) continue;
-      seenSongs.add(songKey);
-      uniqueBySong.push(c);
-      if (uniqueBySong.length >= 5) break;
-    }
-    return uniqueBySong;
-  }, [charts]);
-
-  const featured = featuredSlides[featuredIndex % Math.max(1, featuredSlides.length)] ?? charts[0];
-
-  useEffect(() => {
-    if (featured) {
-      onActiveChartChange?.(featured);
-    }
-  }, [featured, onActiveChartChange]);
-
   const recBundle = useMemo(
     () =>
       buildPersonalizedRecommendations({
@@ -338,16 +353,65 @@ export function HomePage({
     [charts, favoriteIds, likedIds, profile.level, recentRecords, settings.keyCount]
   );
 
+  // Unified Song Sets (1 card per song — identical grouping to PlayPage)
+  const allSongGroups = useMemo(
+    () =>
+      groupChartsIntoSongSets({
+        charts,
+        recommendationMap: recBundle.byChartId,
+      }),
+    [charts, recBundle.byChartId]
+  );
+
+  const featuredSlides = useMemo(() => {
+    return [...allSongGroups]
+      .sort((a, b) => {
+        const aFeat = a.charts.some((c) => c.featured) ? 1 : 0;
+        const bFeat = b.charts.some((c) => c.featured) ? 1 : 0;
+        if (bFeat !== aFeat) return bFeat - aFeat;
+        return b.totalPlays + b.totalLikes * 2 - (a.totalPlays + a.totalLikes * 2);
+      })
+      .slice(0, 5);
+  }, [allSongGroups]);
+
+  const featuredGroup =
+    featuredSlides[featuredIndex % Math.max(1, featuredSlides.length)] ?? allSongGroups[0] ?? null;
+
+  const featured = useMemo(() => {
+    if (!featuredGroup) return null;
+    const pickedId = featuredSheetByGroup[featuredGroup.groupId];
+    return (
+      featuredGroup.charts.find((c) => c.id === pickedId) ?? featuredGroup.representative
+    );
+  }, [featuredGroup, featuredSheetByGroup]);
+
+  useEffect(() => {
+    if (featured) {
+      onActiveChartChange?.(featured);
+    }
+  }, [featured, onActiveChartChange]);
+
   const instantMatches = useMemo(() => {
     const q = homeQuery.trim();
     if (!q) return [];
-    return charts
-      .filter((c) => matchesSourceScope(c, homeScope))
-      .map((c) => ({ chart: c, rel: scoreSearchRelevance(c, q) }))
-      .filter((item) => item.rel > 0)
-      .sort((a, b) => b.rel - a.rel || b.chart.playCount - a.chart.playCount)
+    const relevanceMap = new Map<string, number>();
+    const matching: Chart[] = [];
+    for (const c of charts) {
+      if (!matchesSourceScope(c, homeScope)) continue;
+      const rel = scoreSearchRelevance(c, q);
+      if (rel > 0) {
+        relevanceMap.set(c.id, rel);
+        matching.push(c);
+      }
+    }
+    return groupChartsIntoSongSets({
+      charts: matching,
+      recommendationMap: recBundle.byChartId,
+      relevanceMap,
+    })
+      .sort((a, b) => b.relevanceScore - a.relevanceScore || b.totalPlays - a.totalPlays)
       .slice(0, 4);
-  }, [charts, homeQuery, homeScope]);
+  }, [charts, homeQuery, homeScope, recBundle.byChartId]);
 
   const jumpToSearchTab = (intent: Omit<PlaySearchIntent, 'id'>) => {
     sharedAudioEngine.playUiNavSfx();
@@ -378,25 +442,28 @@ export function HomePage({
     }
   };
 
-  const trendingCharts = useMemo(() => {
-    const sorted = [...charts].sort(
-      (a, b) => b.playCount + b.likeCount * 3 - (a.playCount + a.likeCount * 3)
+  const trendingGroups = useMemo(() => {
+    const sorted = [...allSongGroups].sort(
+      (a, b) => b.totalPlays + b.totalLikes * 3 - (a.totalPlays + a.totalLikes * 3)
     );
     const pool = sorted.slice(0, Math.max(6, Math.min(18, sorted.length)));
     return seededShuffle(pool, trendingShuffleSeed).slice(0, 6);
-  }, [charts, trendingShuffleSeed]);
+  }, [allSongGroups, trendingShuffleSeed]);
 
-  const recommendedSlice = useMemo(() => {
-    const pool = recBundle.items.slice(0, Math.max(6, Math.min(18, recBundle.items.length)));
+  const recommendedGroups = useMemo(() => {
+    const sorted = [...allSongGroups].sort(
+      (a, b) => (b.recommendation?.rawScore ?? -999) - (a.recommendation?.rawScore ?? -999)
+    );
+    const pool = sorted.slice(0, Math.max(6, Math.min(18, sorted.length)));
     return seededShuffle(pool, recommendShuffleSeed).slice(0, 6);
-  }, [recBundle.items, recommendShuffleSeed]);
+  }, [allSongGroups, recommendShuffleSeed]);
 
-  const newestCharts = useMemo(() => {
-    const sorted = [...charts].sort(
-      (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+  const newestGroups = useMemo(() => {
+    const sorted = [...allSongGroups].sort(
+      (a, b) => new Date(b.latestCreatedAt).getTime() - new Date(a.latestCreatedAt).getTime()
     );
     return sorted.slice(0, 4);
-  }, [charts]);
+  }, [allSongGroups]);
 
   const recentUnique = recentRecords.slice(0, 4);
 
@@ -404,11 +471,11 @@ export function HomePage({
     <div className="mx-auto max-w-[1180px] space-y-8">
       {/* Top Stage: Featured Banner + Player Summary */}
       <div className="grid gap-4 lg:grid-cols-12">
-        {featured ? (
+        {featured && featuredGroup ? (
           <section className="bv-glass relative flex min-h-[272px] flex-col justify-between overflow-hidden rounded-2xl p-6 sm:p-7 lg:col-span-8">
             <AnimatePresence mode="wait">
               <motion.div
-                key={featured.id}
+                key={featuredGroup.groupId}
                 initial={{ opacity: 0, scale: 1.03 }}
                 animate={{ opacity: 1, scale: 1 }}
                 exit={{ opacity: 0 }}
@@ -417,6 +484,8 @@ export function HomePage({
               >
                 <ChartArtwork
                   chart={featured}
+                  fallbackCharts={featuredGroup.charts}
+                  alt={featuredGroup.title}
                   className="h-full w-full"
                   imgClassName="opacity-75"
                 />
@@ -426,14 +495,42 @@ export function HomePage({
             </AnimatePresence>
 
             <div className="relative z-10 flex items-center justify-between gap-3">
-              <div className="flex flex-wrap items-center gap-2">
-                {isOfficialChart(featured) && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                {featuredGroup.isOfficial && (
                   <span className="inline-flex items-center gap-1 rounded-md border border-[#34D399]/40 bg-[#34D399]/16 px-2.5 py-0.5 text-[11px] font-bold text-[#6EE7B7] backdrop-blur-md">
                     <CheckCircle2 className="h-3 w-3 fill-[#34D399] text-[#081018]" />
                     공식 오리지널
                   </span>
                 )}
-                <DifficultyBadge difficulty={featured.difficulty} rating={featured.levelRating} />
+                {featuredGroup.charts.length > 1 ? (
+                  featuredGroup.charts.map((ch) => {
+                    const meta = DIFFICULTY_META[ch.difficulty];
+                    const active = ch.id === featured.id;
+                    return (
+                      <button
+                        key={ch.id}
+                        type="button"
+                        onClick={() => {
+                          sharedAudioEngine.playClickSfx(false);
+                          setFeaturedSheetByGroup((prev) => ({
+                            ...prev,
+                            [featuredGroup.groupId]: ch.id,
+                          }));
+                        }}
+                        style={{
+                          borderColor: active ? meta.color : 'rgba(255,255,255,0.16)',
+                          backgroundColor: active ? `${meta.color}2A` : 'rgba(0,0,0,0.52)',
+                          color: active ? meta.color : 'rgba(255,255,255,0.75)',
+                        }}
+                        className="rounded-md border px-2 py-0.5 text-[11px] font-bold backdrop-blur-md transition hover:border-white/40"
+                      >
+                        {meta.label} Lv.{ch.levelRating}
+                      </button>
+                    );
+                  })
+                ) : (
+                  <DifficultyBadge difficulty={featured.difficulty} rating={featured.levelRating} />
+                )}
                 <span className="rounded-md border border-white/15 bg-black/55 px-2.5 py-0.5 font-display text-[11px] font-semibold text-white/85 backdrop-blur-md">
                   {featured.keyCount}K · {featured.bpm} BPM
                 </span>
@@ -480,11 +577,14 @@ export function HomePage({
                     transition={SPRING_CHEWY}
                   >
                     <h1 className="text-2xl font-extrabold tracking-tight text-white sm:text-3xl">
-                      {featured.title}
+                      {featuredGroup.title}
                     </h1>
                     <p className="mt-1 text-xs text-white/70 sm:text-sm">
-                      {featured.song?.artist || 'BEATVERSE'} · {featured.creatorName} ·{' '}
+                      {featuredGroup.artist} · {featuredGroup.creatorName} ·{' '}
                       {formatTime(Math.max(1, featured.endTimeSec - featured.startTimeSec))}
+                      {featured.title !== featuredGroup.title && (
+                        <span className="ml-1.5 text-white/55">· {featured.title}</span>
+                      )}
                     </p>
                   </motion.div>
                 </AnimatePresence>
@@ -533,7 +633,7 @@ export function HomePage({
                     const active = idx === featuredIndex % featuredSlides.length;
                     return (
                       <button
-                        key={slide.id}
+                        key={slide.groupId}
                         type="button"
                         aria-label={`${slide.title} 보기`}
                         onClick={() => setFeaturedIndex(idx)}
@@ -763,7 +863,7 @@ export function HomePage({
                       </span>
                     </div>
                     <div className="mt-1 truncate text-xs font-bold text-white">
-                      {matchedChart?.title ?? rec.chartTitle}
+                      {matchedChart ? resolveSongMainTitle(matchedChart) : rec.chartTitle}
                     </div>
                     <div className="mt-0.5 flex items-center justify-between text-[11px] text-white/55 bv-tabular">
                       <span className="font-display font-semibold text-white/85">
@@ -874,37 +974,43 @@ export function HomePage({
                 ) : (
                   <>
                     <div className="grid gap-2 sm:grid-cols-2">
-                      {instantMatches.map(({ chart }) => (
-                        <div
-                          key={chart.id}
-                          onClick={() => onSelectChart(chart)}
-                          className="group flex cursor-pointer items-center gap-3 rounded-lg border border-white/[0.07] bg-white/[0.03] p-2 transition hover:border-white/20 hover:bg-white/[0.06]"
-                        >
-                          <ChartArtwork
-                            chart={chart}
-                            className="h-12 w-20 shrink-0 rounded-md"
-                          />
-                          <div className="min-w-0 flex-1">
-                            <div className="truncate text-xs font-bold text-white">
-                              {chart.title}
-                            </div>
-                            <div className="mt-0.5 truncate text-[11px] text-white/55">
-                              {chart.song?.artist || chart.creatorName} · {chart.keyCount}K
-                            </div>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              onQuickPlay(chart);
-                            }}
-                            title="바로 플레이"
-                            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white text-[#090B10] transition hover:bg-white/90"
+                      {instantMatches.map((group) => {
+                        const rep = group.representative;
+                        const diffs = Array.from(new Set(group.charts.map((c) => c.difficulty)));
+                        return (
+                          <div
+                            key={group.groupId}
+                            onClick={() => onSelectChart(rep)}
+                            className="group flex cursor-pointer items-center gap-3 rounded-lg border border-white/[0.07] bg-white/[0.03] p-2 transition hover:border-white/20 hover:bg-white/[0.06]"
                           >
-                            <Play className="ml-0.5 h-3.5 w-3.5 fill-current" />
-                          </button>
-                        </div>
-                      ))}
+                            <ChartArtwork
+                              chart={rep}
+                              fallbackCharts={group.charts}
+                              alt={group.title}
+                              className="h-12 w-20 shrink-0 rounded-md"
+                            />
+                            <div className="min-w-0 flex-1">
+                              <div className="truncate text-xs font-bold text-white">
+                                {group.title}
+                              </div>
+                              <div className="mt-0.5 truncate text-[11px] text-white/55">
+                                {group.artist} · {diffs.map((d) => DIFFICULTY_META[d].label).join(' · ')}
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onQuickPlay(rep);
+                              }}
+                              title="바로 플레이"
+                              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white text-[#090B10] transition hover:bg-white/90"
+                            >
+                              <Play className="ml-0.5 h-3.5 w-3.5 fill-current" />
+                            </button>
+                          </div>
+                        );
+                      })}
                     </div>
                     <div className="flex justify-end px-1 pt-0.5">
                       <button
@@ -970,11 +1076,15 @@ export function HomePage({
         />
 
         <div className="grid gap-4 md:grid-cols-2">
-          {trendingCharts.map((c) => (
+          {trendingGroups.map((group) => (
             <WideSongBannerCard
-              key={c.id}
-              chart={c}
-              isPreviewing={previewChart?.id === c.id && isPreviewPlaying}
+              key={group.groupId}
+              group={group}
+              isPreviewing={Boolean(
+                previewChart &&
+                  isPreviewPlaying &&
+                  group.charts.some((c) => c.id === previewChart.id)
+              )}
               onHoverChart={onActiveChartChange}
               onTogglePreview={togglePreviewChart}
               onSelect={onSelectChart}
@@ -993,11 +1103,15 @@ export function HomePage({
         />
 
         <div className="grid gap-4 md:grid-cols-2">
-          {recommendedSlice.map((item) => (
+          {recommendedGroups.map((group) => (
             <WideSongBannerCard
-              key={item.chart.id}
-              chart={item.chart}
-              isPreviewing={previewChart?.id === item.chart.id && isPreviewPlaying}
+              key={group.groupId}
+              group={group}
+              isPreviewing={Boolean(
+                previewChart &&
+                  isPreviewPlaying &&
+                  group.charts.some((c) => c.id === previewChart.id)
+              )}
               onHoverChart={onActiveChartChange}
               onTogglePreview={togglePreviewChart}
               onSelect={onSelectChart}
@@ -1015,11 +1129,15 @@ export function HomePage({
         />
 
         <div className="grid gap-4 md:grid-cols-2">
-          {newestCharts.map((c) => (
+          {newestGroups.map((group) => (
             <WideSongBannerCard
-              key={c.id}
-              chart={c}
-              isPreviewing={previewChart?.id === c.id && isPreviewPlaying}
+              key={group.groupId}
+              group={group}
+              isPreviewing={Boolean(
+                previewChart &&
+                  isPreviewPlaying &&
+                  group.charts.some((c) => c.id === previewChart.id)
+              )}
               onHoverChart={onActiveChartChange}
               onTogglePreview={togglePreviewChart}
               onSelect={onSelectChart}

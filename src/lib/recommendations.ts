@@ -1,5 +1,6 @@
-import { isOfficialChart, type Chart, type KeyCount, type PlayResult } from '../types/game';
+import { isOfficialChart, type Chart, type DifficultyKey, type KeyCount, type PlayResult } from '../types/game';
 import { extractHangulChosung, scoreChartSearchRelevance } from './searchEngine';
+import { resolveSongGroupMainTitle } from './songTitle';
 
 export { extractHangulChosung };
 export const scoreSearchRelevance = scoreChartSearchRelevance;
@@ -819,6 +820,25 @@ export function getPostPlayRecommendations(opts: {
   return out;
 }
 
+const DIFF_ORDER: Record<DifficultyKey, number> = {
+  easy: 0,
+  normal: 1,
+  hard: 2,
+  expert: 3,
+};
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export function getSongGroupKey(c: Chart): string {
+  if (isOfficialChart(c)) {
+    return `official::${c.songId || c.youtubeId || c.title.trim().toLowerCase()}`;
+  }
+  const songPart = UUID_RE.test(c.songId)
+    ? `song:${c.songId}`
+    : c.youtubeId || c.songId || c.title.trim().toLowerCase();
+  return `creator::${c.creatorId}::${songPart}`;
+}
+
 export function groupChartsIntoSongSets(opts: {
   charts: Chart[];
   recommendationMap?: Map<string, RecommendedChartItem>;
@@ -828,9 +848,7 @@ export function groupChartsIntoSongSets(opts: {
   const groups = new Map<string, Chart[]>();
 
   for (const c of charts) {
-    const groupKey = isOfficialChart(c)
-      ? `official::${c.songId}`
-      : `creator::${c.creatorId}::${c.youtubeId || c.songId || c.title.trim().toLowerCase()}`;
+    const groupKey = getSongGroupKey(c);
     const bucket = groups.get(groupKey);
     if (bucket) bucket.push(c);
     else groups.set(groupKey, [c]);
@@ -839,7 +857,10 @@ export function groupChartsIntoSongSets(opts: {
   const result: SongGroupItem[] = [];
   for (const [groupId, list] of groups.entries()) {
     const sortedCharts = [...list].sort(
-      (a, b) => a.keyCount - b.keyCount || a.levelRating - b.levelRating
+      (a, b) =>
+        a.keyCount - b.keyCount ||
+        DIFF_ORDER[a.difficulty] - DIFF_ORDER[b.difficulty] ||
+        a.levelRating - b.levelRating
     );
 
     let representative = sortedCharts[Math.floor((sortedCharts.length - 1) / 2)] ?? sortedCharts[0];
@@ -883,7 +904,7 @@ export function groupChartsIntoSongSets(opts: {
       groupId,
       representative,
       charts: sortedCharts,
-      title: representative.song?.title || representative.title,
+      title: resolveSongGroupMainTitle(sortedCharts),
       artist: representative.song?.artist || representative.creatorName,
       creatorId: representative.creatorId,
       creatorName: representative.creatorName,

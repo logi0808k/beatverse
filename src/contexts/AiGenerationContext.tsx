@@ -10,6 +10,7 @@ import {
 import { DIFFICULTY_META } from '../data/keyLayouts';
 import { analyzeAudioFile } from '../lib/audioAnalyzer';
 import { generateChartFromAnalysis } from '../lib/chartGenerator';
+import { stripAudioExtension } from '../lib/songTitle';
 import { extractYouTubeId, fetchYouTubeMetadata, getYouTubeThumbnailUrl } from '../lib/youtube';
 import { fetchBackendHealth, requestGeminiChartGeneration } from '../services/apiClient';
 import type {
@@ -86,6 +87,7 @@ interface AiGenerationContextValue {
 
   title: string;
   setTitle: (val: string) => void;
+  sourceMediaTitle: string;
   artist: string;
   setArtist: (val: string) => void;
   youtubeUrl: string;
@@ -148,6 +150,7 @@ export function AiGenerationProvider({ children }: { children: ReactNode }) {
   const [checkingHealth, setCheckingHealth] = useState(false);
 
   const [title, setTitle] = useState('');
+  const [sourceMediaTitle, setSourceMediaTitle] = useState('');
   const [artist, setArtist] = useState('');
   const [youtubeUrl, setYoutubeUrl] = useState('');
   const [youtubeId, setYoutubeId] = useState<string | null>(null);
@@ -187,6 +190,10 @@ export function AiGenerationProvider({ children }: { children: ReactNode }) {
   const isAiTabVisibleRef = useRef(false);
   const ytDurationManualRef = useRef(false);
   const healthFetchedRef = useRef(false);
+  const targetSongContextRef = useRef<AiTargetSongContext | null>(null);
+  targetSongContextRef.current = targetSongContext;
+  const sourceMediaTitleRef = useRef('');
+  sourceMediaTitleRef.current = sourceMediaTitle;
 
   const stopProgressTimer = useCallback(() => {
     if (progTimerRef.current !== null) {
@@ -254,6 +261,7 @@ export function AiGenerationProvider({ children }: { children: ReactNode }) {
 
       setResultDraftId(params.existingDraftId || uid('draft'));
       setInputMode(resolvedYtId ? 'youtube' : 'audio');
+      setSourceMediaTitle(params.songTitle);
       setTitle(params.chartTitle?.trim() || params.songTitle);
       setArtist(params.artist || '');
       setYoutubeUrl(resolvedYtUrl);
@@ -322,7 +330,13 @@ export function AiGenerationProvider({ children }: { children: ReactNode }) {
       try {
         const meta = await fetchYouTubeMetadata(rawUrl);
         if (ytReqIdRef.current !== reqId) return;
-        setTitle(meta.title);
+        const prevMediaTitle = sourceMediaTitleRef.current;
+        setSourceMediaTitle(meta.title);
+        setTitle((prev) => {
+          if (targetSongContextRef.current) return prev || meta.title;
+          if (!prev.trim() || prev === prevMediaTitle) return meta.title;
+          return prev;
+        });
         setArtist(meta.authorName);
         setYtThumb(meta.thumbnailUrl);
         setYoutubeId(meta.videoId);
@@ -372,7 +386,14 @@ export function AiGenerationProvider({ children }: { children: ReactNode }) {
         return;
       }
 
-      setTitle((prev) => prev || file.name.replace(/\.[^.]+$/, ''));
+      const fileBaseName = stripAudioExtension(file.name);
+      const prevMediaTitle = sourceMediaTitleRef.current;
+      setSourceMediaTitle(fileBaseName);
+      setTitle((prev) => {
+        if (targetSongContextRef.current) return prev || fileBaseName;
+        if (!prev.trim() || prev === prevMediaTitle) return fileBaseName;
+        return prev;
+      });
       setAnalyzing(true);
       setAnalyzeProgress(5);
       setAnalyzeProgressLabel('분석 준비 중...');
@@ -663,6 +684,7 @@ export function AiGenerationProvider({ children }: { children: ReactNode }) {
         refreshHealth,
         title,
         setTitle,
+        sourceMediaTitle,
         artist,
         setArtist,
         youtubeUrl,

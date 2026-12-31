@@ -326,12 +326,15 @@ export function parseImportedChartJson(
   const newDraftId = uid('draft');
   const newSongId = uid('song');
 
+  const songMainTitle =
+    String(songRecord.title ?? '').trim() || title;
+
   const chart: Chart = {
     id: newDraftId,
     songId: newSongId,
     song: {
       id: newSongId,
-      title,
+      title: songMainTitle,
       artist,
       coverUrl: resolvedThumb,
       youtubeUrl,

@@ -135,6 +135,7 @@ export function StudioManagePanel({
   // Modal 1: Create New Song Wizard (Rhythm Plus V2 style)
   const [newSongOpen, setNewSongOpen] = useState(false);
   const [nsYoutubeUrl, setNsYoutubeUrl] = useState('');
+  const [nsSongTitle, setNsSongTitle] = useState('');
   const [nsTitle, setNsTitle] = useState('');
   const [nsArtist, setNsArtist] = useState('');
   const [nsBpm, setNsBpm] = useState(128);
@@ -360,7 +361,7 @@ export function StudioManagePanel({
     setEmDifficulty(chart.difficulty);
     setEmLevelRating(chart.levelRating);
     setEmVisibility(chart.visibility);
-    setEmThumb(chart.thumbnailUrl || '');
+    setEmThumb(chart.thumbnailUrl?.startsWith('data:image/svg+xml') ? '' : chart.thumbnailUrl || '');
     setEmTags((chart.tags || []).join(', '));
   };
 
@@ -447,6 +448,7 @@ export function StudioManagePanel({
     setNsLoadingYt(true);
     try {
       const meta = await fetchYouTubeMetadata(rawUrl);
+      setNsSongTitle(meta.title);
       setNsTitle((prev) => prev || meta.title);
       setNsArtist((prev) => prev || meta.authorName);
     } catch {
@@ -457,13 +459,14 @@ export function StudioManagePanel({
   };
 
   const handleConfirmNewSong = () => {
-    const cleanTitle = nsTitle.trim() || '새 리듬게임 맵';
+    const cleanSongTitle = nsSongTitle.trim() || nsTitle.trim() || '새 리듬게임 맵';
+    const cleanChartTitle = nsTitle.trim() || cleanSongTitle;
     const ytId = extractYouTubeId(nsYoutubeUrl) ?? undefined;
     const now = new Date().toISOString();
     const songId = uid('song');
     const thumb = ytId
       ? getYouTubeThumbnailUrl(ytId, 'hq')
-      : generateCoverDataUrl(cleanTitle, '#38BDF8', '#A78BFA');
+      : generateCoverDataUrl(cleanSongTitle, '#38BDF8', '#A78BFA');
     const dur = Math.max(15, Math.min(600, Math.round(nsDurationSec || 120)));
 
     const draft: Chart = {
@@ -471,7 +474,7 @@ export function StudioManagePanel({
       songId,
       song: {
         id: songId,
-        title: cleanTitle,
+        title: cleanSongTitle,
         artist: nsArtist.trim() || profile.username || 'Unknown Artist',
         coverUrl: thumb,
         youtubeUrl: nsYoutubeUrl.trim() || undefined,
@@ -483,7 +486,7 @@ export function StudioManagePanel({
       },
       creatorId: user?.id ?? 'local-guest',
       creatorName: profile.username || '나',
-      title: cleanTitle,
+      title: cleanChartTitle,
       description: '',
       difficulty: nsDifficulty,
       levelRating: Math.max(1, Math.min(20, Math.round(nsLevelRating || 8))),
@@ -510,6 +513,7 @@ export function StudioManagePanel({
 
     setNewSongOpen(false);
     setNsYoutubeUrl('');
+    setNsSongTitle('');
     setNsTitle('');
     setNsArtist('');
     onCreateNewSongInEditor(draft);
@@ -1112,13 +1116,23 @@ export function StudioManagePanel({
             </div>
           </div>
 
+          <label className="block space-y-1">
+            <span className="text-white/60">곡 대제목 (YouTube 음악 이름 / 파일명)</span>
+            <input
+              value={nsSongTitle}
+              onChange={(e) => setNsSongTitle(e.target.value)}
+              placeholder="YouTube 연결 시 자동 입력 (예: Midnight Groove)"
+              className="w-full rounded-xl border border-white/12 bg-black/40 px-3 py-2 text-xs text-white outline-none focus:border-white/30"
+            />
+          </label>
+
           <div className="grid gap-3 sm:grid-cols-2">
             <label className="space-y-1">
-              <span className="text-white/60">곡 제목</span>
+              <span className="text-white/60">채보 제목 (난이도 시트명)</span>
               <input
                 value={nsTitle}
                 onChange={(e) => setNsTitle(e.target.value)}
-                placeholder="예: Midnight Groove"
+                placeholder="비워두면 곡 대제목과 동일"
                 className="w-full rounded-xl border border-white/12 bg-black/40 px-3 py-2 text-xs text-white outline-none focus:border-white/30"
               />
             </label>

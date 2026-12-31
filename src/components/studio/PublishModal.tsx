@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { CheckCircle2, Globe, Layers, Lock, ShieldAlert, Upload } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { validateAndRepairChart } from '../../lib/chartValidator';
+import { resolveSongMainTitle } from '../../lib/songTitle';
 import { resolveThumbnailUrl } from '../../lib/youtube';
 import type { Chart, Visibility } from '../../types/game';
 import { Button } from '../ui/Button';
@@ -22,6 +23,7 @@ export function PublishModal({
   chart: Chart;
   hasTestPlayed: boolean;
   onPublish: (updatedMeta: {
+    songTitle?: string;
     title: string;
     description: string;
     visibility: Visibility;
@@ -38,11 +40,14 @@ export function PublishModal({
   const [publishMode, setPublishMode] = useState<'update_version' | 'new_difficulty'>(
     'update_version'
   );
+  const [songTitle, setSongTitle] = useState(() => resolveSongMainTitle(chart));
   const [title, setTitle] = useState(chart.title);
   const [description, setDescription] = useState(chart.description);
   const [visibility, setVisibility] = useState<Visibility>(chart.visibility);
   const [levelRating, setLevelRating] = useState(chart.levelRating);
-  const [thumbnailUrl, setThumbnailUrl] = useState(chart.thumbnailUrl);
+  const [thumbnailUrl, setThumbnailUrl] = useState(() =>
+    chart.thumbnailUrl?.startsWith('data:image/svg+xml') ? '' : chart.thumbnailUrl
+  );
   const [versionSummary, setVersionSummary] = useState(
     isExistingPublished ? '패턴 및 싱크 개선' : '최초 게시'
   );
@@ -52,22 +57,22 @@ export function PublishModal({
   useEffect(() => {
     if (!open) return;
     setPublishMode('update_version');
+    setSongTitle(resolveSongMainTitle(chart));
     setTitle(chart.title);
     setDescription(chart.description);
     setVisibility(chart.visibility);
     setLevelRating(chart.levelRating);
-    setThumbnailUrl(
+    const resolved =
       resolveThumbnailUrl(chart.thumbnailUrl, chart.youtubeId || chart.youtubeUrl) ||
-        chart.thumbnailUrl
-    );
+      chart.thumbnailUrl;
+    setThumbnailUrl(resolved?.startsWith('data:image/svg+xml') ? '' : resolved);
     setVersionSummary(UUID_RE.test(chart.id) ? '패턴 및 싱크 개선' : '최초 게시');
     setError(null);
   }, [open, chart]);
 
-  const resolvedPreviewUrl = resolveThumbnailUrl(
-    thumbnailUrl,
-    chart.youtubeId || chart.youtubeUrl
-  );
+  const resolvedPreviewUrl =
+    resolveThumbnailUrl(thumbnailUrl, chart.youtubeId || chart.youtubeUrl) ||
+    resolveThumbnailUrl(chart.thumbnailUrl || chart.song?.coverUrl, chart.youtubeId || chart.youtubeUrl);
 
   const check = validateAndRepairChart(
     chart.notes,
@@ -94,6 +99,7 @@ export function PublishModal({
     setSubmitting(true);
     try {
       await onPublish({
+        songTitle: songTitle.trim() || resolveSongMainTitle(chart) || title.trim(),
         title: title.trim(),
         description: description.trim(),
         visibility,
@@ -251,11 +257,26 @@ export function PublishModal({
             <span className="text-[var(--bv-text-subtle)]">{chart.bpm} BPM</span>
           </div>
 
+          {!isAddingDifficultyToSong && !isExistingPublished && (
+            <label className="block space-y-1">
+              <span className="text-[var(--bv-text-muted)]">
+                곡 대제목 (YouTube 음악 이름 / MP3 파일 이름)
+              </span>
+              <input
+                value={songTitle}
+                onChange={(e) => setSongTitle(e.target.value)}
+                placeholder="YouTube 영상 제목 또는 MP3 파일명"
+                className="w-full rounded-xl border border-[var(--bv-border)] bg-[var(--bv-bg-elevated)] px-3 py-2 text-sm text-[var(--bv-text)] outline-none focus:border-[var(--bv-primary)]"
+              />
+            </label>
+          )}
+
           <label className="block space-y-1">
-            <span className="text-[var(--bv-text-muted)]">맵 제목</span>
+            <span className="text-[var(--bv-text-muted)]">채보 제목 (난이도 시트에 표시)</span>
             <input
               value={title}
               onChange={(e) => setTitle(e.target.value)}
+              placeholder="예: 곡명-normal, 하드 패턴"
               className="w-full rounded-xl border border-[var(--bv-border)] bg-[var(--bv-bg-elevated)] px-3 py-2 text-sm text-[var(--bv-text)] outline-none focus:border-[var(--bv-primary)]"
             />
           </label>

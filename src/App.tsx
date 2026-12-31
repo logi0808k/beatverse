@@ -29,7 +29,8 @@ import {
 } from './lib/missions';
 import { PvpSocketClient } from './lib/pvpClient';
 import { DJ_TITLES, calculateLpChange, toPvpChartSummary } from './lib/pvpLadder';
-import type { PlaySearchIntent } from './lib/recommendations';
+import { getSongGroupKey, type PlaySearchIntent } from './lib/recommendations';
+import { DIFFICULTY_SORT_ORDER } from './lib/studioEditor';
 import {
   fetchAllPlayableCharts,
   fetchChartWithNotes,
@@ -767,7 +768,14 @@ export default function App() {
   );
 
   const siblingCharts = selectedChart
-    ? charts.filter((c) => c.songId === selectedChart.songId)
+    ? charts
+        .filter((c) => getSongGroupKey(c) === getSongGroupKey(selectedChart))
+        .sort(
+          (a, b) =>
+            a.keyCount - b.keyCount ||
+            DIFFICULTY_SORT_ORDER[a.difficulty] - DIFFICULTY_SORT_ORDER[b.difficulty] ||
+            a.levelRating - b.levelRating
+        )
     : [];
 
   const pvpMe = pvpRoom?.players.find((p) => p.clientId === pvpClientId);

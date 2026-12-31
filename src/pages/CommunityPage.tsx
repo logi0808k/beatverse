@@ -5,6 +5,7 @@ import { formatTime } from '../lib/utils';
 import { isOfficialChart, type Chart } from '../types/game';
 import { Button } from '../components/ui/Button';
 import { Card } from '../components/ui/Card';
+import { ChartArtwork } from '../components/ui/ChartArtwork';
 import { DifficultyBadge, SourceBadge } from '../components/ui/Badge';
 
 export function CommunityPage({
@@ -121,13 +122,11 @@ export function CommunityPage({
               className="group flex flex-col overflow-hidden p-0"
             >
               <div className="relative aspect-[16/9] overflow-hidden bg-black/40">
-                {c.thumbnailUrl && (
-                  <img
-                    src={c.thumbnailUrl}
-                    alt={c.title}
-                    className="h-full w-full object-cover transition duration-300 group-hover:scale-105"
-                  />
-                )}
+                <ChartArtwork
+                  chart={c}
+                  className="h-full w-full"
+                  imgClassName="transition duration-300 group-hover:scale-105"
+                />
                 <div className="absolute inset-0 bg-gradient-to-t from-[#0B0B12] via-transparent to-transparent" />
                 <div className="absolute left-2.5 top-2.5 flex gap-1.5">
                   <DifficultyBadge difficulty={c.difficulty} rating={c.levelRating} />

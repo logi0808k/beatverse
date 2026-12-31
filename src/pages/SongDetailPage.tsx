@@ -26,6 +26,7 @@ import {
   getRecommendedSiblingChartId,
   getSimilarSongsForDetail,
 } from '../lib/recommendations';
+import { resolveSongMainTitle } from '../lib/songTitle';
 import {
   addComment,
   deleteOwnComment,
@@ -219,7 +220,12 @@ export function SongDetailPage({
       <Card className="overflow-hidden p-0">
         <div className="grid lg:grid-cols-5">
           <div className="relative min-h-[240px] bg-black/40 lg:col-span-2">
-            <ChartArtwork chart={chart} className="h-full w-full" />
+            <ChartArtwork
+              chart={chart}
+              fallbackCharts={siblingCharts}
+              alt={resolveSongMainTitle(chart)}
+              className="h-full w-full"
+            />
             <div className="absolute inset-0 bg-gradient-to-t from-[#090A0D] via-transparent to-transparent" />
           </div>
 
@@ -244,8 +250,15 @@ export function SongDetailPage({
                       className="h-6 w-6 shrink-0 fill-[#34D399] text-[#081018]"
                     />
                   )}
-                  <h1 className="text-3xl font-black text-[var(--bv-text)]">{chart.title}</h1>
+                  <h1 className="text-3xl font-black text-[var(--bv-text)]">
+                    {resolveSongMainTitle(chart)}
+                  </h1>
                 </div>
+                {chart.title.trim() !== resolveSongMainTitle(chart) && (
+                  <p className="mt-1 text-xs font-semibold text-white/75">
+                    채보: <span className="text-white">{chart.title}</span>
+                  </p>
+                )}
                 <p className="mt-1 flex flex-wrap items-center gap-2 text-sm text-[var(--bv-text-muted)]">
                   <Music2 className="h-4 w-4 text-[var(--bv-primary)]" />
                   <span>{chart.song?.artist || 'BEATVERSE Artist'}</span>
@@ -412,7 +425,7 @@ export function SongDetailPage({
       {siblingCharts.length > 1 && (
         <section className="space-y-3">
           <h2 className="text-base font-bold text-[var(--bv-text)]">이 곡의 다른 난이도 · 키 모드</h2>
-          <div className="flex flex-wrap gap-2.5">
+          <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
             {siblingCharts.map((s) => {
               const active = s.id === chart.id;
               return (
@@ -420,22 +433,38 @@ export function SongDetailPage({
                   key={s.id}
                   type="button"
                   onClick={() => onSelectChart(s)}
-                  className={`flex items-center gap-2 rounded-xl border px-3.5 py-2 text-xs transition ${
+                  className={`flex min-w-0 flex-col gap-1.5 rounded-xl border px-3.5 py-2.5 text-left text-xs transition ${
                     active
                       ? 'border-[var(--bv-primary)] bg-[var(--bv-primary-soft)] shadow-md'
                       : 'border-[var(--bv-border)] bg-[var(--bv-panel)] hover:border-white/25'
                   }`}
                 >
-                  <DifficultyBadge difficulty={s.difficulty} rating={s.levelRating} />
-                  <span className="font-display font-bold text-[var(--bv-secondary)]">
-                    {s.keyCount}K
-                  </span>
-                  <span className="text-[var(--bv-text-subtle)]">{s.noteCount} 노트</span>
-                  {recommendedSiblingId === s.id && (
-                    <span className="rounded bg-white/10 px-1.5 py-0.5 text-[10px] font-semibold text-white/80">
-                      권장
-                    </span>
-                  )}
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5">
+                      <DifficultyBadge difficulty={s.difficulty} rating={s.levelRating} />
+                      <span className="font-display font-bold text-[var(--bv-secondary)]">
+                        {s.keyCount}K
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-[11px] text-[var(--bv-text-subtle)] bv-tabular">
+                        {s.noteCount} 노트
+                      </span>
+                      {recommendedSiblingId === s.id && (
+                        <span className="rounded bg-white/10 px-1.5 py-0.5 text-[10px] font-semibold text-white/80">
+                          권장
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                  <div
+                    title={s.title}
+                    className={`truncate text-xs font-semibold ${
+                      active ? 'text-white' : 'text-white/75'
+                    }`}
+                  >
+                    {s.title}
+                  </div>
                 </button>
               );
             })}

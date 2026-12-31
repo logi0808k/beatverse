@@ -64,6 +64,11 @@ import {
   snapTimeMs,
 } from '../lib/studioEditor';
 import { extractYouTubeId, fetchYouTubeMetadata, getYouTubeThumbnailUrl } from '../lib/youtube';
+import {
+  isPlaceholderSongTitle,
+  resolveSongMainTitle,
+  stripAudioExtension,
+} from '../lib/songTitle';
 import { fetchChartVersions, publishChartToSupabase } from '../services/repository';
 import { cn, formatTimeMs, generateCoverDataUrl, uid } from '../lib/utils';
 import type { ChartVersionItem } from '../types/database';
@@ -919,29 +924,42 @@ export function StudioPage({
     }
   };
 
-  const handleLoadYoutube = async () => {
-    if (!chart.youtubeUrl) return;
+  const handleLoadYoutube = async (urlOverride?: string) => {
+    const rawUrl = urlOverride ?? chart.youtubeUrl;
+    if (!rawUrl) return;
     try {
-      const meta = await fetchYouTubeMetadata(chart.youtubeUrl);
-      setChart((prev) => ({
-        ...prev,
-        youtubeId: meta.videoId,
-        youtubeUrl: meta.watchUrl,
-        thumbnailUrl: meta.thumbnailUrl,
-        title: prev.title === '새 리듬게임 맵' ? meta.title : prev.title,
-        song: {
-          id: prev.songId,
-          title: prev.title === '새 리듬게임 맵' ? meta.title : prev.title,
-          artist: meta.authorName,
-          coverUrl: meta.thumbnailUrl,
-          youtubeUrl: meta.watchUrl,
+      const meta = await fetchYouTubeMetadata(rawUrl);
+      setChart((prev) => {
+        const linkedToExistingSong = UUID_RE.test(prev.songId);
+        const nextSongTitle = linkedToExistingSong
+          ? prev.song?.title || meta.title
+          : meta.title;
+        return {
+          ...prev,
           youtubeId: meta.videoId,
-          durationSec: Math.max(10, prev.endTimeSec - prev.startTimeSec),
-          bpm: prev.bpm,
-          tags: prev.tags,
-          createdAt: prev.createdAt,
-        },
-      }));
+          youtubeUrl: meta.watchUrl,
+          thumbnailUrl: meta.thumbnailUrl,
+          title: isPlaceholderSongTitle(prev.title) ? meta.title : prev.title,
+          song: {
+            ...(prev.song ?? {
+              id: prev.songId,
+              title: nextSongTitle,
+              artist: meta.authorName,
+              coverUrl: meta.thumbnailUrl,
+              durationSec: Math.max(10, prev.endTimeSec - prev.startTimeSec),
+              bpm: prev.bpm,
+              tags: prev.tags,
+              createdAt: prev.createdAt,
+            }),
+            id: prev.songId,
+            title: nextSongTitle,
+            artist: prev.song?.artist && prev.song.artist !== 'Unknown Artist' ? prev.song.artist : meta.authorName,
+            coverUrl: meta.thumbnailUrl,
+            youtubeUrl: meta.watchUrl,
+            youtubeId: meta.videoId,
+          },
+        };
+      });
       pushToast('success', 'YouTube 영상 연결 완료', meta.title);
     } catch (err) {
       pushToast('error', 'YouTube 링크 오류', err instanceof Error ? err.message : undefined);
@@ -950,18 +968,46 @@ export function StudioPage({
 
   const handleAudioImport = async (file: File | null) => {
     if (!file) return;
+    const fileBaseName = stripAudioExtension(file.name);
     try {
       const { buffer, summary } = await analyzeAudioFile(file);
       setCustomBuffer(buffer);
-      setChart((prev) => ({
-        ...prev,
-        bpm: summary.estimatedBpm,
-        endTimeSec: Math.max(prev.startTimeSec + 5, Math.round(summary.durationSec)),
-      }));
+      setChart((prev) => {
+        const linkedToExistingSong = UUID_RE.test(prev.songId);
+        const keepYoutubeSongTitle = Boolean(prev.youtubeId && !isPlaceholderSongTitle(prev.song?.title));
+        const nextSongTitle = linkedToExistingSong
+          ? prev.song?.title || fileBaseName
+          : keepYoutubeSongTitle
+            ? prev.song!.title
+            : fileBaseName;
+        return {
+          ...prev,
+          title: isPlaceholderSongTitle(prev.title) ? fileBaseName : prev.title,
+          bpm: summary.estimatedBpm,
+          endTimeSec: Math.max(prev.startTimeSec + 5, Math.round(summary.durationSec)),
+          song: {
+            ...(prev.song ?? {
+              id: prev.songId,
+              title: nextSongTitle,
+              artist: profile.username || 'Unknown Artist',
+              coverUrl: prev.thumbnailUrl,
+              youtubeUrl: prev.youtubeUrl,
+              youtubeId: prev.youtubeId,
+              durationSec: Math.max(10, Math.round(summary.durationSec)),
+              bpm: summary.estimatedBpm,
+              tags: prev.tags,
+              createdAt: prev.createdAt,
+            }),
+            title: nextSongTitle,
+            durationSec: Math.max(10, Math.round(summary.durationSec)),
+            bpm: summary.estimatedBpm,
+          },
+        };
+      });
       pushToast(
         'success',
         '오디오 불러오기 및 BPM 자동 추정 완료',
-        `추정 BPM: ${summary.estimatedBpm} · 길이: ${Math.round(summary.durationSec)}초`
+        `${fileBaseName} · 추정 BPM: ${summary.estimatedBpm} · 길이: ${Math.round(summary.durationSec)}초`
       );
     } catch (err) {
       pushToast('error', '오디오 분석 실패', err instanceof Error ? err.message : undefined);
@@ -974,10 +1020,14 @@ export function StudioPage({
       const startSec = Math.max(0, Math.round(payload.startTimeSec ?? 0));
       const endSec = Math.max(startSec + 10, startSec + Math.round(payload.durationSec));
       const resolvedSongId = payload.targetSongId || blank.songId;
+      const resolvedSongTitle =
+        payload.targetSong?.title?.trim() ||
+        payload.songTitle?.trim() ||
+        payload.title;
       const resolvedCover =
         payload.thumbnailUrl ||
         payload.targetSong?.coverUrl ||
-        generateCoverDataUrl(payload.title, '#38BDF8', '#C084FC');
+        generateCoverDataUrl(resolvedSongTitle, '#38BDF8', '#C084FC');
       const defaultRating =
         payload.difficulty === 'easy'
           ? 4
@@ -1014,7 +1064,7 @@ export function StudioPage({
             }
           : {
               id: resolvedSongId,
-              title: payload.title,
+              title: resolvedSongTitle,
               artist: payload.artist,
               coverUrl: resolvedCover,
               youtubeUrl: payload.youtubeUrl,
@@ -1108,6 +1158,7 @@ export function StudioPage({
   };
 
   const handlePublish = async (meta: {
+    songTitle?: string;
     title: string;
     description: string;
     visibility: Visibility;
@@ -1117,6 +1168,10 @@ export function StudioPage({
     publishAsNewDifficulty?: boolean;
   }) => {
     if (!user) throw new Error('로그인이 필요합니다.');
+    const resolvedSongTitle =
+      meta.songTitle?.trim() ||
+      resolveSongMainTitle(chart) ||
+      meta.title;
     const prepared: Chart = {
       ...chart,
       id: meta.publishAsNewDifficulty ? uid('draft') : chart.id,
@@ -1126,6 +1181,21 @@ export function StudioPage({
       visibility: meta.visibility,
       levelRating: meta.levelRating,
       thumbnailUrl: meta.thumbnailUrl,
+      song: {
+        ...(chart.song ?? {
+          id: chart.songId,
+          title: resolvedSongTitle,
+          artist: profile.username || 'Unknown Artist',
+          coverUrl: meta.thumbnailUrl,
+          youtubeUrl: chart.youtubeUrl,
+          youtubeId: chart.youtubeId,
+          durationSec: Math.max(5, chart.endTimeSec - chart.startTimeSec),
+          bpm: chart.bpm,
+          tags: chart.tags,
+          createdAt: chart.createdAt,
+        }),
+        title: resolvedSongTitle,
+      },
       tags: tagsInput
         .split(',')
         .map((t) => t.trim())
@@ -1771,6 +1841,7 @@ export function StudioPage({
                     onChange={(e) => {
                       const raw = e.target.value;
                       const extracted = extractYouTubeId(raw);
+                      const prevYtId = chart.youtubeId;
                       setChart((c) => ({
                         ...c,
                         youtubeUrl: raw,
@@ -1779,11 +1850,14 @@ export function StudioPage({
                           ? getYouTubeThumbnailUrl(extracted, 'hq')
                           : c.thumbnailUrl,
                       }));
+                      if (extracted && extracted !== prevYtId) {
+                        void handleLoadYoutube(raw);
+                      }
                     }}
                     placeholder="YouTube URL 또는 영상 ID..."
                     className="min-w-0 flex-1 rounded-xl border border-white/12 bg-black/45 px-2.5 py-1.5 text-xs text-white outline-none focus:border-white/30"
                   />
-                  <Button size="sm" variant="secondary" onClick={handleLoadYoutube}>
+                  <Button size="sm" variant="secondary" onClick={() => void handleLoadYoutube()}>
                     연결
                   </Button>
                 </div>
@@ -1885,7 +1959,35 @@ export function StudioPage({
               </div>
 
               <label className="block space-y-1 text-xs">
-                <span className="text-white/60">맵 제목</span>
+                <span className="text-white/60">곡 대제목 (YouTube / MP3 파일명)</span>
+                <input
+                  value={chart.song?.title ?? ''}
+                  disabled={isAddingDifficultyToSong}
+                  placeholder={chart.title}
+                  onChange={(e) =>
+                    setChart((c) => ({
+                      ...c,
+                      song: {
+                        ...(c.song ?? {
+                          id: c.songId,
+                          title: '',
+                          artist: profile.username || 'Unknown Artist',
+                          coverUrl: c.thumbnailUrl,
+                          durationSec: c.endTimeSec - c.startTimeSec,
+                          bpm: c.bpm,
+                          tags: c.tags,
+                          createdAt: c.createdAt,
+                        }),
+                        title: e.target.value,
+                      },
+                    }))
+                  }
+                  className="w-full rounded-xl border border-white/12 bg-black/40 px-3 py-2 text-xs font-semibold text-white outline-none focus:border-white/30 disabled:opacity-65"
+                />
+              </label>
+
+              <label className="block space-y-1 text-xs">
+                <span className="text-white/60">채보 제목 (난이도 시트명)</span>
                 <input
                   value={chart.title}
                   onChange={(e) => setChart((c) => ({ ...c, title: e.target.value }))}

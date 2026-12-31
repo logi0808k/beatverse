@@ -45,13 +45,22 @@ export function formatRelativeDate(iso: string): string {
 }
 
 export function generateCoverDataUrl(title: string, colorA: string, colorB: string): string {
-  const initials = title
-    .split(/\s+/)
-    .slice(0, 2)
-    .map((w) => w[0] ?? '')
-    .join('')
-    .toUpperCase()
-    .slice(0, 3);
+  const escapeXml = (str: string) =>
+    str
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&apos;');
+  const initials = escapeXml(
+    title
+      .split(/\s+/)
+      .slice(0, 2)
+      .map((w) => w[0] ?? '')
+      .join('')
+      .toUpperCase()
+      .slice(0, 3)
+  );
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360">
     <defs>
       <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">

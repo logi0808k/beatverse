@@ -84,6 +84,7 @@ import { SPRING_CHEWY, SPRING_FLUID, SPRING_SNAPPY } from '../lib/motion';
 import {
   buildPersonalizedRecommendations,
   computeChartNps,
+  getSongGroupKey,
   groupChartsIntoSongSets,
   matchesSourceScope,
   scorePopularGroup,
@@ -105,6 +106,8 @@ import {
   type SearchUiStatus,
 } from '../lib/searchEngine';
 import { SKINS } from '../lib/skins';
+import { DIFFICULTY_SORT_ORDER } from '../lib/studioEditor';
+import { resolveSongMainTitle } from '../lib/songTitle';
 import { cn, formatNumber, formatRelativeDate, formatTime } from '../lib/utils';
 import { addComment, deleteOwnComment, fetchComments } from '../services/repository';
 import { adminDeleteCommentApi } from '../services/apiClient';
@@ -730,18 +733,16 @@ export function PlayPage({
 
   const allGroupSiblingCharts = useMemo(() => {
     if (!selectedGroup) return [];
+    const targetGroupKey = getSongGroupKey(selectedGroup.representative);
     const siblings = charts
-      .filter((c) =>
-        selectedGroup.isOfficial
-          ? isOfficialChart(c) && c.songId === selectedGroup.representative.songId
-          : c.creatorId === selectedGroup.creatorId &&
-            (c.youtubeId || c.songId || c.title.trim().toLowerCase()) ===
-              (selectedGroup.representative.youtubeId ||
-                selectedGroup.representative.songId ||
-                selectedGroup.representative.title.trim().toLowerCase())
-      )
+      .filter((c) => getSongGroupKey(c) === targetGroupKey)
       .filter((c) => (keyCount === 'all' ? true : c.keyCount === keyCount))
-      .sort((a, b) => a.keyCount - b.keyCount || a.levelRating - b.levelRating);
+      .sort(
+        (a, b) =>
+          a.keyCount - b.keyCount ||
+          DIFFICULTY_SORT_ORDER[a.difficulty] - DIFFICULTY_SORT_ORDER[b.difficulty] ||
+          a.levelRating - b.levelRating
+      );
     return siblings.length > 0 ? siblings : selectedGroup.charts;
   }, [charts, keyCount, selectedGroup]);
 
@@ -1298,7 +1299,12 @@ export function PlayPage({
               transition={SPRING_FLUID}
               className="absolute inset-0"
             >
-              <ChartArtwork chart={activeInspectorChart} className="h-full w-full" />
+              <ChartArtwork
+                chart={activeInspectorChart}
+                fallbackCharts={allGroupSiblingCharts}
+                alt={selectedGroup.title}
+                className="h-full w-full"
+              />
               <div className="absolute inset-0 bg-gradient-to-t from-[#090E1B] via-[#090E1B]/45 to-black/20" />
             </motion.div>
           </AnimatePresence>
@@ -1608,9 +1614,14 @@ export function PlayPage({
 
         {/* Deck Body: Difficulty Tabs + 15-Star Meter + Personal Record + Effector Dock + PLAY! */}
         <div className="space-y-4 p-4 sm:p-5">
-          {/* Sibling Difficulty Selector Tabs (← / →) */}
+          {/* Sibling Difficulty Selector Cards (← / →): Difficulty + Chart Title */}
           <div className="space-y-2.5">
-            <div className="flex flex-wrap gap-1.5">
+            <div
+              className={cn(
+                'grid gap-2',
+                allGroupSiblingCharts.length > 1 ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1'
+              )}
+            >
               {allGroupSiblingCharts.map((ch) => {
                 const active = ch.id === activeInspectorChart.id;
                 const meta = DIFFICULTY_META[ch.difficulty];
@@ -1618,7 +1629,7 @@ export function PlayPage({
                   <motion.button
                     key={ch.id}
                     type="button"
-                    whileTap={{ scale: 0.94 }}
+                    whileTap={{ scale: 0.97 }}
                     transition={SPRING_SNAPPY}
                     onClick={() => {
                       sharedAudioEngine.playClickSfx(false);
@@ -1626,17 +1637,38 @@ export function PlayPage({
                     }}
                     style={{
                       borderColor: active ? meta.color : 'rgba(255,255,255,0.1)',
-                      backgroundColor: active ? `${meta.color}24` : 'rgba(255,255,255,0.04)',
+                      backgroundColor: active ? `${meta.color}20` : 'rgba(255,255,255,0.035)',
                     }}
-                    className="flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-extrabold transition"
+                    className="group/sheet flex min-w-0 flex-col gap-1 rounded-xl border px-3 py-2 text-left transition hover:border-white/25"
                   >
-                    <span style={{ color: meta.color }}>{meta.label.toUpperCase()}</span>
-                    <span className="font-display text-[11px] text-white bv-tabular">
-                      Lv.{ch.levelRating}
-                    </span>
-                    <span className="rounded bg-black/40 px-1 py-0.2 font-display text-[9px] text-white/70">
-                      {ch.keyCount}B
-                    </span>
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5">
+                        <span
+                          className="text-xs font-extrabold"
+                          style={{ color: meta.color }}
+                        >
+                          {meta.label}
+                        </span>
+                        <span className="font-display text-[11px] font-bold text-white bv-tabular">
+                          Lv.{ch.levelRating}
+                        </span>
+                        <span className="rounded bg-black/45 px-1.5 py-0.2 font-display text-[9px] font-bold text-white/75">
+                          {ch.keyCount}B
+                        </span>
+                      </div>
+                      <span className="font-display text-[10px] text-white/45 bv-tabular">
+                        {ch.noteCount} 노트
+                      </span>
+                    </div>
+                    <div
+                      title={ch.title}
+                      className={cn(
+                        'truncate text-xs font-semibold leading-snug',
+                        active ? 'text-white' : 'text-white/70 group-hover/sheet:text-white/90'
+                      )}
+                    >
+                      {ch.title}
+                    </div>
                   </motion.button>
                 );
               })}
@@ -2723,6 +2755,9 @@ export function PlayPage({
                             </span>
                           </div>
                           <div className="mt-0.5 truncate text-xs text-white/65">
+                            {resolveSongMainTitle(ch) !== ch.title && (
+                              <span className="text-white/80">{resolveSongMainTitle(ch)} · </span>
+                            )}
                             {ch.song?.artist || 'Unknown'} · {ch.creatorName} · {ch.noteCount} 노트 ·{' '}
                             {ch.bpm} BPM
                           </div>
@@ -2846,6 +2881,8 @@ export function PlayPage({
                     <div className="relative z-10 aspect-video w-24 shrink-0 overflow-hidden rounded-xl shadow-md sm:w-32">
                       <ChartArtwork
                         chart={rep}
+                        fallbackCharts={group.charts}
+                        alt={group.title}
                         className="h-full w-full"
                         imgClassName="transition duration-300 group-hover:scale-105"
                       />
@@ -2902,6 +2939,24 @@ export function PlayPage({
                               className="h-3 w-3 fill-amber-300/55 text-amber-300/55"
                             />
                           ))}
+                        </span>
+                        <span className="inline-flex items-center gap-1">
+                          {Array.from(new Set(group.charts.map((c) => c.difficulty))).map((d) => {
+                            const meta = DIFFICULTY_META[d];
+                            return (
+                              <span
+                                key={d}
+                                style={{
+                                  color: meta.color,
+                                  borderColor: `${meta.color}45`,
+                                  backgroundColor: 'rgba(8, 12, 22, 0.55)',
+                                }}
+                                className="rounded border px-1.5 py-0.2 text-[10px] font-bold"
+                              >
+                                {meta.label}
+                              </span>
+                            );
+                          })}
                         </span>
                         <span className="inline-flex items-center gap-1 font-display">
                           <Clock className="h-3 w-3" />
