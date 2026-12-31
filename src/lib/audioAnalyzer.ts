@@ -1,8 +1,10 @@
 import type { AcousticBandOnset, AudioAnalysisSummary, AudioSection } from '../types/ai';
 import { clamp } from './utils';
 
+const MAX_DECODE_FILE_BYTES = 120 * 1024 * 1024; // Avoid OOM when decoding huge MP4 video files
+
 /**
- * Decodes an uploaded authorized audio file into an AudioBuffer and extracts
+ * Decodes an uploaded authorized audio/MP4 file into an AudioBuffer and extracts
  * real acoustic features: BPM (via onset autocorrelation), beat grid,
  * kick/snare/hihat/melody onset candidates, dynamic sections, and energy curve.
  */
@@ -10,6 +12,9 @@ export async function analyzeAudioFile(
   file: File,
   onProgress?: (pct: number, label: string) => void
 ): Promise<{ buffer: AudioBuffer; summary: AudioAnalysisSummary }> {
+  if (file.size > MAX_DECODE_FILE_BYTES) {
+    throw new Error('파일 크기가 120MB를 초과해 파형 분석을 건너뜁니다. 네이티브 재생 모드로 진행합니다.');
+  }
   onProgress?.(10, '오디오 파일을 읽는 중...');
   const arrayBuffer = await file.arrayBuffer();
 
@@ -17,7 +22,7 @@ export async function analyzeAudioFile(
   const ctx = new AudioCtx();
   try {
     onProgress?.(25, '오디오 신호를 디코딩하는 중...');
-    const buffer = await ctx.decodeAudioData(arrayBuffer.slice(0));
+    const buffer = await ctx.decodeAudioData(arrayBuffer);
     onProgress?.(45, '에너지 및 주파수 대역을 분석하는 중...');
     const summary = extractFeaturesFromBuffer(buffer, file.name, (p, lbl) => onProgress?.(p, lbl));
     onProgress?.(100, '분석 완료');

@@ -12,7 +12,9 @@ import {
   Eraser,
   Eye,
   EyeOff,
+  FileAudio,
   FileJson,
+  Film,
   FlipHorizontal2,
   FolderOpen,
   Grid,
@@ -53,6 +55,11 @@ import { BeatverseAudioEngine, sharedAudioEngine, unlockGlobalMobileAudio } from
 import { useDeviceMode } from '../lib/device';
 import { validateAndRepairChart } from '../lib/chartValidator';
 import { deleteDraftChart, loadDraftCharts, saveDraftChart } from '../lib/localStore';
+import {
+  LOCAL_MEDIA_ACCEPT,
+  probeLocalMediaElement,
+  type LocalMediaAsset,
+} from '../lib/localMedia';
 import { SPRING_CHEWY, SPRING_SNAPPY } from '../lib/motion';
 import {
   buildPlaytestChartFromPosition,
@@ -70,7 +77,7 @@ import {
   stripAudioExtension,
 } from '../lib/songTitle';
 import { fetchChartVersions, publishChartToSupabase } from '../services/repository';
-import { cn, formatTimeMs, generateCoverDataUrl, uid } from '../lib/utils';
+import { cn, formatTime, formatTimeMs, generateCoverDataUrl, uid } from '../lib/utils';
 import type { ChartVersionItem } from '../types/database';
 import type { Chart, ChartNote, DifficultyKey, Visibility } from '../types/game';
 import { YouTubeBackground, type YouTubePlayerHandle } from '../components/game/YouTubeBackground';
@@ -138,7 +145,11 @@ export function StudioPage({
   initialChart?: Chart | null;
   aiTabNonce?: number;
   onConsumeInitialChart?: () => void;
-  onTestPlay: (chart: Chart, audioBuffer?: AudioBuffer | null) => void;
+  onTestPlay: (
+    chart: Chart,
+    audioBuffer?: AudioBuffer | null,
+    localMedia?: LocalMediaAsset | null
+  ) => void;
   onOpenSongDetail?: (chart: Chart) => void;
   onCatalogChanged?: () => void;
   onPublished: (chart: Chart) => void;
@@ -166,6 +177,9 @@ export function StudioPage({
   );
   const [drafts, setDrafts] = useState<Chart[]>(() => loadDraftCharts());
   const [customBuffer, setCustomBuffer] = useState<AudioBuffer | null>(null);
+  const [customMedia, setCustomMedia] = useState<LocalMediaAsset | null>(null);
+  const [importingAudio, setImportingAudio] = useState(false);
+  const [localVideoVisible, setLocalVideoVisible] = useState(true);
   const tapTimesRef = useRef<number[]>([]);
 
   // Undo / Redo history for notes
@@ -205,9 +219,15 @@ export function StudioPage({
   const [tagsInput, setTagsInput] = useState((chart.tags ?? []).join(', '));
   const [autoSaveStatus, setAutoSaveStatus] = useState<string>('');
 
-  // Refs for jitter-free 60fps playback, YouTube sync & live recording
+  // Refs for jitter-free 60fps playback, YouTube sync, local MP4 sync & live recording
   const audioEngineRef = useRef<BeatverseAudioEngine | null>(null);
   const ytPlayerRef = useRef<YouTubePlayerHandle | null>(null);
+  const localMediaElRef = useRef<HTMLVideoElement | null>(null);
+  const ownedObjectUrlRef = useRef<string | null>(null);
+  const customBufferRef = useRef<AudioBuffer | null>(null);
+  customBufferRef.current = customBuffer;
+  const customMediaRef = useRef<LocalMediaAsset | null>(null);
+  customMediaRef.current = customMedia;
   const previewRafRef = useRef<number | null>(null);
   const playheadMsRef = useRef<number>(0);
   playheadMsRef.current = playheadMs;
@@ -227,19 +247,37 @@ export function StudioPage({
   const activeRecordHoldsRef = useRef<Map<number, number>>(new Map());
   const recordUndoCapturedRef = useRef<boolean>(false);
 
-  const loadChartIntoEditor = useCallback((nextChart: Chart, audioBuf: AudioBuffer | null = null) => {
-    setChart(structuredClone(nextChart));
-    setCustomBuffer(audioBuf);
-    setTagsInput((nextChart.tags ?? []).join(', '));
-    setUndoStack([]);
-    setRedoStack([]);
-    setSelectedIds([]);
-    setPlayheadMs(0);
-    setGridOffsetMs(0);
-    setRecordMode(false);
-    setHasTestPlayed(false);
-    setTab('editor');
+  const revokeOwnedObjectUrl = useCallback((keepUrl?: string | null) => {
+    if (ownedObjectUrlRef.current && ownedObjectUrlRef.current !== keepUrl) {
+      URL.revokeObjectURL(ownedObjectUrlRef.current);
+      ownedObjectUrlRef.current = null;
+    }
   }, []);
+
+  const loadChartIntoEditor = useCallback(
+    (
+      nextChart: Chart,
+      audioBuf: AudioBuffer | null = null,
+      localMedia: LocalMediaAsset | null = null
+    ) => {
+      revokeOwnedObjectUrl(localMedia?.objectUrl);
+      setChart(structuredClone(nextChart));
+      setCustomBuffer(audioBuf);
+      customBufferRef.current = audioBuf;
+      setCustomMedia(localMedia);
+      customMediaRef.current = localMedia;
+      setTagsInput((nextChart.tags ?? []).join(', '));
+      setUndoStack([]);
+      setRedoStack([]);
+      setSelectedIds([]);
+      setPlayheadMs(0);
+      setGridOffsetMs(0);
+      setRecordMode(false);
+      setHasTestPlayed(false);
+      setTab('editor');
+    },
+    [revokeOwnedObjectUrl]
+  );
 
   useEffect(() => {
     if (initialChart) {
@@ -512,6 +550,11 @@ export function StudioPage({
     } catch {
       // ignore
     }
+    try {
+      localMediaElRef.current?.pause();
+    } catch {
+      // ignore
+    }
     if (previewRafRef.current !== null) {
       cancelAnimationFrame(previewRafRef.current);
       previewRafRef.current = null;
@@ -535,26 +578,60 @@ export function StudioPage({
       eng.ensureContext();
       setPreviewPlaying(true);
 
-      const useAudioBuf = Boolean(customBuffer);
-      const useYoutube = !useAudioBuf && Boolean(curChart.youtubeId && ytPlayerRef.current?.isReady());
-      const useSynth = !useAudioBuf && !useYoutube && Boolean(curChart.song?.synthSpec);
+      const activeBuf = customBufferRef.current;
+      const activeMedia = customMediaRef.current;
+      const mediaEl = localMediaElRef.current;
 
-      if (useAudioBuf && customBuffer) {
-        eng.startAudioBuffer(customBuffer, curChart.startTimeSec + anchorMs / 1000, rate);
+      const useAudioBuf = Boolean(activeBuf);
+      const useLocalMediaAudio = !useAudioBuf && Boolean(activeMedia && mediaEl);
+      const useLocalVideoVisual = useAudioBuf && Boolean(activeMedia?.hasVideo && mediaEl);
+      const useYoutube =
+        !useAudioBuf &&
+        !useLocalMediaAudio &&
+        Boolean(curChart.youtubeId && ytPlayerRef.current?.isReady());
+      const useSynth =
+        !useAudioBuf && !useLocalMediaAudio && !useYoutube && Boolean(curChart.song?.synthSpec);
+
+      const targetSec = Math.max(0, curChart.startTimeSec + anchorMs / 1000);
+
+      if (useAudioBuf && activeBuf) {
+        const clampedSec = Math.min(targetSec, Math.max(0, activeBuf.duration - 0.05));
+        eng.startAudioBuffer(activeBuf, clampedSec, rate);
+        if (useLocalVideoVisual && mediaEl) {
+          try {
+            mediaEl.muted = true;
+            mediaEl.playbackRate = Math.max(0.25, Math.min(2, rate));
+            mediaEl.currentTime = clampedSec;
+            mediaEl.play().catch(() => {});
+          } catch {
+            // ignore video visual sync failure
+          }
+        }
+      } else if (useLocalMediaAudio && mediaEl) {
+        try {
+          mediaEl.muted = settings.musicVolume === 0;
+          mediaEl.volume = Math.max(0, Math.min(1, settings.musicVolume));
+          mediaEl.playbackRate = Math.max(0.25, Math.min(2, rate));
+          const maxSec =
+            Number.isFinite(mediaEl.duration) && mediaEl.duration > 0
+              ? Math.max(0, mediaEl.duration - 0.05)
+              : targetSec;
+          mediaEl.currentTime = Math.min(targetSec, maxSec);
+          mediaEl.play().catch(() => {});
+        } catch {
+          // ignore native play error
+        }
       } else if (useYoutube && ytPlayerRef.current) {
         ytPlayerRef.current.setPlaybackRate(rate);
         if (settings.musicVolume === 0) {
           ytPlayerRef.current.setMuted(true);
-          ytPlayerRef.current.seekTo(curChart.startTimeSec + anchorMs / 1000);
+          ytPlayerRef.current.seekTo(targetSec);
           ytPlayerRef.current.play();
         } else {
-          ytPlayerRef.current.unmuteAndPlay(
-            curChart.startTimeSec + anchorMs / 1000,
-            settings.musicVolume * 100
-          );
+          ytPlayerRef.current.unmuteAndPlay(targetSec, settings.musicVolume * 100);
         }
       } else if (useSynth && curChart.song?.synthSpec) {
-        eng.startSynth(curChart.song.synthSpec, curChart.startTimeSec + anchorMs / 1000, rate);
+        eng.startSynth(curChart.song.synthSpec, targetSec, rate);
       }
 
       let lastPerf = performance.now();
@@ -579,6 +656,26 @@ export function StudioPage({
         let nowMs: number;
         if (useAudioBuf || useSynth) {
           nowMs = Math.max(0, (eng.getCurrentTimeSec() - latestChart.startTimeSec) * 1000);
+          if (useLocalVideoVisual && mediaEl && !mediaEl.paused) {
+            const expectedSec = latestChart.startTimeSec + nowMs / 1000;
+            if (Math.abs(mediaEl.currentTime - expectedSec) > 0.16) {
+              try {
+                mediaEl.currentTime = Math.max(0, expectedSec);
+              } catch {
+                // ignore
+              }
+            }
+          }
+        } else if (useLocalMediaAudio && mediaEl) {
+          if (!mediaEl.paused && !mediaEl.ended && mediaEl.readyState >= 2) {
+            nowMs = Math.max(0, (mediaEl.currentTime - latestChart.startTimeSec) * 1000);
+            smoothMs = nowMs;
+          } else if (mediaEl.ended) {
+            nowMs = latestDurMs;
+          } else {
+            smoothMs += dtMs * activeRate;
+            nowMs = smoothMs;
+          }
         } else if (useYoutube && ytPlayerRef.current?.isReady()) {
           const ytState = ytPlayerRef.current.getPlayerState();
           if (ytState === 1) {
@@ -633,7 +730,7 @@ export function StudioPage({
 
       previewRafRef.current = requestAnimationFrame(loop);
     },
-    [customBuffer, settings.musicVolume, settings.sfxVolume, stopPreview]
+    [settings.musicVolume, settings.sfxVolume, stopPreview]
   );
 
   const togglePreview = useCallback(() => {
@@ -649,14 +746,14 @@ export function StudioPage({
       setPlaybackRate(nextRate);
       playbackRateRef.current = nextRate;
       if (previewPlaying) {
-        if (chart.youtubeId && !customBuffer && ytPlayerRef.current?.isReady()) {
+        if (chart.youtubeId && !customBufferRef.current && !customMediaRef.current && ytPlayerRef.current?.isReady()) {
           ytPlayerRef.current.setPlaybackRate(nextRate);
         } else {
           startPlaybackFrom(playheadMsRef.current, nextRate);
         }
       }
     },
-    [chart.youtubeId, customBuffer, previewPlaying, startPlaybackFrom]
+    [chart.youtubeId, previewPlaying, startPlaybackFrom]
   );
 
   const handleSeek = useCallback(
@@ -665,19 +762,37 @@ export function StudioPage({
       if (previewPlaying) stopPreview();
       setPlayheadMs(clamped);
       playheadMsRef.current = clamped;
+      const targetSec = chart.startTimeSec + clamped / 1000;
+      if (localMediaElRef.current && customMediaRef.current) {
+        try {
+          localMediaElRef.current.currentTime = Math.max(0, targetSec);
+        } catch {
+          // ignore
+        }
+      }
       if (chart.youtubeId && ytPlayerRef.current?.isReady()) {
-        ytPlayerRef.current.seekTo(chart.startTimeSec + clamped / 1000);
+        ytPlayerRef.current.seekTo(targetSec);
       }
     },
     [chart.startTimeSec, chart.youtubeId, durationMs, previewPlaying, stopPreview]
   );
 
+  // Live-sync music/SFX volume while editing
+  useEffect(() => {
+    audioEngineRef.current?.setVolumes(settings.musicVolume, settings.sfxVolume);
+    if (localMediaElRef.current && !customBufferRef.current) {
+      localMediaElRef.current.muted = settings.musicVolume === 0;
+      localMediaElRef.current.volume = Math.max(0, Math.min(1, settings.musicVolume));
+    }
+  }, [settings.musicVolume, settings.sfxVolume]);
+
   useEffect(() => {
     return () => {
       stopPreview();
       audioEngineRef.current?.dispose();
+      revokeOwnedObjectUrl();
     };
-  }, [stopPreview]);
+  }, [revokeOwnedObjectUrl, stopPreview]);
 
   // Debounced automatic draft protection (skip overwriting local draft slots for published UUID charts unless user clicks Save)
   useEffect(() => {
@@ -724,9 +839,9 @@ export function StudioPage({
         }
       }
       setHasTestPlayed(true);
-      onTestPlay(testChart, customBuffer);
+      onTestPlay(testChart, customBufferRef.current, customMediaRef.current);
     },
-    [chart, customBuffer, onTestPlay, playheadMs, pushToast, stopPreview]
+    [chart, onTestPlay, playheadMs, pushToast, stopPreview]
   );
 
   // Live Record Mode keydown / keyup listener (Rhythm Plus V2 real-time key tapping!)
@@ -966,25 +1081,65 @@ export function StudioPage({
     }
   };
 
+  const handleClearLocalMedia = useCallback(() => {
+    stopPreview();
+    setCustomBuffer(null);
+    customBufferRef.current = null;
+    setCustomMedia(null);
+    customMediaRef.current = null;
+    revokeOwnedObjectUrl();
+    pushToast('info', '로컬 오디오/영상 연결을 해제했습니다');
+  }, [pushToast, revokeOwnedObjectUrl, stopPreview]);
+
   const handleAudioImport = async (file: File | null) => {
     if (!file) return;
+    stopPreview();
+    unlockGlobalMobileAudio();
+
     const fileBaseName = stripAudioExtension(file.name);
+    const objectUrl = URL.createObjectURL(file);
+    revokeOwnedObjectUrl(objectUrl);
+    ownedObjectUrlRef.current = objectUrl;
+    setImportingAudio(true);
+    setPlayheadMs(0);
+    playheadMsRef.current = 0;
+
     try {
-      const { buffer, summary } = await analyzeAudioFile(file);
-      setCustomBuffer(buffer);
+      // 1. Immediately probe native <video> metadata (works for ALL MP3/WAV/OGG/M4A/FLAC/MP4/WebM)
+      const probed = await probeLocalMediaElement(objectUrl, file.name, file.type);
+      const initialMedia: LocalMediaAsset = {
+        objectUrl,
+        fileName: file.name,
+        mimeType: file.type,
+        hasVideo: probed.hasVideo,
+        durationSec: probed.durationSec,
+      };
+      setCustomMedia(initialMedia);
+      customMediaRef.current = initialMedia;
+
       setChart((prev) => {
         const linkedToExistingSong = UUID_RE.test(prev.songId);
-        const keepYoutubeSongTitle = Boolean(prev.youtubeId && !isPlaceholderSongTitle(prev.song?.title));
+        const keepYoutubeSongTitle = Boolean(
+          prev.youtubeId && !isPlaceholderSongTitle(prev.song?.title)
+        );
         const nextSongTitle = linkedToExistingSong
           ? prev.song?.title || fileBaseName
           : keepYoutubeSongTitle
             ? prev.song!.title
             : fileBaseName;
+        const resolvedDur =
+          probed.durationSec >= 5
+            ? Math.round(probed.durationSec)
+            : Math.max(5, prev.endTimeSec - prev.startTimeSec);
+        const nextStart =
+          probed.durationSec >= 5 && prev.startTimeSec >= probed.durationSec - 2
+            ? 0
+            : prev.startTimeSec;
         return {
           ...prev,
           title: isPlaceholderSongTitle(prev.title) ? fileBaseName : prev.title,
-          bpm: summary.estimatedBpm,
-          endTimeSec: Math.max(prev.startTimeSec + 5, Math.round(summary.durationSec)),
+          startTimeSec: nextStart,
+          endTimeSec: Math.max(nextStart + 5, resolvedDur),
           song: {
             ...(prev.song ?? {
               id: prev.songId,
@@ -993,24 +1148,72 @@ export function StudioPage({
               coverUrl: prev.thumbnailUrl,
               youtubeUrl: prev.youtubeUrl,
               youtubeId: prev.youtubeId,
-              durationSec: Math.max(10, Math.round(summary.durationSec)),
-              bpm: summary.estimatedBpm,
+              durationSec: Math.max(10, resolvedDur),
+              bpm: prev.bpm,
               tags: prev.tags,
               createdAt: prev.createdAt,
             }),
             title: nextSongTitle,
-            durationSec: Math.max(10, Math.round(summary.durationSec)),
-            bpm: summary.estimatedBpm,
+            durationSec: Math.max(10, resolvedDur),
           },
         };
       });
-      pushToast(
-        'success',
-        '오디오 불러오기 및 BPM 자동 추정 완료',
-        `${fileBaseName} · 추정 BPM: ${summary.estimatedBpm} · 길이: ${Math.round(summary.durationSec)}초`
-      );
-    } catch (err) {
-      pushToast('error', '오디오 분석 실패', err instanceof Error ? err.message : undefined);
+
+      // 2. Decode into Web Audio AudioBuffer for waveform visualization & BPM auto-estimation
+      //    (if decodeAudioData fails on an exotic MP4 codec or huge file, native <video> playback still works!)
+      try {
+        const { buffer, summary } = await analyzeAudioFile(file);
+        if (ownedObjectUrlRef.current !== objectUrl) return;
+        setCustomBuffer(buffer);
+        customBufferRef.current = buffer;
+        const exactDur = Math.max(5, Math.round(summary.durationSec));
+        const refinedMedia: LocalMediaAsset = {
+          ...initialMedia,
+          durationSec: summary.durationSec || initialMedia.durationSec,
+        };
+        setCustomMedia(refinedMedia);
+        customMediaRef.current = refinedMedia;
+        setChart((prev) => {
+          const nextStart = prev.startTimeSec >= exactDur - 2 ? 0 : prev.startTimeSec;
+          return {
+            ...prev,
+            bpm: summary.estimatedBpm,
+            startTimeSec: nextStart,
+            endTimeSec: Math.max(nextStart + 5, exactDur),
+            song: prev.song
+              ? {
+                  ...prev.song,
+                  durationSec: exactDur,
+                  bpm: summary.estimatedBpm,
+                }
+              : prev.song,
+          };
+        });
+        pushToast(
+          'success',
+          probed.hasVideo ? '로컬 MP4 영상 · 음원 적용 완료' : '로컬 오디오 적용 완료',
+          `${fileBaseName} · 추정 BPM: ${summary.estimatedBpm} · 길이: ${formatTime(summary.durationSec)}`
+        );
+      } catch {
+        if (ownedObjectUrlRef.current !== objectUrl) return;
+        setCustomBuffer(null);
+        customBufferRef.current = null;
+        if (probed.durationSec > 0) {
+          pushToast(
+            'success',
+            probed.hasVideo ? '로컬 MP4 영상 · 음원 적용 완료' : '로컬 오디오 적용 완료',
+            `${fileBaseName} · ${formatTime(probed.durationSec)} (네이티브 재생 모드)`
+          );
+        } else {
+          pushToast(
+            'warning',
+            '로컬 파일이 연결되었으나 메타데이터를 읽지 못했습니다',
+            '브라우저가 지원하는 MP3, WAV, OGG, M4A, MP4(H.264/AAC) 파일인지 확인해 주세요.'
+          );
+        }
+      }
+    } finally {
+      setImportingAudio(false);
     }
   };
 
@@ -1579,7 +1782,7 @@ export function StudioPage({
         <AiGeneratorPanel
           onApplyToEditor={(payload) => {
             const nextChart = buildChartFromAiPayload(payload);
-            loadChartIntoEditor(nextChart, payload.audioBuffer ?? null);
+            loadChartIntoEditor(nextChart, payload.audioBuffer ?? null, payload.localMedia ?? null);
             pushToast(
               'success',
               isLinkedNewDifficultyDraft(nextChart)
@@ -1603,7 +1806,7 @@ export function StudioPage({
             const tempChart = buildChartFromAiPayload(payload);
             setHasTestPlayed(true);
             stopPreview();
-            onTestPlay(tempChart, payload.audioBuffer);
+            onTestPlay(tempChart, payload.audioBuffer, payload.localMedia ?? null);
           }}
         />
       )}
@@ -1884,15 +2087,100 @@ export function StudioPage({
                 )}
               </div>
 
-              <label className="block space-y-1 text-xs">
-                <span className="text-white/60">로컬 오디오 (파형 표시 · BPM 추정)</span>
+              {/* Local Audio / MP4 Video Loader & Live Synced Video Monitor */}
+              <div className="space-y-2 rounded-2xl border border-white/[0.08] bg-black/35 p-3 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="flex items-center gap-1.5 font-bold text-white/85">
+                    {customMedia?.hasVideo ? (
+                      <Film className="h-3.5 w-3.5 text-[#38BDF8]" />
+                    ) : (
+                      <FileAudio className="h-3.5 w-3.5 text-[#2DD4BF]" />
+                    )}
+                    로컬 오디오 · MP4 영상
+                  </span>
+                  {customMedia && (
+                    <div className="flex items-center gap-1.5">
+                      <span className="inline-flex items-center gap-1 text-[10px] font-bold text-[#34D399]">
+                        <CheckCircle2 className="h-3 w-3" /> 적용됨
+                      </span>
+                      {customMedia.hasVideo && (
+                        <button
+                          type="button"
+                          onClick={() => setLocalVideoVisible((v) => !v)}
+                          title={localVideoVisible ? '영상 화면 가리기 (소리는 유지)' : '영상 화면 보기'}
+                          className="rounded p-0.5 text-white/50 hover:bg-white/10 hover:text-white"
+                        >
+                          {localVideoVisible ? (
+                            <Eye className="h-3.5 w-3.5" />
+                          ) : (
+                            <EyeOff className="h-3.5 w-3.5" />
+                          )}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={handleClearLocalMedia}
+                        className="rounded px-1.5 py-0.5 text-[10px] font-semibold text-white/55 hover:bg-white/10 hover:text-[#FB7185]"
+                      >
+                        해제
+                      </button>
+                    </div>
+                  )}
+                </div>
+
                 <input
                   type="file"
-                  accept="audio/*"
-                  onChange={(e) => handleAudioImport(e.target.files?.[0] ?? null)}
-                  className="w-full text-[11px] text-white/65 file:mr-2 file:rounded-lg file:border-0 file:bg-white/10 file:px-2.5 py-1 file:text-xs file:font-semibold file:text-white"
+                  accept={LOCAL_MEDIA_ACCEPT}
+                  disabled={importingAudio}
+                  onChange={(e) => {
+                    const picked = e.target.files?.[0] ?? null;
+                    e.currentTarget.value = '';
+                    void handleAudioImport(picked);
+                  }}
+                  className="w-full text-[11px] text-white/65 file:mr-2 file:cursor-pointer file:rounded-lg file:border-0 file:bg-white/10 file:px-2.5 py-1 file:text-xs file:font-semibold file:text-white hover:file:bg-white/18"
                 />
-              </label>
+
+                {importingAudio && (
+                  <div className="flex items-center gap-2 text-[11px] text-white/70">
+                    <Loader2 className="h-3.5 w-3.5 animate-spin text-[#2DD4BF]" />
+                    <span>오디오 · 영상 분석 및 적용 중...</span>
+                  </div>
+                )}
+
+                {customMedia && !importingAudio && (
+                  <div className="flex items-center justify-between gap-2 rounded-xl border border-white/[0.08] bg-black/40 px-2.5 py-1.5 text-[11px]">
+                    <span className="min-w-0 truncate font-semibold text-white">
+                      {customMedia.fileName}
+                    </span>
+                    <span className="shrink-0 font-display text-[10px] text-white/60 bv-tabular">
+                      {customMedia.hasVideo ? 'MP4 배경 · ' : ''}
+                      {customMedia.durationSec > 0 ? formatTime(customMedia.durationSec) : ''}
+                    </span>
+                  </div>
+                )}
+
+                {customMedia && (
+                  <div
+                    className={
+                      customMedia.hasVideo
+                        ? 'relative aspect-video w-full overflow-hidden rounded-xl border border-white/10 bg-black'
+                        : 'pointer-events-none h-0 w-0 overflow-hidden opacity-0'
+                    }
+                  >
+                    <video
+                      ref={localMediaElRef}
+                      src={customMedia.objectUrl}
+                      playsInline
+                      preload="auto"
+                      muted={Boolean(customBuffer)}
+                      className={cn(
+                        'h-full w-full object-cover transition-opacity duration-200',
+                        customMedia.hasVideo && !localVideoVisible ? 'opacity-0' : 'opacity-100'
+                      )}
+                    />
+                  </div>
+                )}
+              </div>
 
               {/* BPM & Beat Grid Offset */}
               <div className="space-y-2.5 rounded-2xl border border-white/[0.08] bg-black/30 p-3 text-xs">

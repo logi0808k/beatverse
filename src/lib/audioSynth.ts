@@ -217,17 +217,38 @@ export class BeatverseAudioEngine {
     const ctx = this.ensureContext();
     this.activeSpec = null;
     this.activeBuffer = buffer;
-    this.playbackRate = Math.max(0.5, Math.min(2, rate));
-    this.pausedOffsetSec = Math.max(0, Math.min(offsetSec, buffer.duration));
+    this.playbackRate = Math.max(0.25, Math.min(2, rate));
+    this.pausedOffsetSec = Math.max(0, Math.min(offsetSec, Math.max(0, buffer.duration - 0.01)));
     this.startCtxTime = ctx.currentTime;
     this.isPlaying = true;
 
-    const src = ctx.createBufferSource();
-    src.buffer = buffer;
-    src.playbackRate.value = this.playbackRate;
-    src.connect(this.musicGain!);
-    src.start(0, this.pausedOffsetSec);
-    this.bufferSource = src;
+    const launchSource = () => {
+      if (!this.isPlaying || this.activeBuffer !== buffer || !this.ctx || !this.musicGain) return;
+      this.startCtxTime = this.ctx.currentTime;
+      const src = this.ctx.createBufferSource();
+      src.buffer = buffer;
+      src.playbackRate.value = this.playbackRate;
+      src.connect(this.musicGain);
+      try {
+        src.start(0, this.pausedOffsetSec);
+        this.bufferSource = src;
+      } catch {
+        // ignore if already stopped or offset at end
+      }
+    };
+
+    if (ctx.state === 'suspended') {
+      ctx
+        .resume()
+        .then(() => {
+          if (this.isPlaying && this.activeBuffer === buffer && !this.bufferSource) {
+            launchSource();
+          }
+        })
+        .catch(() => {});
+    } else {
+      launchSource();
+    }
   }
 
   pause() {

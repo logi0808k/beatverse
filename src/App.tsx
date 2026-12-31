@@ -5,6 +5,7 @@ import { PreviewPlayerProvider } from './contexts/PreviewPlayerContext';
 import { useSettings } from './contexts/SettingsContext';
 import { useToast } from './contexts/ToastContext';
 import { sharedAudioEngine } from './lib/audioSynth';
+import type { LocalMediaAsset } from './lib/localMedia';
 import { SPRING_FLUID } from './lib/motion';
 import {
   appendPvpHistory,
@@ -213,6 +214,7 @@ export default function App() {
   // Solo & Mission gameplay state
   const [playingChart, setPlayingChart] = useState<Chart | null>(null);
   const [playingAudioBuffer, setPlayingAudioBuffer] = useState<AudioBuffer | null>(null);
+  const [playingLocalMedia, setPlayingLocalMedia] = useState<LocalMediaAsset | null>(null);
   const [playingTestMode, setPlayingTestMode] = useState<boolean>(false);
   const [activeMission, setActiveMission] = useState<ArcadeMissionDef | null>(null);
   const [playResult, setPlayResult] = useState<PlayResult | null>(null);
@@ -587,7 +589,7 @@ export default function App() {
       chart: Chart,
       customBuffer?: AudioBuffer | null,
       mission?: ArcadeMissionDef | null,
-      options?: { isTestPlay?: boolean }
+      options?: { isTestPlay?: boolean; localMedia?: LocalMediaAsset | null }
     ) => {
       let runnable = chart;
       if (chart.notes.length === 0) {
@@ -602,6 +604,7 @@ export default function App() {
       setPlayingTestMode(Boolean(options?.isTestPlay));
       setActiveMission(options?.isTestPlay ? null : (mission ?? null));
       setPlayingAudioBuffer(customBuffer ?? null);
+      setPlayingLocalMedia(options?.localMedia ?? null);
       setPlayingChart(runnable);
     },
     [pushToast]
@@ -971,7 +974,9 @@ export default function App() {
                   initialChart={studioInitialChart}
                   aiTabNonce={openStudioAiNonce}
                   onConsumeInitialChart={handleConsumeStudioInitialChart}
-                  onTestPlay={(c, buf) => handleStartPlay(c, buf, null, { isTestPlay: true })}
+                  onTestPlay={(c, buf, media) =>
+                    handleStartPlay(c, buf, null, { isTestPlay: true, localMedia: media })
+                  }
                   onOpenSongDetail={handleOpenSongDetail}
                   onCatalogChanged={() => void loadCatalog()}
                   onPublished={(published) => {
@@ -1030,6 +1035,7 @@ export default function App() {
           <GamePlayView
             chart={playingChart}
             customAudioBuffer={playingAudioBuffer}
+            localMedia={playingLocalMedia}
             isTestPlay={playingTestMode}
             missionBanner={
               activeMission
@@ -1045,6 +1051,7 @@ export default function App() {
             onExit={() => {
               setPlayingChart(null);
               setPlayingAudioBuffer(null);
+              setPlayingLocalMedia(null);
               setPlayingTestMode(false);
               setActiveMission(null);
             }}
@@ -1102,6 +1109,7 @@ export default function App() {
               setPlayResult(null);
               setPlayingChart(null);
               setPlayingAudioBuffer(null);
+              setPlayingLocalMedia(null);
               setPlayingTestMode(false);
               setActiveMission(null);
               if (!wasTestPlay) {

@@ -16,6 +16,7 @@ import {
   Youtube,
 } from 'lucide-react';
 import { DIFFICULTY_META, KEY_COUNT_OPTIONS } from '../../data/keyLayouts';
+import { LOCAL_MEDIA_ACCEPT, type LocalMediaAsset } from '../../lib/localMedia';
 import {
   extractYouTubeId,
   getYouTubeThumbnailUrl,
@@ -49,6 +50,7 @@ export interface AiGeneratedChartPayload {
   notes: ChartNote[];
   source: 'ai' | 'dsp';
   audioBuffer?: AudioBuffer | null;
+  localMedia?: LocalMediaAsset | null;
 }
 
 /**
@@ -379,6 +381,7 @@ export function AiGeneratorPanel({
     setDifficulty,
     audioFile,
     audioBuffer,
+    localMedia,
     rightsConfirmed,
     setRightsConfirmed,
     analyzing,
@@ -468,6 +471,7 @@ export function AiGeneratorPanel({
       notes: adjustedNotes,
       source: (result.provider === 'gemini' ? 'ai' : 'dsp') as 'ai' | 'dsp',
       audioBuffer: inputMode === 'audio' ? audioBuffer : null,
+      localMedia: inputMode === 'audio' ? localMedia : null,
     };
   };
 
@@ -507,6 +511,7 @@ export function AiGeneratorPanel({
       notes: result ? adjustedNotes : [],
       source: result ? (result.provider === 'gemini' ? 'ai' : 'dsp') : 'ai',
       audioBuffer: inputMode === 'audio' ? audioBuffer : null,
+      localMedia: inputMode === 'audio' ? localMedia : null,
     };
   };
 
@@ -722,22 +727,27 @@ export function AiGeneratorPanel({
           ) : (
             <>
               <div className="space-y-3">
-                <span className="block text-xs font-semibold text-white/80">오디오 파일</span>
+                <span className="block text-xs font-semibold text-white/80">오디오 / MP4 파일</span>
                 <label className="flex cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed border-white/18 bg-black/30 px-4 py-6 text-center transition hover:border-white/30 hover:bg-black/45">
                   <FileAudio className="mb-2 h-6 w-6 text-white/65" />
                   <span className="text-sm font-semibold text-white">
-                    {audioFile ? audioFile.name : '오디오 파일 선택 (MP3, WAV, OGG, FLAC)'}
+                    {audioFile ? audioFile.name : '오디오 / MP4 파일 선택 (MP3, WAV, OGG, FLAC, MP4)'}
                   </span>
                   {audioFile && (
                     <span className="mt-1 text-xs text-white/55">
                       {(audioFile.size / 1024 / 1024).toFixed(2)} MB
+                      {localMedia?.hasVideo ? ' · 영상 배경 포함' : ''}
                     </span>
                   )}
                   <input
                     type="file"
-                    accept="audio/*"
+                    accept={LOCAL_MEDIA_ACCEPT}
                     className="hidden"
-                    onChange={(e) => handleFilePick(e.target.files?.[0] ?? null)}
+                    onChange={(e) => {
+                      const f = e.target.files?.[0] ?? null;
+                      e.currentTarget.value = '';
+                      void handleFilePick(f);
+                    }}
                   />
                 </label>
 

@@ -10,6 +10,7 @@ import {
 import { DIFFICULTY_META } from '../data/keyLayouts';
 import { analyzeAudioFile } from '../lib/audioAnalyzer';
 import { generateChartFromAnalysis } from '../lib/chartGenerator';
+import { probeLocalMediaElement, type LocalMediaAsset } from '../lib/localMedia';
 import { stripAudioExtension } from '../lib/songTitle';
 import { extractYouTubeId, fetchYouTubeMetadata, getYouTubeThumbnailUrl } from '../lib/youtube';
 import { fetchBackendHealth, requestGeminiChartGeneration } from '../services/apiClient';
@@ -110,6 +111,7 @@ interface AiGenerationContextValue {
 
   audioFile: File | null;
   audioBuffer: AudioBuffer | null;
+  localMedia: LocalMediaAsset | null;
   rightsConfirmed: boolean;
   setRightsConfirmed: (v: boolean) => void;
   analyzing: boolean;
@@ -165,6 +167,8 @@ export function AiGenerationProvider({ children }: { children: ReactNode }) {
 
   const [audioFile, setAudioFile] = useState<File | null>(null);
   const [audioBuffer, setAudioBuffer] = useState<AudioBuffer | null>(null);
+  const [localMedia, setLocalMedia] = useState<LocalMediaAsset | null>(null);
+  const localMediaUrlRef = useRef<string | null>(null);
   const [rightsConfirmed, setRightsConfirmed] = useState(false);
   const [analyzing, setAnalyzing] = useState(false);
   const [analyzeProgress, setAnalyzeProgress] = useState(0);
@@ -205,6 +209,10 @@ export function AiGenerationProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     return () => {
       stopProgressTimer();
+      if (localMediaUrlRef.current) {
+        URL.revokeObjectURL(localMediaUrlRef.current);
+        localMediaUrlRef.current = null;
+      }
     };
   }, [stopProgressTimer]);
 
@@ -381,10 +389,19 @@ export function AiGenerationProvider({ children }: { children: ReactNode }) {
       setAnalysis(null);
       setAudioBuffer(null);
       setAudioFile(file);
+      if (localMediaUrlRef.current) {
+        URL.revokeObjectURL(localMediaUrlRef.current);
+        localMediaUrlRef.current = null;
+      }
+      setLocalMedia(null);
       if (!file) {
         setAnalyzing(false);
         return;
       }
+
+      const objectUrl = URL.createObjectURL(file);
+      localMediaUrlRef.current = objectUrl;
+      const probePromise = probeLocalMediaElement(objectUrl, file.name, file.type);
 
       const fileBaseName = stripAudioExtension(file.name);
       const prevMediaTitle = sourceMediaTitleRef.current;
@@ -398,25 +415,46 @@ export function AiGenerationProvider({ children }: { children: ReactNode }) {
       setAnalyzeProgress(5);
       setAnalyzeProgressLabel('분석 준비 중...');
       try {
-        const { buffer, summary } = await analyzeAudioFile(file, (p, lbl) => {
-          if (analyzeIdRef.current !== reqId) return;
-          setAnalyzeProgress(p);
-          setAnalyzeProgressLabel(lbl);
-        });
+        const [probed, { buffer, summary }] = await Promise.all([
+          probePromise,
+          analyzeAudioFile(file, (p, lbl) => {
+            if (analyzeIdRef.current !== reqId) return;
+            setAnalyzeProgress(p);
+            setAnalyzeProgressLabel(lbl);
+          }),
+        ]);
         if (analyzeIdRef.current !== reqId) return;
         setAudioBuffer(buffer);
+        setLocalMedia({
+          objectUrl,
+          fileName: file.name,
+          mimeType: file.type,
+          hasVideo: probed.hasVideo,
+          durationSec: summary.durationSec || probed.durationSec,
+        });
         setAnalysis(summary);
         pushToast(
           'success',
-          '오디오 신호 분석 완료',
+          probed.hasVideo ? 'MP4 영상 및 오디오 신호 분석 완료' : '오디오 신호 분석 완료',
           `추정 BPM ${summary.estimatedBpm} · 비트 ${summary.beatTimesMs.length}개 · 온셋 ${summary.onsets.length}개`
         );
       } catch (err) {
         if (analyzeIdRef.current !== reqId) return;
+        const probed = await probePromise;
+        if (analyzeIdRef.current !== reqId) return;
+        if (probed.durationSec > 0) {
+          setLocalMedia({
+            objectUrl,
+            fileName: file.name,
+            mimeType: file.type,
+            hasVideo: probed.hasVideo,
+            durationSec: probed.durationSec,
+          });
+        }
         setGenError(
           err instanceof Error
             ? `오디오 디코딩 실패: ${err.message}`
-            : '지원되는 오디오 형식(MP3, WAV, OGG, M4A, FLAC)인지 확인해 주세요.'
+            : '지원되는 오디오/MP4 형식(MP3, WAV, OGG, M4A, FLAC, MP4)인지 확인해 주세요.'
         );
       } finally {
         if (analyzeIdRef.current === reqId) {
@@ -705,6 +743,7 @@ export function AiGenerationProvider({ children }: { children: ReactNode }) {
         setDifficulty,
         audioFile,
         audioBuffer,
+        localMedia,
         rightsConfirmed,
         setRightsConfirmed,
         analyzing,

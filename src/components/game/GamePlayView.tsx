@@ -58,6 +58,7 @@ import {
 } from '../../engine/scoring';
 import type { HudSnapshot } from '../../engine/types';
 import { formatNumber, formatTime } from '../../lib/utils';
+import type { LocalMediaAsset } from '../../lib/localMedia';
 import { extractYouTubeId } from '../../lib/youtube';
 import { isOfficialChart, type Chart, type GaugeMode, type LaneEffector } from '../../types/game';
 import type {
@@ -69,6 +70,7 @@ import type {
 import { Button } from '../ui/Button';
 import { PvpVsIntroOverlay } from '../pvp/PvpVsIntroOverlay';
 import { AutoCalibrationModal } from './AutoCalibrationModal';
+import { LocalVideoBackground, type LocalVideoPlayerHandle } from './LocalVideoBackground';
 import { YouTubeBackground, type YouTubePlayerHandle } from './YouTubeBackground';
 
 const YT_STATE_LABELS: Record<number, string> = {
@@ -111,6 +113,7 @@ export interface ActiveMissionBanner {
 export function GamePlayView({
   chart,
   customAudioBuffer,
+  localMedia,
   pvpConfig,
   missionBanner,
   isTestPlay = false,
@@ -120,6 +123,7 @@ export function GamePlayView({
 }: {
   chart: Chart;
   customAudioBuffer?: AudioBuffer | null;
+  localMedia?: LocalMediaAsset | null;
   pvpConfig?: GamePvpConfig | null;
   missionBanner?: ActiveMissionBanner | null;
   isTestPlay?: boolean;
@@ -136,6 +140,7 @@ export function GamePlayView({
   const previewEngineRef = useRef<RhythmEngine | null>(null);
   const audioRef = useRef<BeatverseAudioEngine | null>(null);
   const ytRef = useRef<YouTubePlayerHandle | null>(null);
+  const localVideoRef = useRef<LocalVideoPlayerHandle | null>(null);
   const countdownTimerRef = useRef<number | null>(null);
   const ytBufferTimerRef = useRef<number | null>(null);
   const audioWatchdogTimerRef = useRef<number | null>(null);
@@ -189,19 +194,29 @@ export function GamePlayView({
     (chart.youtubeUrl ? extractYouTubeId(chart.youtubeUrl) : null) ||
     (chart.song?.youtubeUrl ? extractYouTubeId(chart.song.youtubeUrl) : null) ||
     undefined;
-  const hasYouTube = Boolean(resolvedYoutubeId);
+  const hasLocalMedia = Boolean(localMedia?.objectUrl);
+  const hasLocalVideo = Boolean(localMedia?.objectUrl && localMedia.hasVideo);
   const hasBuffer = Boolean(customAudioBuffer);
-  const hasSynth = Boolean(chart.song?.synthSpec && !hasBuffer && !hasYouTube);
+  const useLocalMediaAudio = hasLocalMedia && !hasBuffer;
+  const muteLocalVideoForVisualOnly = hasLocalVideo && hasBuffer;
+  const hasYouTube = Boolean(resolvedYoutubeId) && !hasLocalVideo && !useLocalMediaAudio;
+  const hasSynth = Boolean(chart.song?.synthSpec && !hasBuffer && !hasLocalMedia && !hasYouTube);
   const muteYouTubeForVisualOnly = hasBuffer && hasYouTube;
   const activeSourceLabel = hasBuffer
-    ? hasYouTube
-      ? 'Web Audio + YouTube MV(음소거 배경)'
-      : 'Web Audio (AudioBuffer)'
-    : hasSynth
-      ? 'Web Audio (Synth)'
+    ? hasLocalVideo
+      ? 'Web Audio + 로컬 MP4 영상 배경'
       : hasYouTube
-        ? 'YouTube IFrame API'
-        : 'Monotonic Timer';
+        ? 'Web Audio + YouTube MV(음소거 배경)'
+        : 'Web Audio (AudioBuffer)'
+    : useLocalMediaAudio
+      ? hasLocalVideo
+        ? '로컬 MP4 영상 · 네이티브 오디오'
+        : '로컬 오디오 (네이티브 재생)'
+      : hasSynth
+        ? 'Web Audio (Synth)'
+        : hasYouTube
+          ? 'YouTube IFrame API'
+          : 'Monotonic Timer';
 
   const [ytReady, setYtReady] = useState(!hasYouTube);
   const [ytState, setYtState] = useState(-1);
@@ -411,7 +426,16 @@ export function GamePlayView({
   // Always read latest chart-relative elapsed ms (playbackRate-aware)
   const getActiveTimeMs = useCallback(() => {
     if ((hasSynth || hasBuffer) && audioRef.current) {
-      return Math.max(0, (audioRef.current.getCurrentTimeSec() - chart.startTimeSec) * 1000);
+      const nowMs = Math.max(0, (audioRef.current.getCurrentTimeSec() - chart.startTimeSec) * 1000);
+      // Keep muted MP4 background video tightly locked to sample-accurate Web Audio timeline
+      if (muteLocalVideoForVisualOnly && localVideoRef.current?.isPlaying()) {
+        const expectedSec = chart.startTimeSec + nowMs / 1000;
+        const vidSec = localVideoRef.current.getCurrentTime();
+        if (Math.abs(vidSec - expectedSec) > 0.16) {
+          localVideoRef.current.seekTo(expectedSec);
+        }
+      }
+      return nowMs;
     }
 
     const rate = pvpConfig ? 1.0 : playbackRateRef.current;
@@ -420,8 +444,26 @@ export function GamePlayView({
       ? mc.anchorTrackMs + (performance.now() - mc.anchorPerfMs) * rate
       : mc.anchorTrackMs;
 
-    // Smooth PLL drift correction against YouTube IFrame Player clock
-    if (hasYouTube && ytRef.current?.isReady() && mc.running && !bufferingRef.current) {
+    // Smooth PLL drift correction against native local <video>/<audio> element
+    if (useLocalMediaAudio && localVideoRef.current && mc.running && !bufferingRef.current) {
+      if (localVideoRef.current.isPlaying()) {
+        const mediaTrackMs = Math.max(
+          0,
+          (localVideoRef.current.getCurrentTime() - chart.startTimeSec) * 1000
+        );
+        const drift = mediaTrackMs - est;
+        mc.lastYtTrackMs = mediaTrackMs;
+        mc.lastDriftMs = drift;
+
+        if (Math.abs(drift) > 55) {
+          mc.anchorTrackMs = mediaTrackMs;
+          mc.anchorPerfMs = performance.now();
+          est = mediaTrackMs;
+        } else if (Math.abs(drift) > 8) {
+          mc.anchorTrackMs += drift * 0.12;
+        }
+      }
+    } else if (hasYouTube && ytRef.current?.isReady() && mc.running && !bufferingRef.current) {
       const state = ytRef.current.getPlayerState();
       if (state === 1) {
         const ytTrackMs = Math.max(0, (ytRef.current.getCurrentTime() - chart.startTimeSec) * 1000);
@@ -439,7 +481,15 @@ export function GamePlayView({
       }
     }
     return Math.max(0, est);
-  }, [chart.startTimeSec, hasBuffer, hasSynth, hasYouTube, pvpConfig]);
+  }, [
+    chart.startTimeSec,
+    hasBuffer,
+    hasSynth,
+    hasYouTube,
+    muteLocalVideoForVisualOnly,
+    pvpConfig,
+    useLocalMediaAudio,
+  ]);
 
   const clearCountdown = useCallback(() => {
     if (countdownTimerRef.current !== null) {
@@ -481,6 +531,7 @@ export function GamePlayView({
       audioRef.current = null;
     }
     ytRef.current?.pause();
+    localVideoRef.current?.pause();
     previewEngineRef.current?.dispose();
     previewEngineRef.current = null;
     engineRef.current?.dispose();
@@ -490,19 +541,33 @@ export function GamePlayView({
   const handlePrimeAudioFromUserGesture = useCallback(() => {
     unlockGlobalMobileAudio();
     sharedAudioEngine.ensureContext();
+    if (hasLocalMedia) {
+      localVideoRef.current?.primeForMobilePlayback(chart.startTimeSec);
+    }
     if (hasYouTube && !muteYouTubeForVisualOnly && ytRef.current?.isReady()) {
       ytRef.current.primeForMobilePlayback(chart.startTimeSec);
     }
     setPvpAudioPrimed(true);
-  }, [chart.startTimeSec, hasYouTube, muteYouTubeForVisualOnly]);
+  }, [chart.startTimeSec, hasLocalMedia, hasYouTube, muteYouTubeForVisualOnly]);
 
   const handleRescueMobileAudio = useCallback(() => {
     unlockGlobalMobileAudio();
     sharedAudioEngine.ensureContext();
     audioRef.current?.ensureContext();
+    const curSec = chart.startTimeSec + getActiveTimeMs() / 1000;
+    const rate = pvpConfig ? 1.0 : playbackRateRef.current;
+    if (hasLocalMedia && localVideoRef.current) {
+      localVideoRef.current.setPlaybackRate(rate);
+      if (muteLocalVideoForVisualOnly) {
+        localVideoRef.current.setMuted(true);
+        localVideoRef.current.seekTo(curSec);
+        void localVideoRef.current.play();
+      } else if (useLocalMediaAudio) {
+        void localVideoRef.current.unmuteAndPlay(curSec, settings.musicVolume * 100);
+      }
+    }
     if (hasYouTube && ytRef.current?.isReady()) {
-      const curSec = chart.startTimeSec + getActiveTimeMs() / 1000;
-      ytRef.current.setPlaybackRate(pvpConfig ? 1.0 : playbackRateRef.current);
+      ytRef.current.setPlaybackRate(rate);
       if (muteYouTubeForVisualOnly) {
         ytRef.current.setMuted(true);
         ytRef.current.seekTo(curSec);
@@ -523,10 +588,13 @@ export function GamePlayView({
   }, [
     chart.startTimeSec,
     getActiveTimeMs,
+    hasLocalMedia,
     hasYouTube,
+    muteLocalVideoForVisualOnly,
     muteYouTubeForVisualOnly,
     pvpConfig,
     settings.musicVolume,
+    useLocalMediaAudio,
   ]);
 
   const startPlaybackSession = useCallback(
@@ -633,6 +701,7 @@ export function GamePlayView({
           audio.dispose();
           audioRef.current = null;
           ytRef.current?.pause();
+          localVideoRef.current?.pause();
           monoClockRef.current.running = false;
           if (useAuto) {
             pushToast(
@@ -673,10 +742,13 @@ export function GamePlayView({
       setStarted(true);
       setPaused(false);
 
-      // Count 1 -> 2 -> 3 first while music & YouTube remain strictly paused, THEN start music!
+      // Count 1 -> 2 -> 3 first while music & YouTube/MP4 remain strictly paused, THEN start music!
       setCountdown(1);
       sharedAudioEngine.playClickSfx(false);
 
+      if (hasLocalMedia && localVideoRef.current) {
+        localVideoRef.current.primeForMobilePlayback(chart.startTimeSec);
+      }
       if (hasYouTube && ytRef.current?.isReady()) {
         if (!pvpConfig) {
           // Synchronously prime YouTube inside the user's tap gesture so mobile Safari/Chrome allows audio after 1-2-3!
@@ -706,12 +778,26 @@ export function GamePlayView({
 
           if (hasBuffer && customAudioBuffer) {
             audio.startAudioBuffer(customAudioBuffer, chart.startTimeSec, rate);
-            if (hasYouTube && ytRef.current?.isReady()) {
+            if (hasLocalVideo && localVideoRef.current) {
+              localVideoRef.current.setMuted(true);
+              localVideoRef.current.setPlaybackRate(rate);
+              localVideoRef.current.seekTo(chart.startTimeSec);
+              void localVideoRef.current.play();
+            } else if (hasYouTube && ytRef.current?.isReady()) {
               ytRef.current.setMuted(true);
               ytRef.current.setPlaybackRate(rate);
               ytRef.current.seekTo(chart.startTimeSec);
               ytRef.current.play();
             }
+          } else if (useLocalMediaAudio && localVideoRef.current) {
+            localVideoRef.current.setPlaybackRate(rate);
+            void localVideoRef.current
+              .unmuteAndPlay(chart.startTimeSec, settings.musicVolume * 100)
+              .then((ok) => {
+                if (!ok && sessionActiveRef.current && !pausedRef.current) {
+                  setAudioBlockedRescue(true);
+                }
+              });
           } else if (hasSynth && chart.song?.synthSpec) {
             audio.startSynth(chart.song.synthSpec, chart.startTimeSec, rate);
           } else if (hasYouTube && ytRef.current?.isReady()) {
@@ -753,6 +839,10 @@ export function GamePlayView({
                   engineRef.current?.setPaused(false);
                 }
               }
+            } else if (useLocalMediaAudio && localVideoRef.current) {
+              if (!localVideoRef.current.isPlaying() && !localVideoRef.current.isEnded()) {
+                setAudioBlockedRescue(true);
+              }
             } else if ((hasSynth || hasBuffer) && audioRef.current) {
               if (audioRef.current.getContextState() !== 'running') {
                 setAudioBlockedRescue(true);
@@ -777,6 +867,8 @@ export function GamePlayView({
       effectiveWindows,
       getActiveTimeMs,
       hasBuffer,
+      hasLocalMedia,
+      hasLocalVideo,
       hasSynth,
       hasYouTube,
       onComplete,
@@ -786,6 +878,7 @@ export function GamePlayView({
       settings,
       showSyncDebug,
       stopAllMedia,
+      useLocalMediaAudio,
       ytError,
     ]
   );
@@ -864,17 +957,29 @@ export function GamePlayView({
         monoClockRef.current.running = false;
         audioRef.current?.pause();
         ytRef.current?.pause();
+        localVideoRef.current?.pause();
         engineRef.current?.setPaused(true);
       } else {
         unlockGlobalMobileAudio();
         monoClockRef.current.anchorPerfMs = performance.now();
         monoClockRef.current.running = !bufferingRef.current;
         audioRef.current?.resume();
+        const rate = pvpConfig ? 1.0 : playbackRateRef.current;
+        const curSec = chart.startTimeSec + getActiveTimeMs() / 1000;
+        if (hasLocalMedia && localVideoRef.current) {
+          localVideoRef.current.setPlaybackRate(rate);
+          if (muteLocalVideoForVisualOnly) {
+            localVideoRef.current.setMuted(true);
+            localVideoRef.current.seekTo(curSec);
+            void localVideoRef.current.play();
+          } else if (useLocalMediaAudio) {
+            void localVideoRef.current.unmuteAndPlay(curSec, settings.musicVolume * 100);
+          }
+        }
         if (hasYouTube && ytRef.current?.isReady()) {
-          ytRef.current.setPlaybackRate(pvpConfig ? 1.0 : playbackRateRef.current);
+          ytRef.current.setPlaybackRate(rate);
           if (muteYouTubeForVisualOnly) {
             ytRef.current.setMuted(true);
-            const curSec = chart.startTimeSec + getActiveTimeMs() / 1000;
             ytRef.current.seekTo(curSec);
             ytRef.current.play();
           } else {
@@ -890,17 +995,27 @@ export function GamePlayView({
     cancelCountdownToPrestart,
     countdown,
     getActiveTimeMs,
+    hasLocalMedia,
     hasYouTube,
+    muteLocalVideoForVisualOnly,
     muteYouTubeForVisualOnly,
     pvpConfig,
+    releaseAllTouchLanes,
     settings.musicVolume,
     started,
+    useLocalMediaAudio,
   ]);
 
   // Keep engine visual & calibration settings live-synced
   useEffect(() => {
     audioRef.current?.setVolumes(settings.musicVolume, settings.sfxVolume);
     sharedAudioEngine.setVolumes(settings.musicVolume, settings.sfxVolume);
+    if (localVideoRef.current) {
+      localVideoRef.current.setVolume(settings.musicVolume * 100);
+      localVideoRef.current.setMuted(
+        muteLocalVideoForVisualOnly || settings.musicVolume === 0
+      );
+    }
     engineRef.current?.updateVisualConfig({
       noteSpeed: settings.noteSpeed,
       scrollDirection: settings.scrollDirection,
@@ -915,7 +1030,7 @@ export function GamePlayView({
       audioOffsetMs: settings.audioOffsetMs,
       judgeOffsetMs: settings.judgeOffsetMs,
     });
-  }, [effectiveChart.keyCount, effectiveWindows, settings, showSyncDebug]);
+  }, [effectiveChart.keyCount, effectiveWindows, muteLocalVideoForVisualOnly, settings, showSyncDebug]);
 
   // Notify PvP server as soon as our chart & media are ready, then start together when allLoaded fires
   useEffect(() => {
@@ -1277,7 +1392,25 @@ export function GamePlayView({
       }`}
     >
       {/* Layer 0: Background Video / Cover Backdrop */}
-      {hasYouTube && resolvedYoutubeId ? (
+      {hasLocalMedia && localMedia ? (
+        <LocalVideoBackground
+          ref={localVideoRef}
+          src={localMedia.objectUrl}
+          hasVideo={hasLocalVideo}
+          startSec={chart.startTimeSec}
+          volume={muteLocalVideoForVisualOnly ? 0 : settings.musicVolume * 100}
+          muted={muteLocalVideoForVisualOnly || settings.musicVolume === 0}
+          visible={settings.showVideo}
+          dim={settings.videoDim}
+          scale={settings.videoScale}
+          offsetY={settings.videoOffsetY}
+          onEnded={() => {
+            if (useLocalMediaAudio && sessionActiveRef.current) {
+              engineRef.current?.finishNow();
+            }
+          }}
+        />
+      ) : hasYouTube && resolvedYoutubeId ? (
         <YouTubeBackground
           ref={ytRef}
           videoId={resolvedYoutubeId}
@@ -1305,14 +1438,15 @@ export function GamePlayView({
         />
       ) : null}
 
-      {/* Rich Atmospheric Poster Cover (opaque on Start & 1-2-3 Countdown so unstarted YT chrome never flashes, then cross-fades cleanly into live MV!) */}
+      {/* Rich Atmospheric Poster Cover (opaque on Start & 1-2-3 Countdown so unstarted YT/MP4 chrome never flashes, then cross-fades cleanly into live MV!) */}
       {(() => {
+        const hasBackdropVideo = hasYouTube || hasLocalVideo;
         const keepCoverForYtWarmup =
           hasYouTube && settings.showVideo && ytState !== 1 && ytState !== 2 && !ytError;
         const showPosterCover =
           !started ||
           countdown !== null ||
-          !hasYouTube ||
+          !hasBackdropVideo ||
           !settings.showVideo ||
           keepCoverForYtWarmup;
         return (
