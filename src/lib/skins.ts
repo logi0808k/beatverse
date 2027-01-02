@@ -1,12 +1,12 @@
 import type { EquippedSkins, SkinCategory, SkinPalette } from '../types/game';
 
 export const SKIN_CATEGORIES: { id: SkinCategory; label: string; description: string }[] = [
-  { id: 'laneBg', label: '기어 프레임', description: '사이드 샤시·배경 문양·키캡 데크 디자인' },
-  { id: 'note', label: '노트 스킨', description: '노트의 입체 형태와 그라디언트 컬러' },
+  { id: 'laneBg', label: '기어 프레임', description: '사이드 프레임·레인 배경·키캡 디자인' },
+  { id: 'note', label: '노트 스킨', description: '노트의 형태와 색상 스타일' },
   { id: 'judgeLine', label: '판정선 스킨', description: '판정선 발광 스타일과 색상' },
   { id: 'judgeEffect', label: '판정 이펙트', description: 'PERFECT / GOOD / OFFBEAT 색상 및 스파크' },
   { id: 'comboEffect', label: '콤보 이펙트', description: '콤보 숫자 및 마일스톤 강조 효과' },
-  { id: 'uiTheme', label: '게임 UI 테마', description: '진행 바 및 플레이 HUD 강조 포인트 색상' },
+  { id: 'uiTheme', label: '게임 UI 테마', description: '진행 바 및 플레이 HUD 포인트 색상' },
 ];
 
 const ALL_CATEGORIES: SkinCategory[] = [
@@ -21,9 +21,52 @@ const ALL_CATEGORIES: SkinCategory[] = [
 export const SKINS: SkinPalette[] = [
   {
     id: 'default',
-    name: '사이버 서킷',
-    subtitle: 'CYBER CIRCUIT',
-    description: '다크 티타늄 샤시와 시안·마젠타 회로 패턴이 어우러진 BEATVERSE 기본 기어',
+    name: '기본',
+    subtitle: 'CLASSIC',
+    description: '스킨 미선택 시 적용되는 깔끔한 BEATVERSE 오리지널 반투명 레인',
+    unlockLevel: 1,
+    unlockHint: '기본 적용',
+    rarity: 'common',
+    categories: ALL_CATEGORIES,
+    noteShape: 'rounded',
+    gear: {
+      style: 'classic_default',
+      framePrimary: '#0B0C14',
+      frameSecondary: '#080910',
+      frameBorder: '#C084FC',
+      frameAccent: '#FF5E9C',
+      frameAccentAlt: '#22D3EE',
+      keyDeckBg: 'rgba(11, 12, 20, 0.5)',
+      keyCapColors: ['#FF6B9E', '#C084FC', '#7DD3FC', '#22D3EE'],
+      keyCapText: '#F8FAFC',
+      motifColor: '#C084FC',
+      motifOpacity: 0,
+      railWidth: 0,
+    },
+    colors: {
+      notePrimary: '#FF6B9E',
+      noteSecondary: '#7DD3FC',
+      noteHold: '#C084FC',
+      noteAccent: '#FFE066',
+      judgeLine: '#C084FC',
+      judgeGlow: 'rgba(0, 229, 255, 0.75)',
+      laneBg: 'rgba(11, 12, 20, 0.62)',
+      laneDivider: 'rgba(255, 255, 255, 0.04)',
+      lanePress: 'rgba(192, 132, 252, 0.24)',
+      perfect: '#22D3EE',
+      good: '#34D399',
+      offbeat: '#FBBF24',
+      miss: '#FB7185',
+      comboPrimary: '#F5F5FA',
+      comboGlow: 'rgba(155, 108, 255, 0.6)',
+      uiAccent: '#C084FC',
+    },
+  },
+  {
+    id: 'circuit',
+    name: '사이버 펄스',
+    subtitle: 'CYBER PULSE',
+    description: '다크 메탈 프레임과 시안·마젠타 회로 라인이 어우러진 기어',
     unlockLevel: 1,
     unlockHint: '기본 제공',
     rarity: 'common',
@@ -64,9 +107,9 @@ export const SKINS: SkinPalette[] = [
   },
   {
     id: 'pastel',
-    name: '파스텔 리본',
+    name: '파스텔 팝',
     subtitle: 'PASTEL POP',
-    description: '파스텔 핑크·스카이블루 아케이드 프레임과 별·하트 참이 반짝이는 팝 기어',
+    description: '부드러운 파스텔 핑크·스카이블루 톤과 리본 포인트 기어',
     unlockLevel: 1,
     unlockHint: '기본 제공',
     rarity: 'common',
@@ -107,9 +150,9 @@ export const SKINS: SkinPalette[] = [
   },
   {
     id: 'neon',
-    name: '네온 웨이브',
-    subtitle: 'SYNTHWAVE 84',
-    description: '레트로 신스웨이브 원근 그리드와 카세트 이퀄라이저 사이드 레일 아케이드 기어',
+    name: '레트로 웨이브',
+    subtitle: 'RETRO WAVE',
+    description: '신스웨이브 원근 그리드와 네온 핑크·시안 레일 기어',
     unlockLevel: 2,
     unlockHint: '레벨 2 달성 시 해금',
     rarity: 'common',
@@ -150,9 +193,9 @@ export const SKINS: SkinPalette[] = [
   },
   {
     id: 'minimal',
-    name: '인더스트리얼 스틸',
-    subtitle: 'STUDIO CONSOLE',
-    description: '브러시드 건메탈 리벳 프레임과 아날로그 VU 미터, 따뜻한 앰버 판정선의 프로 콘솔',
+    name: '스튜디오 스틸',
+    subtitle: 'STUDIO STEEL',
+    description: '브러시드 메탈 프레임과 아날로그 VU 미터 콘솔 기어',
     unlockLevel: 3,
     unlockHint: '레벨 3 달성 시 해금',
     rarity: 'common',
@@ -193,9 +236,9 @@ export const SKINS: SkinPalette[] = [
   },
   {
     id: 'blue',
-    name: '프로스트 크리스탈',
-    subtitle: 'GLACIER GEM',
-    description: '얼음 결정 세공 프레임과 사파이어 빙하 광채가 흐르는 크리스탈 기어',
+    name: '아이스 크리스탈',
+    subtitle: 'ICE CRYSTAL',
+    description: '맑은 얼음 결정과 실버 블루 광채의 크리스탈 기어',
     unlockLevel: 4,
     unlockHint: '레벨 4 달성 시 해금',
     rarity: 'rare',
@@ -236,9 +279,9 @@ export const SKINS: SkinPalette[] = [
   },
   {
     id: 'purple',
-    name: '아스트랄 천체',
-    subtitle: 'CELESTIAL GOLD',
-    description: '깊은 밤하늘 별자리 궤도와 앤틱 골드 초승달 프레임의 천체 관측 기어',
+    name: '미드나잇 골드',
+    subtitle: 'MIDNIGHT GOLD',
+    description: '깊은 밤하늘 별자리와 앤틱 골드 라인이 빛나는 기어',
     unlockLevel: 5,
     unlockHint: '레벨 5 달성 시 해금',
     rarity: 'rare',
@@ -279,9 +322,9 @@ export const SKINS: SkinPalette[] = [
   },
   {
     id: 'crimson',
-    name: '홍매 자개',
-    subtitle: 'CRIMSON LACQUER',
-    description: '붉은 옻칠 목재 프레임에 금박 장식과 매화·구름 문양을 수놓은 동양풍 기어',
+    name: '블러썸 레드',
+    subtitle: 'BLOSSOM RED',
+    description: '깊은 크림슨 프레임에 골드 장식과 꽃잎 포인트를 더한 기어',
     unlockLevel: 6,
     unlockHint: '레벨 6 달성 시 해금',
     rarity: 'rare',
@@ -322,9 +365,9 @@ export const SKINS: SkinPalette[] = [
   },
   {
     id: 'cyber',
-    name: '매트릭스 터미널',
-    subtitle: 'MATRIX HUD',
-    description: '전술 스캔라인과 형광 에메랄드 터미널 와이어프레임으로 무장한 해커 HUD 기어',
+    name: '터미널 그린',
+    subtitle: 'TERMINAL GREEN',
+    description: '에메랄드 스캔라인과 디지털 와이어프레임 감성의 기어',
     unlockLevel: 7,
     unlockHint: '레벨 7 달성 시 해금',
     rarity: 'epic',
@@ -365,9 +408,9 @@ export const SKINS: SkinPalette[] = [
   },
   {
     id: 'street',
-    name: '스트리트 붐박스',
-    subtitle: 'URBAN BEAT',
-    description: '그래피티 스플래시와 BPM에 맞춰 울리는 트윈 사이드 스피커의 스트리트 기어',
+    name: '어반 스트리트',
+    subtitle: 'URBAN STREET',
+    description: '컬러풀한 그래피티와 비트에 울리는 트윈 스피커 기어',
     unlockLevel: 8,
     unlockHint: '레벨 8 달성 시 해금',
     rarity: 'epic',
@@ -408,9 +451,9 @@ export const SKINS: SkinPalette[] = [
   },
   {
     id: 'glow',
-    name: '고딕 생추어리',
-    subtitle: 'GOTHIC LEGEND',
-    description: '다크 아이언워크 아치와 스테인드글라스 랜턴, 황금빛 성배 광채의 레전더리 기어',
+    name: '누아르 골드',
+    subtitle: 'NOIR GOLD',
+    description: '블랙 아치 프레임과 앰버 스테인드글라스 포인트의 레전드 기어',
     unlockLevel: 10,
     unlockHint: '레벨 10 달성 시 해금',
     rarity: 'legendary',
@@ -418,34 +461,34 @@ export const SKINS: SkinPalette[] = [
     noteShape: 'pill',
     gear: {
       style: 'gothic_sanctuary',
-      framePrimary: '#241B1A',
-      frameSecondary: '#120C0D',
+      framePrimary: '#241B19',
+      frameSecondary: '#110C0B',
       frameBorder: '#C89B3C',
       frameAccent: '#F59E0B',
-      frameAccentAlt: '#DC2626',
-      keyDeckBg: '#171012',
-      keyCapColors: ['#991B1B', '#C89B3C', '#C89B3C', '#991B1B'],
+      frameAccentAlt: '#EF4444',
+      keyDeckBg: '#160E0D',
+      keyCapColors: ['#B91C1C', '#F59E0B', '#F59E0B', '#B91C1C'],
       keyCapText: '#FEF3C7',
       motifColor: '#F59E0B',
-      motifOpacity: 0.22,
-      railWidth: 22,
+      motifOpacity: 0.2,
+      railWidth: 23,
     },
     colors: {
-      notePrimary: '#F59E0B',
-      noteSecondary: '#F43F5E',
-      noteHold: '#B45309',
-      noteAccent: '#FDE047',
-      judgeLine: '#FDE047',
-      judgeGlow: 'rgba(253, 224, 71, 0.88)',
-      laneBg: 'rgba(14, 10, 13, 0.88)',
+      notePrimary: '#FBBF24',
+      noteSecondary: '#F87171',
+      noteHold: '#D97706',
+      noteAccent: '#FEF08A',
+      judgeLine: '#F59E0B',
+      judgeGlow: 'rgba(245, 158, 11, 0.9)',
+      laneBg: 'rgba(17, 11, 12, 0.90)',
       laneDivider: 'rgba(200, 155, 60, 0.16)',
       lanePress: 'rgba(245, 158, 11, 0.28)',
-      perfect: '#FDE047',
-      good: '#FB923C',
-      offbeat: '#F472B6',
-      miss: '#E11D48',
+      perfect: '#FEF08A',
+      good: '#FDBA74',
+      offbeat: '#F87171',
+      miss: '#DC2626',
       comboPrimary: '#FEF08A',
-      comboGlow: 'rgba(245, 158, 11, 0.86)',
+      comboGlow: 'rgba(245, 158, 11, 0.9)',
       uiAccent: '#F59E0B',
     },
   },
@@ -455,23 +498,27 @@ export function getSkinById(id: string): SkinPalette {
   return SKINS.find((s) => s.id === id) ?? SKINS[0];
 }
 
-export function buildFullEquippedSkins(skinId: string): EquippedSkins {
-  const safeId = getSkinById(skinId).id;
-  return {
-    note: safeId,
-    judgeLine: safeId,
-    laneBg: safeId,
-    judgeEffect: safeId,
-    comboEffect: safeId,
-    uiTheme: safeId,
-  };
-}
-
 export function isSkinUnlocked(skinId: string, level: number): boolean {
-  const skin = getSkinById(skinId);
+  const skin = SKINS.find((s) => s.id === skinId);
+  if (!skin) return false;
   return level >= skin.unlockLevel;
 }
 
 export function getUnlockedSkinIds(level: number): string[] {
   return SKINS.filter((s) => level >= s.unlockLevel).map((s) => s.id);
+}
+
+/**
+ * Equips a cohesive full Gear + Note + Judge + Effect + UI Theme set in one action.
+ */
+export function buildFullEquippedSkins(skinId: string): EquippedSkins {
+  const validId = SKINS.some((s) => s.id === skinId) ? skinId : 'default';
+  return {
+    note: validId,
+    judgeLine: validId,
+    laneBg: validId,
+    judgeEffect: validId,
+    comboEffect: validId,
+    uiTheme: validId,
+  };
 }

@@ -148,6 +148,7 @@ export type SkinCategory =
   | 'uiTheme';
 
 export type GearThemeStyle =
+  | 'classic_default'
   | 'cyber_circuit'
   | 'synthwave'
   | 'industrial'

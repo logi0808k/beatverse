@@ -1234,7 +1234,8 @@ export class RhythmEngine {
     }
     this.visibleNoteCount = visible;
 
-    // 5. Sculpted Theme Judgement Line, Tactile Lane Receptors & Illuminated Mechanical Keycap Deck
+    // 5. Sculpted Theme Judgement Line, Tactile Lane Receptors & Key Deck / Hints
+    const isClassicLine = this.lineSkin.gear.style === 'classic_default';
     ctx.save();
     if (this.cfg.effectsEnabled) {
       ctx.globalAlpha = 0.3 + beatPulse * 0.16;
@@ -1243,14 +1244,16 @@ export class RhythmEngine {
       ctx.globalAlpha = 1;
     }
     ctx.fillStyle = this.cachedJudgeLineGrad ?? this.lineSkin.colors.judgeLine;
-    ctx.fillRect(boardX, judgeY - 2, laneMaxW, 4);
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.65)';
+    ctx.fillRect(boardX, judgeY - (isClassicLine ? 1.75 : 2), laneMaxW, isClassicLine ? 3.5 : 4);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.6)';
     ctx.fillRect(boardX, judgeY - 0.65, laneMaxW, 1.3);
-    // Crisp metallic judge-line anchor lugs locking into the side rails
-    ctx.fillStyle = this.lineSkin.gear.frameAccent;
-    ctx.fillRect(boardX - 3, judgeY - 4, 4, 8);
-    ctx.fillStyle = this.lineSkin.gear.frameAccentAlt;
-    ctx.fillRect(boardX + laneMaxW - 1, judgeY - 4, 4, 8);
+    if (!isClassicLine) {
+      // Crisp metallic judge-line anchor lugs locking into sculpted arcade side rails
+      ctx.fillStyle = this.lineSkin.gear.frameAccent;
+      ctx.fillRect(boardX - 3, judgeY - 4, 4, 8);
+      ctx.fillStyle = this.lineSkin.gear.frameAccentAlt;
+      ctx.fillRect(boardX + laneMaxW - 1, judgeY - 4, 4, 8);
+    }
     ctx.restore();
 
     // Per-lane tactile receptor recoil flash on press / hit
@@ -1292,7 +1295,14 @@ export class RhythmEngine {
       }
     }
 
-    // Illuminated Mechanical Keycap Deck (always visible in Pre-Start & Active Gameplay, reacts live to key presses!)
+    // Illuminated Mechanical Keycap Deck (or classic auto-fading minimal key hints for default skin)
+    const classicIntroAlpha = !this.started
+      ? 0.62
+      : timeMs < 2400
+        ? 0.62
+        : timeMs < 4000
+          ? Math.max(0, 0.62 * (1 - (timeMs - 2400) / 1600))
+          : 0;
     renderMechanicalKeyDeck(ctx, this.laneSkin, liveGeom, {
       keyBindings: this.cfg.keyBindings,
       keyPressed: this.keyPressed,
@@ -1300,6 +1310,7 @@ export class RhythmEngine {
       receptorImpact: this.receptorImpact,
       showHpBar: this.started && this.cfg.enableFail !== false,
       compact: W < 500,
+      classicKeyHintAlpha: classicIntroAlpha,
     });
 
     // 6. Dual-Ring Shockwaves + Zero-GC Directional Hit Sparks & Hold Embers
@@ -1562,12 +1573,22 @@ export class RhythmEngine {
         } else if (isWarn) {
           grad.addColorStop(0, '#FF7A3B');
           grad.addColorStop(1, '#FFE066');
+        } else if (this.uiSkin.gear.style === 'classic_default') {
+          grad.addColorStop(0, '#9B6CFF');
+          grad.addColorStop(0.5, '#00D9FF');
+          grad.addColorStop(1, '#2DE0A0');
         } else {
           grad.addColorStop(0, this.uiSkin.gear.frameAccent);
           grad.addColorStop(0.55, this.uiSkin.colors.judgeLine);
           grad.addColorStop(1, this.uiSkin.gear.frameAccentAlt);
         }
-        ctx.shadowColor = isDanger ? '#FF2A5F' : isWarn ? '#FFBE3B' : this.uiSkin.colors.judgeLine;
+        ctx.shadowColor = isDanger
+          ? '#FF2A5F'
+          : isWarn
+            ? '#FFBE3B'
+            : this.uiSkin.gear.style === 'classic_default'
+              ? '#00D9FF'
+              : this.uiSkin.colors.judgeLine;
         ctx.shadowBlur = isDanger ? 14 * pulse : 8;
         ctx.fillStyle = grad;
         this.drawRoundRect(ctx, barX + 1, barY + 1, fillW, barH - 2, 2.5);

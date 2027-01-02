@@ -686,12 +686,22 @@ export function ProfilePage({
                       );
                     })}
                   </div>
-                  <span className="text-[11px] text-white/50">
-                    세트 전체 적용 또는 부위별 믹스매치 지원
-                  </span>
+                  {SKIN_CATEGORIES.some((cat) => settings.equippedSkins[cat.id] !== 'default') ? (
+                    <button
+                      type="button"
+                      onClick={() => equipFullSkinSet('default')}
+                      className="rounded-full border border-white/15 bg-white/[0.06] px-3 py-1 text-[11px] font-semibold text-white/80 transition hover:border-white/30 hover:bg-white/[0.12] hover:text-white"
+                    >
+                      기본 스킨으로 복원
+                    </button>
+                  ) : (
+                    <span className="text-[11px] text-white/50">
+                      현재 기본 스킨 적용 중
+                    </span>
+                  )}
                 </div>
 
-                {/* 10 Bespoke Gear Skin Showcase Cards */}
+                {/* Classic Default + 10 Arcade Gear Skin Cards */}
                 <div className="grid gap-3.5 sm:grid-cols-2">
                   {SKINS.map((skin) => {
                     const unlocked =

@@ -220,7 +220,8 @@ export function SkinPreview({
         ctx.restore();
       }
 
-      // Sculpted Theme Judge Line + Metallic Rail Anchor Lugs
+      // Sculpted Theme Judge Line (+ Metallic Rail Anchor Lugs for arcade gears)
+      const isClassicLine = lineSkin.gear.style === 'classic_default';
       ctx.save();
       ctx.globalAlpha = 0.32 + beatPulse * 0.16;
       ctx.fillStyle = judgeLineGrad;
@@ -230,10 +231,12 @@ export function SkinPreview({
       ctx.fillRect(boardX, judgeY - 1.8, boardW, 3.6);
       ctx.fillStyle = 'rgba(255, 255, 255, 0.65)';
       ctx.fillRect(boardX, judgeY - 0.55, boardW, 1.1);
-      ctx.fillStyle = lineSkin.gear.frameAccent;
-      ctx.fillRect(boardX - 2.5, judgeY - 3.5, 3.5, 7);
-      ctx.fillStyle = lineSkin.gear.frameAccentAlt;
-      ctx.fillRect(boardX + boardW - 1, judgeY - 3.5, 3.5, 7);
+      if (!isClassicLine) {
+        ctx.fillStyle = lineSkin.gear.frameAccent;
+        ctx.fillRect(boardX - 2.5, judgeY - 3.5, 3.5, 7);
+        ctx.fillStyle = lineSkin.gear.frameAccentAlt;
+        ctx.fillRect(boardX + boardW - 1, judgeY - 3.5, 3.5, 7);
+      }
       ctx.restore();
 
       // Hit shockwave rings on active lane impacts

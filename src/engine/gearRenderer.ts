@@ -130,6 +130,15 @@ export function resolveLaneNoteColor(
   keyCount: number,
   isAccent: boolean
 ): string {
+  if (skin.gear.style === 'classic_default') {
+    if (keyCount % 2 === 1 && lane === Math.floor(keyCount / 2)) {
+      return '#FFE066';
+    }
+    if (lane === 0) return '#FF6B9E';
+    if (lane === keyCount - 1) return '#22D3EE';
+    if (lane < keyCount / 2) return '#C084FC';
+    return '#7DD3FC';
+  }
   const isCenter = keyCount % 2 === 1 && lane === Math.floor(keyCount / 2);
   if (isAccent || isCenter) return skin.colors.noteAccent;
   if (skin.gear.keyCapColors.length >= 4 && keyCount === 4) {
@@ -144,6 +153,9 @@ export function computeEffectiveRailWidth(
   skin: SkinPalette,
   boardX: number
 ): number {
+  if (skin.gear.style === 'classic_default' || skin.gear.railWidth <= 0) {
+    return 0;
+  }
   const avail = Math.max(4, Math.floor(boardX - 2));
   return Math.max(4, Math.min(skin.gear.railWidth, avail));
 }
@@ -160,6 +172,46 @@ export function renderStaticGearChassis(
 ) {
   const { H, boardX, boardW, laneW, keyCount, judgeY, isUp, railW } = geom;
   const g = skin.gear;
+
+  // Classic original BEATVERSE translucent minimal highway (zero heavy chassis framing)
+  if (g.style === 'classic_default') {
+    ctx.save();
+    ctx.fillStyle = skin.colors.laneBg;
+    ctx.fillRect(boardX, 0, boardW, H);
+
+    ctx.fillStyle = skin.colors.laneDivider;
+    for (let i = 1; i < keyCount; i++) {
+      ctx.fillRect(boardX + i * laneW, 0, 1, H);
+    }
+
+    // Crisp luminous original 2px vertical pink/violet/cyan highway edge rails
+    const lGrad = ctx.createLinearGradient(0, 0, 0, H);
+    lGrad.addColorStop(0, '#38BDF8');
+    lGrad.addColorStop(0.55, '#B56CFF');
+    lGrad.addColorStop(1, '#FF5E9C');
+
+    const rGrad = ctx.createLinearGradient(0, 0, 0, H);
+    rGrad.addColorStop(0, '#22D3EE');
+    rGrad.addColorStop(0.65, '#38BDF8');
+    rGrad.addColorStop(1, '#FF7EB3');
+
+    ctx.globalAlpha = 0.72;
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = lGrad;
+    ctx.beginPath();
+    ctx.moveTo(boardX, 0);
+    ctx.lineTo(boardX, H);
+    ctx.stroke();
+
+    ctx.strokeStyle = rGrad;
+    ctx.beginPath();
+    ctx.moveTo(boardX + boardW, 0);
+    ctx.lineTo(boardX + boardW, H);
+    ctx.stroke();
+    ctx.restore();
+    return;
+  }
+
   const fullDetail = railW >= 12 && boardX >= 22;
   const deckTop = isUp ? 0 : judgeY + 3;
   const deckH = isUp ? Math.max(0, judgeY - 3) : Math.max(0, H - deckTop);
@@ -730,6 +782,41 @@ export function renderDynamicGearAccents(
   const g = skin.gear;
   const leftX = boardX - railW;
   const rightX = boardX + boardW;
+
+  // Classic original BEATVERSE soft outer neon bloom
+  if (g.style === 'classic_default') {
+    const baseGlowW = feverTier >= 2 ? 18 + feverTier * 4 : 16;
+    const glowAlpha =
+      feverTier >= 2
+        ? (0.16 + feverTier * 0.04) * (0.68 + beatPulse * 0.32)
+        : 0.14;
+    const leftBloomColor =
+      feverTier >= 5 ? '#FFE066' : feverTier === 4 ? '#FF3B6B' : '#FF5E9C';
+    const rightBloomColor =
+      feverTier >= 5 ? '#FFE066' : feverTier === 4 ? '#FF3B6B' : '#00E5FF';
+
+    ctx.save();
+    ctx.globalAlpha = glowAlpha;
+    const leftGrad = ctx.createLinearGradient(boardX - baseGlowW, 0, boardX + 4, 0);
+    leftGrad.addColorStop(0, 'transparent');
+    leftGrad.addColorStop(1, leftBloomColor);
+    ctx.fillStyle = leftGrad;
+    ctx.fillRect(boardX - baseGlowW, 0, baseGlowW + 4, H);
+
+    const rightGrad = ctx.createLinearGradient(
+      boardX + boardW - 4,
+      0,
+      boardX + boardW + baseGlowW,
+      0
+    );
+    rightGrad.addColorStop(0, rightBloomColor);
+    rightGrad.addColorStop(1, 'transparent');
+    ctx.fillStyle = rightGrad;
+    ctx.fillRect(boardX + boardW - 4, 0, baseGlowW + 4, H);
+    ctx.restore();
+    return;
+  }
+
   const fullDetail = railW >= 12 && boardX >= 22;
 
   ctx.save();
@@ -814,10 +901,44 @@ export function renderMechanicalKeyDeck(
     receptorImpact: number[];
     showHpBar: boolean;
     compact?: boolean;
+    classicKeyHintAlpha?: number;
   }
 ) {
   const { H, boardX, laneW, keyCount, judgeY, isUp } = geom;
   const g = skin.gear;
+
+  // Classic original BEATVERSE clean minimal key hints (no heavy arcade keycap boxes)
+  if (g.style === 'classic_default') {
+    const baseAlpha = opts.classicKeyHintAlpha ?? 0.65;
+    for (let i = 0; i < keyCount; i++) {
+      const pressed = Boolean(opts.keyPressed[i]);
+      const glow = opts.laneGlow[i] ?? 0;
+      const alpha = Math.max(baseAlpha, glow * 0.82);
+      if (alpha <= 0.02) continue;
+
+      const lx = boardX + i * laneW;
+      const recoilY = (isUp ? -1 : 1) * (opts.receptorImpact[i] ?? 0) * 2.5;
+      const ry = (isUp ? judgeY - 24 : judgeY + 18) + recoilY;
+      const laneColor = resolveLaneNoteColor(skin, i, keyCount, false);
+
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      if (pressed || glow > 0.2) {
+        ctx.fillStyle = `${laneColor}38`;
+        const padX = Math.max(4, laneW * 0.1);
+        drawRoundRectPath(ctx, lx + padX, ry - 11, laneW - padX * 2, 22, 6);
+        ctx.fill();
+      }
+      ctx.fillStyle = pressed ? '#FFFFFF' : 'rgba(245,245,250,0.82)';
+      ctx.font = `700 ${opts.compact ? 9.5 : 11}px "Plus Jakarta Sans", "Inter", sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      const label = formatKeyCode(opts.keyBindings[i] || `K${i + 1}`);
+      ctx.fillText(label, lx + laneW / 2, ry);
+      ctx.restore();
+    }
+    return;
+  }
 
   const bottomReserve = opts.showHpBar ? 26 : 10;
   const availH = isUp ? judgeY - 10 : H - judgeY - bottomReserve - 8;
