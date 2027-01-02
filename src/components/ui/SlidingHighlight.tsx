@@ -1,6 +1,5 @@
-import { useLayoutEffect, useState, type CSSProperties, type RefObject } from 'react';
-import { motion } from 'framer-motion';
-import { SPRING_SLIDE } from '../../lib/motion';
+import { useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from 'react';
+import { SLIDE_TRANSITION_CSS } from '../../lib/motion';
 import { cn } from '../../lib/utils';
 
 interface RectState {
@@ -12,10 +11,10 @@ interface RectState {
 }
 
 /**
- * Persistent, physically measured sliding highlight pill (iOS UISegmentedControl style).
- * Unlike mount/unmount `layoutId`, this single indicator NEVER unmounts or teleports during
- * lazy page transitions, sticky headers, or scrolled containers — delivering identical
- * buttery-smooth horizontal & 2D gliding on Desktop PC and Mobile alike.
+ * Persistent, physically measured GPU-composited sliding highlight pill (iOS UISegmentedControl style).
+ * Always mounted from initial paint so `pillRef.current.parentElement` resolves immediately even before
+ * parent `ref` callbacks attach, snaps silently on first layout, and glides smoothly on the compositor
+ * thread with zero main-thread hitching during lazy route mounts on Desktop PC and Mobile alike.
  */
 export function SlidingHighlight({
   containerRef,
@@ -32,6 +31,7 @@ export function SlidingHighlight({
   insetX?: number;
   insetY?: number;
 }) {
+  const pillRef = useRef<HTMLSpanElement | null>(null);
   const [rect, setRect] = useState<RectState>({
     left: 0,
     top: 0,
@@ -39,12 +39,17 @@ export function SlidingHighlight({
     height: 0,
     ready: false,
   });
+  const [canAnimate, setCanAnimate] = useState(false);
 
   useLayoutEffect(() => {
-    const container = containerRef.current;
+    const container = containerRef.current ?? pillRef.current?.parentElement ?? null;
     if (!container) return;
 
+    let cancelled = false;
+    let enableAnimTimer: number | null = null;
+
     const measure = () => {
+      if (cancelled) return;
       const target = container.querySelector<HTMLElement>('[data-slide-active="true"]');
       if (!target) {
         setRect((prev) => (prev.ready ? { ...prev, ready: false } : prev));
@@ -54,9 +59,11 @@ export function SlidingHighlight({
       const nextTop = target.offsetTop + insetY;
       const nextWidth = Math.max(0, target.offsetWidth - insetX * 2);
       const nextHeight = Math.max(0, target.offsetHeight - insetY * 2);
+      const isReady = nextWidth > 0 && nextHeight > 0;
+
       setRect((prev) => {
         if (
-          prev.ready &&
+          prev.ready === isReady &&
           Math.abs(prev.left - nextLeft) < 0.5 &&
           Math.abs(prev.top - nextTop) < 0.5 &&
           Math.abs(prev.width - nextWidth) < 0.5 &&
@@ -69,13 +76,23 @@ export function SlidingHighlight({
           top: nextTop,
           width: nextWidth,
           height: nextHeight,
-          ready: nextWidth > 0 && nextHeight > 0,
+          ready: isReady,
         };
       });
+
+      if (isReady && !canAnimate && enableAnimTimer === null) {
+        // Enable smooth compositor glide right after the initial snap frame paints
+        enableAnimTimer = window.setTimeout(() => {
+          if (!cancelled) setCanAnimate(true);
+        }, 24);
+      }
     };
 
     measure();
     const raf = window.requestAnimationFrame(measure);
+    if (typeof document !== 'undefined' && document.fonts?.ready) {
+      document.fonts.ready.then(measure).catch(() => {});
+    }
 
     let ro: ResizeObserver | null = null;
     if (typeof ResizeObserver !== 'undefined') {
@@ -87,28 +104,28 @@ export function SlidingHighlight({
     window.addEventListener('resize', measure);
 
     return () => {
+      cancelled = true;
       window.cancelAnimationFrame(raf);
+      if (enableAnimTimer !== null) window.clearTimeout(enableAnimTimer);
       ro?.disconnect();
       window.removeEventListener('resize', measure);
     };
-  }, [activeKey, containerRef, insetX, insetY]);
-
-  if (!rect.ready) return null;
+  }, [activeKey, canAnimate, containerRef, insetX, insetY]);
 
   return (
-    <motion.span
+    <span
+      ref={pillRef}
       aria-hidden="true"
       data-testid="sliding-highlight"
-      initial={false}
-      animate={{
-        x: rect.left,
-        y: rect.top,
-        width: rect.width,
-        height: rect.height,
-        opacity: 1,
+      data-slide-ready={rect.ready ? 'true' : 'false'}
+      style={{
+        ...style,
+        transform: `translate3d(${rect.left}px, ${rect.top}px, 0)`,
+        width: `${rect.width}px`,
+        height: `${rect.height}px`,
+        opacity: rect.ready ? 1 : 0,
+        transition: canAnimate ? SLIDE_TRANSITION_CSS : 'none',
       }}
-      transition={SPRING_SLIDE}
-      style={style}
       className={cn('pointer-events-none absolute left-0 top-0 will-change-transform', className)}
     />
   );

@@ -2411,33 +2411,27 @@ export function GamePlayView({
       {/* ===================================================================== */}
       {/* 3 -> 2 -> 1 ANIMATED START / RESUME COUNTDOWN IN CENTER OF HIGHWAY    */}
       {/* ===================================================================== */}
-      <AnimatePresence mode="wait">
-        {countdown !== null && (
-          <motion.div
-            key={`cnt-${countdownPhase ?? 'start'}-${countdown}`}
-            data-testid="gameplay-countdown"
-            data-countdown-phase={countdownPhase ?? 'start'}
-            data-countdown-value={String(countdown)}
-            initial={{ opacity: 0, scale: 0.62 }}
-            animate={{ opacity: 1, scale: 1 }}
-            exit={{ opacity: 0, scale: 1.28 }}
-            transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
-            className="pointer-events-none absolute inset-0 z-40 flex flex-col items-center justify-center gap-3"
-          >
-            <div className="relative flex items-center justify-center">
-              <span className="absolute h-28 w-28 rounded-full border border-[#00D9FF]/45 bg-[#00D9FF]/10 blur-[1px]" />
-              <span className="font-display text-7xl font-black text-white drop-shadow-[0_0_32px_rgba(0,217,255,0.85)] sm:text-8xl">
-                {countdown}
-              </span>
-            </div>
-            {countdownPhase === 'resume' && (
-              <span className="rounded-full border border-white/15 bg-black/55 px-3 py-1 text-[11px] font-semibold tracking-wider text-white/85 backdrop-blur-md">
-                재개 준비
-              </span>
-            )}
-          </motion.div>
-        )}
-      </AnimatePresence>
+      {countdown !== null && (
+        <div
+          key={`cnt-${countdownPhase ?? 'start'}-${countdown}`}
+          data-testid="gameplay-countdown"
+          data-countdown-phase={countdownPhase ?? 'start'}
+          data-countdown-value={String(countdown)}
+          className="bv-countdown-pop pointer-events-none absolute inset-0 z-40 flex flex-col items-center justify-center gap-3"
+        >
+          <div className="relative flex items-center justify-center">
+            <span className="absolute h-28 w-28 rounded-full border border-[#00D9FF]/45 bg-[#00D9FF]/10 blur-[1px]" />
+            <span className="font-display text-7xl font-black text-white drop-shadow-[0_0_32px_rgba(0,217,255,0.85)] sm:text-8xl">
+              {countdown}
+            </span>
+          </div>
+          {countdownPhase === 'resume' && (
+            <span className="rounded-full border border-white/15 bg-black/55 px-3 py-1 text-[11px] font-semibold tracking-wider text-white/85 backdrop-blur-md">
+              재개 준비
+            </span>
+          )}
+        </div>
+      )}
 
       {/* ===================================================================== */}
       {/* SCREEN C: RHYTHM PLUS V2-INSPIRED FULL-BLUR PAUSE OVERLAY             */}

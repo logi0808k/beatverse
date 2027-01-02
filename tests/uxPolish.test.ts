@@ -32,7 +32,8 @@ describe('Desktop PC smooth sliding controls & 3-2-1 start/resume countdowns', (
 
     const highlightSrc = readSrc('src/components/ui/SlidingHighlight.tsx');
     expect(highlightSrc).toContain('data-testid="sliding-highlight"');
-    expect(highlightSrc).toContain('SPRING_SLIDE');
+    expect(highlightSrc).toContain('SLIDE_TRANSITION_CSS');
+    expect(highlightSrc).toContain('parentElement');
   });
 
   it('uses 3 -> 2 -> 1 countdown for both initial game start and pause resume', () => {

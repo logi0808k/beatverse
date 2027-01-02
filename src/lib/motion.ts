@@ -29,6 +29,10 @@ export const SPRING_SLIDE: Transition = {
   mass: 0.78,
 };
 
+/** GPU-composited native CSS spring-like glide for SlidingHighlight (zero main-thread jank during heavy route mounts) */
+export const SLIDE_TRANSITION_CSS =
+  'transform 340ms cubic-bezier(0.22, 1.12, 0.36, 1), width 300ms cubic-bezier(0.22, 1, 0.36, 1), height 300ms cubic-bezier(0.22, 1, 0.36, 1), opacity 160ms ease, background-color 240ms ease, border-color 240ms ease';
+
 /** Smooth, weighty Apple sheet / inspector / page morphing physics */
 export const SPRING_FLUID: Transition = {
   type: 'spring',
