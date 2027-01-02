@@ -41,6 +41,7 @@ export interface EngineRunConfig {
   noteScale: number;
   keyBindings: string[];
   effectsEnabled: boolean;
+  playbackRate?: number;
   enableFail?: boolean;
   hardGauge?: boolean;
   autoPlay?: boolean;

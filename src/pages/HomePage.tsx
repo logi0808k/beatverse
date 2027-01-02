@@ -59,6 +59,11 @@ import { Button } from '../components/ui/Button';
 import { Card } from '../components/ui/Card';
 import { ChartArtwork } from '../components/ui/ChartArtwork';
 import { DifficultyBadge } from '../components/ui/Badge';
+import {
+  ScrollReveal,
+  StaggerRevealGrid,
+  StaggerRevealItem,
+} from '../components/ui/MotionPrimitives';
 import { ProgressBar } from '../components/ui/ProgressBar';
 import { SlidingHighlight } from '../components/ui/SlidingHighlight';
 
@@ -798,7 +803,7 @@ export function HomePage({
       </div>
 
       {/* Recent Plays */}
-      <section className="space-y-3">
+      <ScrollReveal className="space-y-3" delay={0.03}>
         <div className="flex items-center justify-between">
           <h2 className="text-lg font-extrabold tracking-tight text-white">최근 플레이</h2>
           <button
@@ -826,62 +831,63 @@ export function HomePage({
             )}
           </Card>
         ) : (
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <StaggerRevealGrid className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             {recentUnique.map((rec) => {
               const matchedChart = charts.find((c) => c.id === rec.chartId);
               return (
-                <Card
-                  key={rec.id}
-                  hoverable={Boolean(matchedChart)}
-                  onClick={() => matchedChart && onSelectChart(matchedChart)}
-                  className="group flex items-center gap-3 p-3"
-                >
-                  {matchedChart ? (
-                    <div className="relative h-13 w-16 shrink-0 overflow-hidden rounded-lg">
-                      <ChartArtwork chart={matchedChart} className="h-full w-full" />
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onQuickPlay(matchedChart);
-                        }}
-                        aria-label={`${matchedChart.title} 다시 플레이`}
-                        className="absolute inset-0 flex items-center justify-center bg-black/50 opacity-0 transition group-hover:opacity-100"
-                      >
-                        <Play className="h-4 w-4 fill-white text-white" />
-                      </button>
-                    </div>
-                  ) : (
-                    <div className="flex h-13 w-16 shrink-0 items-center justify-center rounded-lg bg-white/[0.06] font-display text-base font-black text-white">
-                      {rec.grade}
-                    </div>
-                  )}
-
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center justify-between gap-1.5">
-                      <DifficultyBadge difficulty={rec.difficulty} />
-                      <span className="font-display text-sm font-black text-[#EAB308]">
+                <StaggerRevealItem key={rec.id}>
+                  <Card
+                    hoverable={Boolean(matchedChart)}
+                    onClick={() => matchedChart && onSelectChart(matchedChart)}
+                    className="group flex items-center gap-3 p-3"
+                  >
+                    {matchedChart ? (
+                      <div className="relative h-13 w-16 shrink-0 overflow-hidden rounded-lg">
+                        <ChartArtwork chart={matchedChart} className="h-full w-full" />
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onQuickPlay(matchedChart);
+                          }}
+                          aria-label={`${matchedChart.title} 다시 플레이`}
+                          className="absolute inset-0 flex items-center justify-center bg-black/50 opacity-0 transition group-hover:opacity-100"
+                        >
+                          <Play className="h-4 w-4 fill-white text-white" />
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="flex h-13 w-16 shrink-0 items-center justify-center rounded-lg bg-white/[0.06] font-display text-base font-black text-white">
                         {rec.grade}
-                      </span>
+                      </div>
+                    )}
+
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center justify-between gap-1.5">
+                        <DifficultyBadge difficulty={rec.difficulty} />
+                        <span className="font-display text-sm font-black text-[#EAB308]">
+                          {rec.grade}
+                        </span>
+                      </div>
+                      <div className="mt-1 truncate text-xs font-bold text-white">
+                        {matchedChart ? resolveSongMainTitle(matchedChart) : rec.chartTitle}
+                      </div>
+                      <div className="mt-0.5 flex items-center justify-between text-[11px] text-white/55 bv-tabular">
+                        <span className="font-display font-semibold text-white/85">
+                          {formatNumber(rec.score)}
+                        </span>
+                        <span>
+                          {rec.accuracy.toFixed(1)}% · {formatRelativeDate(rec.playedAt)}
+                        </span>
+                      </div>
                     </div>
-                    <div className="mt-1 truncate text-xs font-bold text-white">
-                      {matchedChart ? resolveSongMainTitle(matchedChart) : rec.chartTitle}
-                    </div>
-                    <div className="mt-0.5 flex items-center justify-between text-[11px] text-white/55 bv-tabular">
-                      <span className="font-display font-semibold text-white/85">
-                        {formatNumber(rec.score)}
-                      </span>
-                      <span>
-                        {rec.accuracy.toFixed(1)}% · {formatRelativeDate(rec.playedAt)}
-                      </span>
-                    </div>
-                  </div>
-                </Card>
+                  </Card>
+                </StaggerRevealItem>
               );
             })}
-          </div>
+          </StaggerRevealGrid>
         )}
-      </section>
+      </ScrollReveal>
 
       {/* Clean Search Bar (Directly below Recent Plays — zero verbose copy) */}
       <section className="space-y-2.5">
@@ -1079,84 +1085,87 @@ export function HomePage({
       </section>
 
       {/* 인기 급상승 */}
-      <section className="space-y-3.5">
+      <ScrollReveal className="space-y-3.5">
         <SectionHeader
           title="인기 급상승"
           onShuffle={() => setTrendingShuffleSeed((s) => s + 1)}
           onViewAll={() => jumpToSearchTab({ tab: 'popular', sourceScope: 'all' })}
         />
 
-        <div className="grid gap-4 md:grid-cols-2">
+        <StaggerRevealGrid className="grid gap-4 md:grid-cols-2">
           {trendingGroups.map((group) => (
-            <WideSongBannerCard
-              key={group.groupId}
-              group={group}
-              isPreviewing={Boolean(
-                previewChart &&
-                  isPreviewPlaying &&
-                  group.charts.some((c) => c.id === previewChart.id)
-              )}
-              onHoverChart={onActiveChartChange}
-              onTogglePreview={togglePreviewChart}
-              onSelect={onSelectChart}
-              onQuickPlay={onQuickPlay}
-            />
+            <StaggerRevealItem key={group.groupId}>
+              <WideSongBannerCard
+                group={group}
+                isPreviewing={Boolean(
+                  previewChart &&
+                    isPreviewPlaying &&
+                    group.charts.some((c) => c.id === previewChart.id)
+                )}
+                onHoverChart={onActiveChartChange}
+                onTogglePreview={togglePreviewChart}
+                onSelect={onSelectChart}
+                onQuickPlay={onQuickPlay}
+              />
+            </StaggerRevealItem>
           ))}
-        </div>
-      </section>
+        </StaggerRevealGrid>
+      </ScrollReveal>
 
       {/* 추천 */}
-      <section className="space-y-3.5">
+      <ScrollReveal className="space-y-3.5">
         <SectionHeader
           title="추천"
           onShuffle={() => setRecommendShuffleSeed((s) => s + 1)}
           onViewAll={() => jumpToSearchTab({ tab: 'recommend', sourceScope: 'all' })}
         />
 
-        <div className="grid gap-4 md:grid-cols-2">
+        <StaggerRevealGrid className="grid gap-4 md:grid-cols-2">
           {recommendedGroups.map((group) => (
-            <WideSongBannerCard
-              key={group.groupId}
-              group={group}
-              isPreviewing={Boolean(
-                previewChart &&
-                  isPreviewPlaying &&
-                  group.charts.some((c) => c.id === previewChart.id)
-              )}
-              onHoverChart={onActiveChartChange}
-              onTogglePreview={togglePreviewChart}
-              onSelect={onSelectChart}
-              onQuickPlay={onQuickPlay}
-            />
+            <StaggerRevealItem key={group.groupId}>
+              <WideSongBannerCard
+                group={group}
+                isPreviewing={Boolean(
+                  previewChart &&
+                    isPreviewPlaying &&
+                    group.charts.some((c) => c.id === previewChart.id)
+                )}
+                onHoverChart={onActiveChartChange}
+                onTogglePreview={togglePreviewChart}
+                onSelect={onSelectChart}
+                onQuickPlay={onQuickPlay}
+              />
+            </StaggerRevealItem>
           ))}
-        </div>
-      </section>
+        </StaggerRevealGrid>
+      </ScrollReveal>
 
       {/* 신규 채보 */}
-      <section className="space-y-3.5">
+      <ScrollReveal className="space-y-3.5">
         <SectionHeader
           title="신규 채보"
           onViewAll={() => jumpToSearchTab({ tab: 'all', sourceScope: 'all' })}
         />
 
-        <div className="grid gap-4 md:grid-cols-2">
+        <StaggerRevealGrid className="grid gap-4 md:grid-cols-2">
           {newestGroups.map((group) => (
-            <WideSongBannerCard
-              key={group.groupId}
-              group={group}
-              isPreviewing={Boolean(
-                previewChart &&
-                  isPreviewPlaying &&
-                  group.charts.some((c) => c.id === previewChart.id)
-              )}
-              onHoverChart={onActiveChartChange}
-              onTogglePreview={togglePreviewChart}
-              onSelect={onSelectChart}
-              onQuickPlay={onQuickPlay}
-            />
+            <StaggerRevealItem key={group.groupId}>
+              <WideSongBannerCard
+                group={group}
+                isPreviewing={Boolean(
+                  previewChart &&
+                    isPreviewPlaying &&
+                    group.charts.some((c) => c.id === previewChart.id)
+                )}
+                onHoverChart={onActiveChartChange}
+                onTogglePreview={togglePreviewChart}
+                onSelect={onSelectChart}
+                onQuickPlay={onQuickPlay}
+              />
+            </StaggerRevealItem>
           ))}
-        </div>
-      </section>
+        </StaggerRevealGrid>
+      </ScrollReveal>
     </div>
   );
 }

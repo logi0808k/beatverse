@@ -32,12 +32,14 @@ import { sharedAudioEngine } from '../../lib/audioSynth';
 import { useDeviceMode } from '../../lib/device';
 import { SPRING_CHEWY, SPRING_SNAPPY } from '../../lib/motion';
 import { getPlateById, getTierByLp } from '../../lib/pvpLadder';
+import { installDesktopSmoothScroll } from '../../lib/smoothScroll';
 import { acknowledgeOwnWarningApi, fetchOwnModerationNotice } from '../../services/apiClient';
 import { APP_BETA_VERSION, type UserWarningItem } from '../../types/beta';
 import { cn } from '../../lib/utils';
 import type { AppRoute, Chart } from '../../types/game';
 import { AmbientBackdrop } from './AmbientBackdrop';
 import { Button } from '../ui/Button';
+import { HeaderScrollProgress, ScrollToTopButton } from '../ui/MotionPrimitives';
 import { SlidingHighlight } from '../ui/SlidingHighlight';
 
 type PrimaryHubId = 'home' | 'play' | 'studio' | 'arena' | 'account';
@@ -81,6 +83,7 @@ export function AppShell({
   route,
   ambientChart = null,
   ladderLp = 1050,
+  scrollLocked = false,
   pvpQueued = false,
   pvpQueueElapsedSec = 0,
   onCancelQueue,
@@ -95,6 +98,7 @@ export function AppShell({
   route: AppRoute;
   ambientChart?: Chart | null;
   ladderLp?: number;
+  scrollLocked?: boolean;
   pvpQueued?: boolean;
   pvpQueueElapsedSec?: number;
   onCancelQueue?: () => void;
@@ -126,6 +130,7 @@ export function AppShell({
 
   const [volumePopoverOpen, setVolumePopoverOpen] = useState(false);
   const [noticePopoverOpen, setNoticePopoverOpen] = useState(false);
+  const [headerScrolled, setHeaderScrolled] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(
     () => typeof document !== 'undefined' && Boolean(document.fullscreenElement)
   );
@@ -149,6 +154,28 @@ export function AppShell({
     const onFs = () => setIsFullscreen(Boolean(document.fullscreenElement));
     document.addEventListener('fullscreenchange', onFs);
     return () => document.removeEventListener('fullscreenchange', onFs);
+  }, []);
+
+  // Silky Desktop PC inertial wheel scrolling (strictly PC-only; Mobile keeps 100% native touch inertia)
+  useEffect(() => {
+    if (isMobileUi || !settings.animationsEnabled || scrollLocked) return;
+    return installDesktopSmoothScroll();
+  }, [isMobileUi, scrollLocked, settings.animationsEnabled]);
+
+  // Subtle header surface elevation once scrolled past top
+  useEffect(() => {
+    let ticking = false;
+    const onScroll = () => {
+      if (ticking) return;
+      ticking = true;
+      window.requestAnimationFrame(() => {
+        ticking = false;
+        setHeaderScrolled(window.scrollY > 12);
+      });
+    };
+    onScroll();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
   }, []);
 
   useEffect(() => {
@@ -227,7 +254,14 @@ export function AppShell({
       <AmbientBackdrop activeChart={ambientChart} />
 
       {/* Top Bar: Dedicated Desktop Launcher Bar vs Compact Mobile Header */}
-      <header className="sticky top-0 z-40 border-b border-white/[0.07] bg-[#080B13]/72 backdrop-blur-2xl">
+      <header
+        className={cn(
+          'sticky top-0 z-40 border-b backdrop-blur-2xl transition-[background-color,border-color,box-shadow] duration-300',
+          headerScrolled
+            ? 'border-white/[0.11] bg-[#080B13]/88 shadow-[0_10px_30px_-12px_rgba(0,0,0,0.7)]'
+            : 'border-white/[0.07] bg-[#080B13]/72'
+        )}
+      >
         <div
           className={cn(
             'mx-auto flex max-w-[1440px] items-center justify-between',
@@ -621,11 +655,20 @@ export function AppShell({
             </motion.div>
           )}
         </AnimatePresence>
+        <HeaderScrollProgress hidden={scrollLocked} />
       </header>
 
       {/* Background AI Chart Generation Status Bar (survives route switches) */}
-      {route !== 'studio' && (aiGenerating || aiHasUnreadResult || aiHasUnreadError) && (
-        <div className="relative z-10 mx-auto w-full max-w-[1440px] px-4 pt-4 sm:px-6">
+      <AnimatePresence>
+        {route !== 'studio' && (aiGenerating || aiHasUnreadResult || aiHasUnreadError) && (
+          <motion.div
+            key="ai-bg-status"
+            initial={{ opacity: 0, y: -8 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -8 }}
+            transition={SPRING_CHEWY}
+            className="relative z-10 mx-auto w-full max-w-[1440px] px-4 pt-4 sm:px-6"
+          >
           <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-white/12 bg-[#11151E]/92 px-3.5 py-2 text-xs backdrop-blur-xl">
             <div className="flex min-w-0 flex-1 items-center gap-2.5">
               {aiGenerating ? (
@@ -691,8 +734,9 @@ export function AppShell({
               )}
             </div>
           </div>
-        </div>
-      )}
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* Account Ban / Warning Notice Banners */}
       {(activeBan || unreadWarnings.length > 0) && (
@@ -750,7 +794,12 @@ export function AppShell({
           isMobileUi ? 'pb-28' : 'pb-6'
         )}
       >
-        <div className="mx-auto flex max-w-[1440px] flex-col items-center justify-between gap-2 px-6 sm:flex-row">
+        <div
+          className={cn(
+            'mx-auto flex max-w-[1440px] flex-col items-center justify-between gap-2 px-6 sm:flex-row',
+            !isMobileUi && 'pr-32'
+          )}
+        >
           <div className="flex items-center gap-2">
             <span className="font-display font-bold tracking-wider text-white/70">BEATVERSE</span>
             <span className="rounded-md bg-white/[0.06] px-1.5 py-0.5 font-display text-[9px] font-bold text-[var(--bv-primary)]">
@@ -798,6 +847,9 @@ export function AppShell({
           </div>
         </div>
       </footer>
+
+      {/* Floating Scroll-to-Top Button */}
+      <ScrollToTopButton isMobileUi={isMobileUi} hidden={route === 'studio' || scrollLocked} />
 
       {/* Subtle Floating Bug Report Button */}
       {route !== 'studio' && (

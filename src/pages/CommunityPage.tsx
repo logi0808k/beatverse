@@ -7,6 +7,11 @@ import { Button } from '../components/ui/Button';
 import { Card } from '../components/ui/Card';
 import { ChartArtwork } from '../components/ui/ChartArtwork';
 import { DifficultyBadge, SourceBadge } from '../components/ui/Badge';
+import {
+  ScrollReveal,
+  StaggerRevealGrid,
+  StaggerRevealItem,
+} from '../components/ui/MotionPrimitives';
 import { SlidingHighlight } from '../components/ui/SlidingHighlight';
 
 export function CommunityPage({
@@ -124,83 +129,86 @@ export function CommunityPage({
               : '표시할 커뮤니티 맵이 없습니다.'}
         </Card>
       ) : (
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+        <StaggerRevealGrid key={tab} className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
           {communityCharts.map((c) => (
-            <Card
-              key={c.id}
-              hoverable
-              onClick={() => onSelectChart(c)}
-              className="group flex flex-col overflow-hidden p-0"
-            >
-              <div className="relative aspect-[16/9] overflow-hidden bg-black/40">
-                <ChartArtwork
-                  chart={c}
-                  className="h-full w-full"
-                  imgClassName="transition duration-300 group-hover:scale-105"
-                />
-                <div className="absolute inset-0 bg-gradient-to-t from-[#0B0B12] via-transparent to-transparent" />
-                <div className="absolute left-2.5 top-2.5 flex gap-1.5">
-                  <DifficultyBadge difficulty={c.difficulty} rating={c.levelRating} />
-                  <span className="rounded-lg bg-black/65 px-2 py-0.5 font-display text-[10px] font-bold text-[#00D9FF]">
-                    {c.keyCount}K
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onQuickPlay(c);
-                  }}
-                  aria-label="플레이"
-                  className="absolute bottom-2.5 right-2.5 flex h-9 w-9 items-center justify-center rounded-full bg-white text-[#090B10] shadow-lg transition hover:bg-white/90"
-                >
-                  <Play className="ml-0.5 h-4 w-4 fill-current" />
-                </button>
-              </div>
-              <div className="flex flex-1 flex-col p-3.5">
-                <div className="flex items-start justify-between gap-2">
-                  <div className="flex min-w-0 items-center gap-1.5">
-                    {isOfficialChart(c) && (
-                      <CheckCircle2
-                        aria-label="인증된 공식 오리지널"
-                        className="h-3.5 w-3.5 shrink-0 fill-[#34D399] text-[#081018]"
-                      />
-                    )}
-                    <h3 className="line-clamp-1 text-sm font-bold text-[var(--bv-text)]">{c.title}</h3>
+            <StaggerRevealItem key={c.id}>
+              <Card
+                hoverable
+                onClick={() => onSelectChart(c)}
+                className="group flex h-full flex-col overflow-hidden p-0"
+              >
+                <div className="relative aspect-[16/9] overflow-hidden bg-black/40">
+                  <ChartArtwork
+                    chart={c}
+                    className="h-full w-full"
+                    imgClassName="transition duration-300 group-hover:scale-105"
+                  />
+                  <div className="absolute inset-0 bg-gradient-to-t from-[#0B0B12] via-transparent to-transparent" />
+                  <div className="absolute left-2.5 top-2.5 flex gap-1.5">
+                    <DifficultyBadge difficulty={c.difficulty} rating={c.levelRating} />
+                    <span className="rounded-lg bg-black/65 px-2 py-0.5 font-display text-[10px] font-bold text-[#00D9FF]">
+                      {c.keyCount}K
+                    </span>
                   </div>
-                  <SourceBadge source={c.source} isOfficial={isOfficialChart(c)} />
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onQuickPlay(c);
+                    }}
+                    aria-label="플레이"
+                    className="absolute bottom-2.5 right-2.5 flex h-9 w-9 items-center justify-center rounded-full bg-white text-[#090B10] shadow-lg transition hover:scale-105 hover:bg-white/90"
+                  >
+                    <Play className="ml-0.5 h-4 w-4 fill-current" />
+                  </button>
                 </div>
-                <p className="mt-0.5 text-xs text-[var(--bv-text-muted)]">by {c.creatorName}</p>
-                <div className="mt-auto flex items-center justify-between pt-3 text-[11px] text-[var(--bv-text-subtle)]">
-                  <span>{formatTime(c.endTimeSec - c.startTimeSec)} · {c.bpm} BPM</span>
-                  <span className="inline-flex items-center gap-1">
-                    <Heart className="h-3 w-3" /> {c.likeCount}
-                  </span>
+                <div className="flex flex-1 flex-col p-3.5">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex min-w-0 items-center gap-1.5">
+                      {isOfficialChart(c) && (
+                        <CheckCircle2
+                          aria-label="인증된 공식 오리지널"
+                          className="h-3.5 w-3.5 shrink-0 fill-[#34D399] text-[#081018]"
+                        />
+                      )}
+                      <h3 className="line-clamp-1 text-sm font-bold text-[var(--bv-text)]">{c.title}</h3>
+                    </div>
+                    <SourceBadge source={c.source} isOfficial={isOfficialChart(c)} />
+                  </div>
+                  <p className="mt-0.5 text-xs text-[var(--bv-text-muted)]">by {c.creatorName}</p>
+                  <div className="mt-auto flex items-center justify-between pt-3 text-[11px] text-[var(--bv-text-subtle)]">
+                    <span>{formatTime(c.endTimeSec - c.startTimeSec)} · {c.bpm} BPM</span>
+                    <span className="inline-flex items-center gap-1">
+                      <Heart className="h-3 w-3" /> {c.likeCount}
+                    </span>
+                  </div>
                 </div>
-              </div>
-            </Card>
+              </Card>
+            </StaggerRevealItem>
           ))}
-        </div>
+        </StaggerRevealGrid>
       )}
 
       {/* Community creators summary when live maps exist */}
       {creators.length > 0 && (
-        <Card className="space-y-3 p-5">
-          <h2 className="text-base font-bold text-[var(--bv-text)]">활발한 제작자</h2>
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            {creators.slice(0, 8).map((cr) => (
-              <div
-                key={cr.name}
-                className="flex items-center justify-between rounded-xl bg-[var(--bv-bg-elevated)] p-3 text-xs"
-              >
-                <span className="font-bold text-[var(--bv-text)]">{cr.name}</span>
-                <span className="text-[var(--bv-text-muted)]">
-                  맵 {cr.count} · ♥ {cr.likes}
-                </span>
-              </div>
-            ))}
-          </div>
-        </Card>
+        <ScrollReveal>
+          <Card className="space-y-3 p-5">
+            <h2 className="text-base font-bold text-[var(--bv-text)]">활발한 제작자</h2>
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              {creators.slice(0, 8).map((cr) => (
+                <div
+                  key={cr.name}
+                  className="flex items-center justify-between rounded-xl bg-[var(--bv-bg-elevated)] p-3 text-xs transition hover:bg-white/[0.06]"
+                >
+                  <span className="font-bold text-[var(--bv-text)]">{cr.name}</span>
+                  <span className="text-[var(--bv-text-muted)]">
+                    맵 {cr.count} · ♥ {cr.likes}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </Card>
+        </ScrollReveal>
       )}
     </div>
   );

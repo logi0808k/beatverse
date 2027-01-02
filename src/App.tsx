@@ -848,6 +848,7 @@ export default function App() {
         route={route}
         ambientChart={ambientChart ?? selectedChart ?? charts[0] ?? null}
         ladderLp={ladderLp}
+        scrollLocked={Boolean(playingChart || pvpPlayingChart || playResult)}
         pvpQueued={pvpQueued}
         pvpQueueElapsedSec={pvpQueueElapsedSec}
         onCancelQueue={() => pvpClientRef.current?.leaveQueue()}

@@ -54,6 +54,7 @@ export function ResultView({
   const { isMobileUi } = useDeviceMode();
   const [displayScore, setDisplayScore] = useState(0);
   const [displayAcc, setDisplayAcc] = useState(0);
+  const [displayCombo, setDisplayCombo] = useState(0);
   const [offsetApplied, setOffsetApplied] = useState(false);
   const [calibModalOpen, setCalibModalOpen] = useState(false);
 
@@ -92,7 +93,7 @@ export function ResultView({
     );
   };
 
-  // Smooth counting animation for final score & accuracy
+  // Smooth counting animation for final score, accuracy & max combo
   useEffect(() => {
     const start = performance.now();
     const duration = 950;
@@ -102,11 +103,12 @@ export function ResultView({
       const ease = 1 - Math.pow(1 - p, 3);
       setDisplayScore(Math.round(result.score * ease));
       setDisplayAcc(Math.round(result.accuracy * ease * 100) / 100);
+      setDisplayCombo(Math.round(result.maxCombo * ease));
       if (p < 1) raf = requestAnimationFrame(step);
     };
     raf = requestAnimationFrame(step);
     return () => cancelAnimationFrame(raf);
-  }, [result.score, result.accuracy]);
+  }, [result.score, result.accuracy, result.maxCombo]);
 
   const lvlState = getLevelStateFromTotalXp(totalXpAfter);
   const isTestPlay = Boolean(result.isTestPlay);
@@ -269,10 +271,10 @@ export function ResultView({
             </div>
 
             <motion.div
-              initial={{ scale: 0.5, rotate: -8 }}
-              animate={{ scale: 1, rotate: 0 }}
-              transition={{ type: 'spring', stiffness: 320, damping: 18, delay: 0.15 }}
-              className="flex h-20 w-20 items-center justify-center rounded-2xl border-2 font-display text-4xl font-black"
+              initial={{ scale: 0.45, rotate: -10, opacity: 0 }}
+              animate={{ scale: 1, rotate: 0, opacity: 1 }}
+              transition={{ type: 'spring', stiffness: 360, damping: 18, delay: 0.14 }}
+              className="relative flex h-20 w-20 items-center justify-center overflow-hidden rounded-2xl border-2 font-display text-4xl font-black"
               style={{
                 borderColor: gradeColor,
                 color: gradeColor,
@@ -280,13 +282,21 @@ export function ResultView({
                 backgroundColor: `${gradeColor}14`,
               }}
             >
-              {isStageOut ? 'OUT' : result.grade}
+              {!isStageOut && (result.grade === 'S+' || result.grade === 'S' || result.fullCombo) && (
+                <span className="bv-grade-sheen pointer-events-none absolute inset-0" />
+              )}
+              <span className="relative z-10">{isStageOut ? 'OUT' : result.grade}</span>
             </motion.div>
           </div>
 
           {/* Primary KPIs */}
           <div className="mt-6 grid gap-4 sm:grid-cols-3">
-            <div className="rounded-2xl bg-black/30 p-4">
+            <motion.div
+              initial={{ opacity: 0, y: 12 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ delay: 0.08, duration: 0.32, ease: [0.22, 1, 0.36, 1] }}
+              className="rounded-2xl bg-black/30 p-4"
+            >
               <div className="text-xs text-[var(--bv-text-muted)]">최종 점수</div>
               {isTestPlay ? (
                 <>
@@ -299,7 +309,7 @@ export function ResultView({
                 </>
               ) : (
                 <>
-                  <div className="mt-1 font-display text-3xl font-extrabold text-[var(--bv-text)]">
+                  <div className="mt-1 font-display text-3xl font-extrabold text-[var(--bv-text)] bv-tabular">
                     {formatNumber(displayScore)}
                   </div>
                   <div className="mt-1 text-[11px]">
@@ -314,22 +324,32 @@ export function ResultView({
                   </div>
                 </>
               )}
-            </div>
+            </motion.div>
 
-            <div className="rounded-2xl bg-black/30 p-4">
+            <motion.div
+              initial={{ opacity: 0, y: 12 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ delay: 0.14, duration: 0.32, ease: [0.22, 1, 0.36, 1] }}
+              className="rounded-2xl bg-black/30 p-4"
+            >
               <div className="text-xs text-[var(--bv-text-muted)]">정확도</div>
-              <div className="mt-1 font-display text-3xl font-extrabold text-[#00D9FF]">
+              <div className="mt-1 font-display text-3xl font-extrabold text-[#00D9FF] bv-tabular">
                 {displayAcc.toFixed(2)}%
               </div>
               <div className="mt-1 text-[11px] text-[var(--bv-text-subtle)]">
                 판정 총 {result.totalJudgements}회
               </div>
-            </div>
+            </motion.div>
 
-            <div className="rounded-2xl bg-black/30 p-4">
+            <motion.div
+              initial={{ opacity: 0, y: 12 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ delay: 0.2, duration: 0.32, ease: [0.22, 1, 0.36, 1] }}
+              className="rounded-2xl bg-black/30 p-4"
+            >
               <div className="text-xs text-[var(--bv-text-muted)]">최고 콤보</div>
-              <div className="mt-1 font-display text-3xl font-extrabold text-[#C1A3FF]">
-                {result.maxCombo}
+              <div className="mt-1 font-display text-3xl font-extrabold text-[#C1A3FF] bv-tabular">
+                {displayCombo}
               </div>
               <div className="mt-1 text-[11px] text-[var(--bv-text-subtle)]">
                 {result.fullCombo ? 'MISS 없이 완벽 완주!' : `MISS ${result.counts.MISS}회`}
@@ -337,37 +357,77 @@ export function ResultView({
                   <span> · 평균 오차 {result.avgAbsErrorMs.toFixed(1)}ms</span>
                 )}
               </div>
-            </div>
+            </motion.div>
           </div>
 
-          {(typeof result.fastCount === 'number' || typeof result.lateCount === 'number') && (
-            <div className="mt-3 flex flex-wrap items-center justify-center gap-4 text-[11px] text-[var(--bv-text-muted)]">
-              <span>
-                FAST <strong className="font-display text-[#00D9FF]">{result.fastCount ?? 0}</strong>
-              </span>
-              <span className="h-3 w-px bg-white/15" />
-              <span>
-                LATE <strong className="font-display text-[#FFBE3B]">{result.lateCount ?? 0}</strong>
-              </span>
-              {typeof result.avgAbsErrorMs === 'number' && (
-                <>
-                  <span className="h-3 w-px bg-white/15" />
-                  <span>
-                    평균 타이밍 오차{' '}
-                    <strong className="font-display text-[var(--bv-text)]">
-                      {result.avgAbsErrorMs.toFixed(1)}ms
-                    </strong>
-                    {typeof result.meanSignedErrorMs === 'number' && Math.abs(result.meanSignedErrorMs) >= 1 && (
-                      <span className="ml-1 text-[var(--bv-text-subtle)]">
-                        ({result.meanSignedErrorMs > 0 ? `+${result.meanSignedErrorMs}` : result.meanSignedErrorMs}ms{' '}
-                        {result.meanSignedErrorMs > 0 ? 'LATE' : 'FAST'})
-                      </span>
-                    )}
-                  </span>
-                </>
-              )}
-            </div>
-          )}
+          {(typeof result.fastCount === 'number' || typeof result.lateCount === 'number') && (() => {
+            const fastC = result.fastCount ?? 0;
+            const lateC = result.lateCount ?? 0;
+            const onTimeC = Math.max(0, hitSamples - fastC - lateC);
+            const totalTimed = Math.max(1, fastC + onTimeC + lateC);
+            const fastPct = (fastC / totalTimed) * 100;
+            const onTimePct = (onTimeC / totalTimed) * 100;
+            const latePct = (lateC / totalTimed) * 100;
+            const meanSigned = result.meanSignedErrorMs ?? 0;
+            const markerPct = Math.max(6, Math.min(94, 50 + (meanSigned / 120) * 44));
+            return (
+              <div className="mt-4 space-y-2 rounded-2xl border border-white/[0.06] bg-black/25 px-4 py-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--bv-text-muted)]">
+                  <div className="flex items-center gap-3 bv-tabular">
+                    <span>
+                      FAST <strong className="font-display text-[#38BDF8]">{fastC}</strong>
+                    </span>
+                    <span className="h-3 w-px bg-white/15" />
+                    <span>
+                      ON-TIME <strong className="font-display text-[#34D399]">{onTimeC}</strong>
+                    </span>
+                    <span className="h-3 w-px bg-white/15" />
+                    <span>
+                      LATE <strong className="font-display text-[#FBBF24]">{lateC}</strong>
+                    </span>
+                  </div>
+                  {typeof result.avgAbsErrorMs === 'number' && (
+                    <span className="bv-tabular">
+                      평균 타이밍 오차{' '}
+                      <strong className="font-display text-[var(--bv-text)]">
+                        {result.avgAbsErrorMs.toFixed(1)}ms
+                      </strong>
+                      {Math.abs(meanSigned) >= 1 && (
+                        <span className="ml-1 text-[var(--bv-text-subtle)]">
+                          ({meanSigned > 0 ? `+${meanSigned}` : meanSigned}ms{' '}
+                          {meanSigned > 0 ? 'LATE' : 'FAST'})
+                        </span>
+                      )}
+                    </span>
+                  )}
+                </div>
+                <div className="relative flex h-2 w-full overflow-hidden rounded-full bg-white/[0.06]">
+                  <motion.div
+                    initial={{ width: 0 }}
+                    animate={{ width: `${fastPct}%` }}
+                    transition={{ duration: 0.65, delay: 0.18, ease: [0.22, 1, 0.36, 1] }}
+                    className="h-full bg-[#38BDF8]/80"
+                  />
+                  <motion.div
+                    initial={{ width: 0 }}
+                    animate={{ width: `${onTimePct}%` }}
+                    transition={{ duration: 0.65, delay: 0.24, ease: [0.22, 1, 0.36, 1] }}
+                    className="h-full bg-[#34D399]/80"
+                  />
+                  <motion.div
+                    initial={{ width: 0 }}
+                    animate={{ width: `${latePct}%` }}
+                    transition={{ duration: 0.65, delay: 0.3, ease: [0.22, 1, 0.36, 1] }}
+                    className="h-full bg-[#FBBF24]/80"
+                  />
+                  <span
+                    className="pointer-events-none absolute top-0 bottom-0 w-[2px] -translate-x-1/2 bg-white shadow"
+                    style={{ left: `${markerPct}%` }}
+                  />
+                </div>
+              </div>
+            );
+          })()}
 
           {/* Post-Play Automatic Keyboard Offset Recommendation */}
           {offsetSuggestion.shouldSuggest && !offsetApplied && (
@@ -398,27 +458,54 @@ export function ResultView({
             </div>
           )}
 
-          {/* Judgement Breakdown */}
+          {/* Judgement Breakdown with animated ratio bars */}
           <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
             {[
               { label: 'PERFECT', val: result.counts.PERFECT, color: '#00D9FF', weight: '100%' },
               { label: 'GOOD', val: result.counts.GOOD, color: '#2DE0A0', weight: '70%' },
               { label: 'OFFBEAT', val: result.counts.OFFBEAT, color: '#FFBE3B', weight: '30%' },
               { label: 'MISS', val: result.counts.MISS, color: '#FF4F7D', weight: '0%' },
-            ].map((row) => (
-              <div
-                key={row.label}
-                className="rounded-2xl border border-white/6 bg-[var(--bv-bg-elevated)] p-3.5 text-center"
-              >
-                <div className="font-display text-[11px] font-bold" style={{ color: row.color }}>
-                  {row.label}
-                </div>
-                <div className="mt-1 font-display text-2xl font-extrabold text-[var(--bv-text)]">
-                  {row.val}
-                </div>
-                <div className="text-[10px] text-[var(--bv-text-subtle)]">가중치 {row.weight}</div>
-              </div>
-            ))}
+            ].map((row, idx) => {
+              const totalJ = Math.max(1, result.totalJudgements);
+              const sharePct = Math.round((row.val / totalJ) * 1000) / 10;
+              return (
+                <motion.div
+                  key={row.label}
+                  initial={{ opacity: 0, y: 12, scale: 0.96 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  transition={{
+                    delay: 0.16 + idx * 0.055,
+                    duration: 0.34,
+                    ease: [0.22, 1, 0.36, 1],
+                  }}
+                  className="rounded-2xl border border-white/6 bg-[var(--bv-bg-elevated)] p-3.5 text-center"
+                >
+                  <div className="font-display text-[11px] font-bold" style={{ color: row.color }}>
+                    {row.label}
+                  </div>
+                  <div className="mt-1 font-display text-2xl font-extrabold text-[var(--bv-text)] bv-tabular">
+                    {row.val}
+                  </div>
+                  <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-white/[0.06]">
+                    <motion.div
+                      initial={{ width: 0 }}
+                      animate={{ width: `${Math.min(100, sharePct)}%` }}
+                      transition={{
+                        delay: 0.28 + idx * 0.06,
+                        duration: 0.65,
+                        ease: [0.22, 1, 0.36, 1],
+                      }}
+                      className="h-full rounded-full"
+                      style={{ backgroundColor: row.color }}
+                    />
+                  </div>
+                  <div className="mt-1.5 flex items-center justify-between text-[10px] text-[var(--bv-text-subtle)] bv-tabular">
+                    <span>{sharePct.toFixed(1)}%</span>
+                    <span>가중치 {row.weight}</span>
+                  </div>
+                </motion.div>
+              );
+            })}
           </div>
 
           {/* XP & Level Progression (suppressed on Studio test play) */}

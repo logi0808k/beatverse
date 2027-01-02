@@ -285,7 +285,16 @@ export function SettingsPage() {
                 onChange={(e) => updateSettings({ animationsEnabled: e.target.checked })}
                 className="accent-[#9B6CFF]"
               />
-              애니메이션 활성화
+              애니메이션 & 부드러운 스크롤 활성화
+            </label>
+            <label className="flex cursor-pointer items-center gap-2">
+              <input
+                type="checkbox"
+                checked={settings.showFastLate !== false}
+                onChange={(e) => updateSettings({ showFastLate: e.target.checked })}
+                className="accent-[#00D9FF]"
+              />
+              FAST/LATE & 실시간 타이밍 바 표시
             </label>
           </div>
         </Card>

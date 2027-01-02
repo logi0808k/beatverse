@@ -101,14 +101,18 @@ export function SlidingHighlight({
       const activeEl = container.querySelector<HTMLElement>('[data-slide-active="true"]');
       if (activeEl) ro.observe(activeEl);
     }
-    window.addEventListener('resize', measure);
+    const onResize = () => {
+      measure();
+      window.requestAnimationFrame(measure);
+    };
+    window.addEventListener('resize', onResize);
 
     return () => {
       cancelled = true;
       window.cancelAnimationFrame(raf);
       if (enableAnimTimer !== null) window.clearTimeout(enableAnimTimer);
       ro?.disconnect();
-      window.removeEventListener('resize', measure);
+      window.removeEventListener('resize', onResize);
     };
   }, [activeKey, canAnimate, containerRef, insetX, insetY]);
 

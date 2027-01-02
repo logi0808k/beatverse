@@ -20,8 +20,8 @@ export function ProgressBar({
       <motion.div
         initial={{ width: 0 }}
         animate={{ width: `${pct}%` }}
-        transition={{ duration: 0.5, ease: [0.22, 1, 0.36, 1] }}
-        className={cn('h-full rounded-full', colorClass)}
+        transition={{ duration: 0.58, ease: [0.22, 1, 0.36, 1] }}
+        className={cn('bv-progress-gleam h-full rounded-full', colorClass)}
       />
     </div>
   );

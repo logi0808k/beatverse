@@ -11,6 +11,7 @@ import {
   judgeTiming,
 } from './scoring';
 import type { EngineRunConfig, HudSnapshot } from './types';
+import { VisualClockSmoother } from './visualClock';
 
 interface RuntimeNote extends ChartNote {
   state: 'pending' | 'holding' | 'hit' | 'missed';
@@ -18,10 +19,24 @@ interface RuntimeNote extends ChartNote {
 }
 
 interface HitBurst {
+  active: boolean;
   lane: number;
   color: string;
   startAt: number;
   judgement: JudgementType;
+}
+
+interface HitSpark {
+  active: boolean;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  size: number;
+  age: number;
+  maxLife: number;
+  color: string;
+  kind: 'shard' | 'ember';
 }
 
 interface FloatingJudge {
@@ -32,10 +47,15 @@ interface FloatingJudge {
 }
 
 interface ErrorTick {
+  active: boolean;
   deltaMs: number;
   color: string;
   at: number;
 }
+
+const MAX_BURSTS = 24;
+const MAX_SPARKS = 112;
+const MAX_ERROR_TICKS = 32;
 
 export interface LaneGeometry {
   boardX: number;
@@ -112,15 +132,36 @@ export class RhythmEngine {
   private fastCount = 0;
   private lateCount = 0;
   private errorTicks: ErrorTick[] = [];
+  private errorTickCursor = 0;
+  private smoothedErrorMs = 0;
   private fps = 60;
   private fpsFrames = 0;
   private fpsLastSample = 0;
   private visibleNoteCount = 0;
 
+  // Sub-millisecond smooth visual playhead (eliminates discrete audio quantum judder on 60/120/144Hz)
+  private visualClock = new VisualClockSmoother();
+
   private keyPressed: boolean[] = [];
   private laneGlow: number[] = [];
+  private receptorImpact: number[] = [];
+  private receptorImpactColor: string[] = [];
+  private laneMissFlash: number[] = [];
+  private judgeShake = 0;
+  private holdEmberAcc = 0;
+
+  // Fixed-capacity zero-GC VFX pools
   private bursts: HitBurst[] = [];
+  private burstCursor = 0;
+  private sparks: HitSpark[] = [];
+  private sparkCursor = 0;
   private floatingJudge: FloatingJudge | null = null;
+
+  // Cached Canvas gradients rebuilt only on resize/skin change
+  private cachedLeftRailGrad: CanvasGradient | null = null;
+  private cachedRightRailGrad: CanvasGradient | null = null;
+  private cachedJudgeLineGrad: CanvasGradient | null = null;
+  private cachedGradKey = '';
 
   private rafId: number | null = null;
   private started = false;
@@ -170,6 +211,36 @@ export class RhythmEngine {
     this.totalJudgements = Math.max(1, countTotalJudgements(cfg.chart.notes));
     this.keyPressed = new Array(cfg.chart.keyCount).fill(false);
     this.laneGlow = new Array(cfg.chart.keyCount).fill(0);
+    this.receptorImpact = new Array(cfg.chart.keyCount).fill(0);
+    this.receptorImpactColor = new Array(cfg.chart.keyCount).fill('#22D3EE');
+    this.laneMissFlash = new Array(cfg.chart.keyCount).fill(0);
+
+    // Pre-allocate zero-GC VFX pools once at construction
+    this.bursts = Array.from({ length: MAX_BURSTS }, () => ({
+      active: false,
+      lane: 0,
+      color: '#00D9FF',
+      startAt: 0,
+      judgement: 'PERFECT' as JudgementType,
+    }));
+    this.sparks = Array.from({ length: MAX_SPARKS }, () => ({
+      active: false,
+      x: 0,
+      y: 0,
+      vx: 0,
+      vy: 0,
+      size: 2,
+      age: 0,
+      maxLife: 0.35,
+      color: '#00D9FF',
+      kind: 'shard' as const,
+    }));
+    this.errorTicks = Array.from({ length: MAX_ERROR_TICKS }, () => ({
+      active: false,
+      deltaMs: 0,
+      color: '#00D9FF',
+      at: 0,
+    }));
 
     this.keyDownBound = (e) => this.handleKeyDown(e);
     this.keyUpBound = (e) => this.handleKeyUp(e);
@@ -190,6 +261,7 @@ export class RhythmEngine {
     const now = performance.now();
     this.lastFrameMs = now;
     this.fpsLastSample = now;
+    this.visualClock.reset(this.getChartTimeMs(), now);
     this.pushHud(true, 0);
     const loop = (ts: number) => {
       if (this.disposed) return;
@@ -213,6 +285,7 @@ export class RhythmEngine {
 
   setPaused(p: boolean) {
     this.paused = p;
+    this.visualClock.reset(this.getChartTimeMs(), performance.now());
     if (p) {
       this.keyPressed.fill(false);
       // Mark active holds so resuming checks cleanly instead of silently auto-PERFECTing forever
@@ -255,6 +328,7 @@ export class RhythmEngine {
       this.laneSkin = getSkinById(this.cfg.skins.laneBg);
       this.judgeSkin = getSkinById(this.cfg.skins.judgeEffect);
       this.comboSkin = getSkinById(this.cfg.skins.comboEffect);
+      this.cachedGradKey = '';
     }
     if (!this.started && !this.disposed) {
       this.renderPreviewFrame();
@@ -323,6 +397,7 @@ export class RhythmEngine {
     this.canvas.width = Math.floor(this.width * this.dpr);
     this.canvas.height = Math.floor(this.height * this.dpr);
     this.ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    this.cachedGradKey = '';
     if (!this.started && !this.disposed) {
       this.render(performance.now());
     }
@@ -492,19 +567,24 @@ export class RhythmEngine {
     const now = performance.now();
     if (typeof deltaMs === 'number' && Number.isFinite(deltaMs)) {
       this.lastDeltaMs = Math.round(deltaMs);
+      const clampedDelta = Math.max(-180, Math.min(180, deltaMs));
       if (j !== 'MISS') {
         this.errorSumAbs += Math.abs(deltaMs);
         this.errorSumSigned += deltaMs;
         this.errorSamples += 1;
+        this.smoothedErrorMs =
+          this.errorSamples === 1
+            ? clampedDelta
+            : this.smoothedErrorMs * 0.8 + clampedDelta * 0.2;
         if (deltaMs < -8) this.fastCount += 1;
         else if (deltaMs > 8) this.lateCount += 1;
       }
-      this.errorTicks.push({
-        deltaMs: Math.max(-180, Math.min(180, deltaMs)),
-        color: this.getJudgementColor(j),
-        at: now,
-      });
-      if (this.errorTicks.length > 24) this.errorTicks.shift();
+      const tickSlot = this.errorTicks[this.errorTickCursor];
+      this.errorTickCursor = (this.errorTickCursor + 1) % MAX_ERROR_TICKS;
+      tickSlot.active = true;
+      tickSlot.deltaMs = clampedDelta;
+      tickSlot.color = this.getJudgementColor(j);
+      tickSlot.at = now;
     }
 
     if (next.milestone !== null) {
@@ -528,8 +608,17 @@ export class RhythmEngine {
     this.floatingJudge = { text: j, color, startAt: now, deltaLabel };
     this.lastJudgementLane = lane;
 
-    if (this.cfg.effectsEnabled && j !== 'MISS') {
-      this.bursts.push({ lane, color, startAt: now, judgement: j });
+    if (lane >= 0 && lane < this.receptorImpact.length) {
+      if (j === 'MISS') {
+        this.laneMissFlash[lane] = 1;
+        this.judgeShake = Math.min(1, this.judgeShake + 0.75);
+      } else {
+        this.receptorImpact[lane] = j === 'PERFECT' ? 1 : j === 'GOOD' ? 0.82 : 0.6;
+        this.receptorImpactColor[lane] = color;
+        if (this.cfg.effectsEnabled) {
+          this.spawnHitBurst(lane, color, now, j);
+        }
+      }
     }
 
     // Check HP depletion -> STAGE OUT (Fail)
@@ -558,21 +647,135 @@ export class RhythmEngine {
     return c.miss;
   }
 
+  private spawnHitBurst(lane: number, color: string, now: number, judgement: JudgementType) {
+    const slot = this.bursts[this.burstCursor];
+    this.burstCursor = (this.burstCursor + 1) % MAX_BURSTS;
+    slot.active = true;
+    slot.lane = lane;
+    slot.color = color;
+    slot.startAt = now;
+    slot.judgement = judgement;
+
+    // Spawn crisp directional shards from the hit receptor (zero-GC pool reuse)
+    const { boardX, laneWidth } = this.getLaneGeometry();
+    const isUp = this.cfg.scrollDirection === 'up';
+    const judgeY = isUp ? this.height * (1 - this.cfg.judgeLinePos) : this.height * this.cfg.judgeLinePos;
+    const cx = boardX + lane * laneWidth + laneWidth / 2;
+    const sparkCount = judgement === 'PERFECT' ? 9 : judgement === 'GOOD' ? 6 : 3;
+    const dirY = isUp ? 1 : -1;
+
+    for (let i = 0; i < sparkCount; i++) {
+      const sp = this.sparks[this.sparkCursor];
+      this.sparkCursor = (this.sparkCursor + 1) % MAX_SPARKS;
+      const spread = (i / Math.max(1, sparkCount - 1) - 0.5) * Math.PI * 0.85 + (Math.random() - 0.5) * 0.25;
+      const speed = (135 + Math.random() * 195) * (judgement === 'PERFECT' ? 1.12 : 0.85);
+      sp.active = true;
+      sp.x = cx + (Math.random() - 0.5) * (laneWidth * 0.36);
+      sp.y = judgeY;
+      sp.vx = Math.sin(spread) * speed;
+      sp.vy = Math.cos(spread) * speed * dirY * 0.92;
+      sp.size = judgement === 'PERFECT' ? 2.4 + Math.random() * 2.2 : 2 + Math.random() * 1.4;
+      sp.age = 0;
+      sp.maxLife = 0.26 + Math.random() * 0.16;
+      sp.color = i % 3 === 0 ? '#FFFFFF' : color;
+      sp.kind = 'shard';
+    }
+  }
+
+  private spawnHoldEmber(lane: number, color: string) {
+    const { boardX, laneWidth } = this.getLaneGeometry();
+    const isUp = this.cfg.scrollDirection === 'up';
+    const judgeY = isUp ? this.height * (1 - this.cfg.judgeLinePos) : this.height * this.cfg.judgeLinePos;
+    const sp = this.sparks[this.sparkCursor];
+    this.sparkCursor = (this.sparkCursor + 1) % MAX_SPARKS;
+    const dirY = isUp ? 1 : -1;
+    sp.active = true;
+    sp.x = boardX + lane * laneWidth + laneWidth * (0.25 + Math.random() * 0.5);
+    sp.y = judgeY;
+    sp.vx = (Math.random() - 0.5) * 58;
+    sp.vy = (90 + Math.random() * 110) * dirY;
+    sp.size = 1.8 + Math.random() * 1.6;
+    sp.age = 0;
+    sp.maxLife = 0.24 + Math.random() * 0.14;
+    sp.color = Math.random() < 0.35 ? '#FFFFFF' : color;
+    sp.kind = 'ember';
+  }
+
   private tick(now: number, dt: number) {
-    // Update smooth lane press glow
+    // Frame-rate-independent exponential smoothing for lane glows, impacts, and miss flashes
+    const glowFactor = 1 - Math.exp(-18 * dt);
+    const impactDecay = Math.exp(-14.5 * dt);
+    const missDecay = Math.exp(-9.5 * dt);
     for (let i = 0; i < this.laneGlow.length; i++) {
       const target = this.keyPressed[i] ? 1 : 0;
-      this.laneGlow[i] += (target - this.laneGlow[i]) * Math.min(1, dt * 18);
+      this.laneGlow[i] += (target - this.laneGlow[i]) * glowFactor;
+      if (this.receptorImpact[i] > 0.004) {
+        this.receptorImpact[i] *= impactDecay;
+      } else {
+        this.receptorImpact[i] = 0;
+      }
+      if (this.laneMissFlash[i] > 0.004) {
+        this.laneMissFlash[i] *= missDecay;
+      } else {
+        this.laneMissFlash[i] = 0;
+      }
+    }
+
+    if (this.judgeShake > 0.004) {
+      this.judgeShake *= Math.exp(-22 * dt);
+    } else {
+      this.judgeShake = 0;
     }
 
     // Smooth HP gauge interpolation
-    this.displayHealth += (this.health - this.displayHealth) * Math.min(1, dt * 12);
+    this.displayHealth += (this.health - this.displayHealth) * (1 - Math.exp(-12 * dt));
 
-    // Expire visual bursts & debug ticks
-    this.bursts = this.bursts.filter((b) => now - b.startAt < 380);
-    this.errorTicks = this.errorTicks.filter((t) => now - t.at < 3500);
+    // Update fixed-pool bursts, sparks & timing ticks in place (zero per-frame GC allocations)
+    for (let i = 0; i < MAX_BURSTS; i++) {
+      const b = this.bursts[i];
+      if (b.active && now - b.startAt >= 360) {
+        b.active = false;
+      }
+    }
+    for (let i = 0; i < MAX_SPARKS; i++) {
+      const sp = this.sparks[i];
+      if (!sp.active) continue;
+      sp.age += dt;
+      if (sp.age >= sp.maxLife) {
+        sp.active = false;
+        continue;
+      }
+      const drag = Math.exp(-4.2 * dt);
+      sp.vx *= drag;
+      sp.vy *= drag;
+      sp.x += sp.vx * dt;
+      sp.y += sp.vy * dt;
+    }
+    for (let i = 0; i < MAX_ERROR_TICKS; i++) {
+      const t = this.errorTicks[i];
+      if (t.active && now - t.at >= 4200) {
+        t.active = false;
+      }
+    }
 
     if (this.paused || this.ended) return;
+
+    // Emit subtle rising plasma embers for active hold notes
+    if (this.cfg.effectsEnabled) {
+      this.holdEmberAcc += dt;
+      if (this.holdEmberAcc >= 0.048) {
+        this.holdEmberAcc = 0;
+        const keyCount = this.cfg.chart.keyCount;
+        for (let i = this.firstActiveIdx; i < this.notes.length; i++) {
+          const n = this.notes[i];
+          if (n.state === 'holding') {
+            this.spawnHoldEmber(n.lane, this.resolveLaneColor(n.lane, keyCount, Boolean(n.accent)));
+          } else if (n.timeMs > this.getChartTimeMs() + 200) {
+            break;
+          }
+        }
+      }
+    }
 
     const timeMs = this.getChartTimeMs();
     const judgeTime = timeMs - this.cfg.judgeOffsetMs;
@@ -745,17 +948,55 @@ export class RhythmEngine {
     } = this.getLaneGeometry();
 
     const isUp = this.cfg.scrollDirection === 'up';
-    const judgeY = isUp ? H * (1 - this.cfg.judgeLinePos) : H * this.cfg.judgeLinePos;
+    const baseJudgeY = isUp ? H * (1 - this.cfg.judgeLinePos) : H * this.cfg.judgeLinePos;
+    const shakeOffset =
+      this.judgeShake > 0.01 ? Math.sin(now * 0.085) * 2.4 * this.judgeShake : 0;
+    const judgeY = baseJudgeY + shakeOffset;
     const pxPerMs = (0.34 + this.cfg.noteSpeed * 0.22) * (H / 760);
     const lookAheadMs = H / Math.max(0.05, pxPerMs) + 300;
     const noteH = Math.max(11, Math.min(22, 14 * this.cfg.noteScale));
-    const timeMs = this.started ? this.getChartTimeMs() : -9999;
+    const timeMs = this.started
+      ? this.visualClock.sample(
+          this.getChartTimeMs(),
+          now,
+          this.cfg.playbackRate ?? 1,
+          this.paused || this.ended
+        )
+      : -9999;
 
     const isDefaultLineSkin = this.lineSkin.id === 'default';
     const leftRailTop = isDefaultLineSkin ? '#38BDF8' : this.lineSkin.colors.judgeLine;
     const leftRailBottom = isDefaultLineSkin ? '#FF5E9C' : this.noteSkin.colors.notePrimary;
     const rightRailTop = isDefaultLineSkin ? '#22D3EE' : this.lineSkin.colors.judgeLine;
     const rightRailBottom = isDefaultLineSkin ? '#FF7EB3' : this.noteSkin.colors.noteSecondary;
+
+    // Cache static vertical rail & horizontal judge-line gradients (rebuilt only on resize/skin change)
+    const gradKey = `${W}:${H}:${boardX}:${laneMaxW}:${this.lineSkin.id}:${this.noteSkin.id}`;
+    if (this.cachedGradKey !== gradKey) {
+      const lGrad = ctx.createLinearGradient(0, 0, 0, H);
+      lGrad.addColorStop(0, leftRailTop);
+      lGrad.addColorStop(0.55, '#B56CFF');
+      lGrad.addColorStop(1, leftRailBottom);
+      this.cachedLeftRailGrad = lGrad;
+
+      const rGrad = ctx.createLinearGradient(0, 0, 0, H);
+      rGrad.addColorStop(0, rightRailTop);
+      rGrad.addColorStop(0.65, '#38BDF8');
+      rGrad.addColorStop(1, rightRailBottom);
+      this.cachedRightRailGrad = rGrad;
+
+      const jGrad = ctx.createLinearGradient(boardX, 0, boardX + laneMaxW, 0);
+      if (isDefaultLineSkin) {
+        jGrad.addColorStop(0, '#FF5E9C');
+        jGrad.addColorStop(0.5, '#C084FC');
+        jGrad.addColorStop(1, '#22D3EE');
+      } else {
+        jGrad.addColorStop(0, this.lineSkin.colors.judgeLine);
+        jGrad.addColorStop(1, this.noteSkin.colors.noteSecondary);
+      }
+      this.cachedJudgeLineGrad = jGrad;
+      this.cachedGradKey = gradKey;
+    }
 
     // 1. Translucent glass highway column + Neon gradient side rails + Combo FEVER aura
     const feverTier =
@@ -808,50 +1049,52 @@ export class RhythmEngine {
     ctx.globalAlpha = feverTier >= 2 ? 0.72 + beatPulse * 0.2 : 0.68;
     ctx.lineWidth = 2;
 
-    const leftRailGrad = ctx.createLinearGradient(0, 0, 0, H);
-    leftRailGrad.addColorStop(0, leftRailTop);
-    leftRailGrad.addColorStop(0.55, '#B56CFF');
-    leftRailGrad.addColorStop(1, leftRailBottom);
-    ctx.strokeStyle = leftRailGrad;
+    ctx.strokeStyle = this.cachedLeftRailGrad ?? leftRailTop;
     ctx.beginPath();
     ctx.moveTo(boardX, 0);
     ctx.lineTo(boardX, H);
     ctx.stroke();
 
-    const rightRailGrad = ctx.createLinearGradient(0, 0, 0, H);
-    rightRailGrad.addColorStop(0, rightRailTop);
-    rightRailGrad.addColorStop(0.65, '#38BDF8');
-    rightRailGrad.addColorStop(1, rightRailBottom);
-    ctx.strokeStyle = rightRailGrad;
+    ctx.strokeStyle = this.cachedRightRailGrad ?? rightRailTop;
     ctx.beginPath();
     ctx.moveTo(boardX + laneMaxW, 0);
     ctx.lineTo(boardX + laneMaxW, H);
     ctx.stroke();
     ctx.restore();
 
-    // 2. Lane dividers & pressed feedback beams
+    // 2. Lane dividers, pressed feedback beams & restrained miss flashes
     for (let i = 0; i < keyCount; i++) {
       const lx = boardX + i * laneW;
       if (i > 0) {
-        ctx.fillStyle = 'rgba(255, 255, 255, 0.028)';
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.032)';
         ctx.fillRect(lx, 0, 1, H);
       }
 
       const glow = this.laneGlow[i];
       if (glow > 0.02) {
         const laneBeamColor = this.resolveLaneColor(i, keyCount, false);
-        const grad = ctx.createLinearGradient(0, judgeY, 0, isUp ? H * 0.65 : judgeY - H * 0.36);
-        grad.addColorStop(0, `${laneBeamColor}44`);
+        const beamH = H * 0.38;
+        const grad = ctx.createLinearGradient(0, judgeY, 0, isUp ? judgeY + beamH : judgeY - beamH);
+        grad.addColorStop(0, `${laneBeamColor}4C`);
+        grad.addColorStop(0.45, `${laneBeamColor}1C`);
         grad.addColorStop(1, 'transparent');
         ctx.save();
         ctx.globalAlpha = glow;
         ctx.fillStyle = grad;
-        ctx.fillRect(
-          lx + 1,
-          isUp ? judgeY : Math.max(0, judgeY - H * 0.36),
-          laneW - 2,
-          H * 0.36
-        );
+        ctx.fillRect(lx + 1, isUp ? judgeY : Math.max(0, judgeY - beamH), laneW - 2, beamH);
+        ctx.restore();
+      }
+
+      const missFlash = this.laneMissFlash[i];
+      if (missFlash > 0.02 && this.cfg.effectsEnabled) {
+        const flashH = H * 0.24;
+        const mGrad = ctx.createLinearGradient(0, judgeY, 0, isUp ? judgeY + flashH : judgeY - flashH);
+        mGrad.addColorStop(0, 'rgba(244, 63, 94, 0.34)');
+        mGrad.addColorStop(1, 'transparent');
+        ctx.save();
+        ctx.globalAlpha = missFlash;
+        ctx.fillStyle = mGrad;
+        ctx.fillRect(lx + 1, isUp ? judgeY : Math.max(0, judgeY - flashH), laneW - 2, flashH);
         ctx.restore();
       }
     }
@@ -868,16 +1111,17 @@ export class RhythmEngine {
         const by = isUp ? judgeY + dist : judgeY - dist;
         if (by < -10 || by > H + 10) continue;
         const isMeasure = Math.round(bt / beatMs) % 4 === 0;
-        if (!isMeasure) continue;
-        ctx.fillStyle = 'rgba(255,255,255,0.065)';
-        ctx.fillRect(boardX + 1, by, laneMaxW - 2, 1);
+        ctx.fillStyle = isMeasure ? 'rgba(255,255,255,0.085)' : 'rgba(255,255,255,0.024)';
+        ctx.fillRect(boardX + 1, by, laneMaxW - 2, isMeasure ? 1.25 : 1);
       }
       ctx.restore();
     }
 
-    // 4. Render visible notes (Translucent Crystal Glass Hold Notes + Luminous Capsule Tap Notes)
+    // 4. Render visible notes (High-FPS layered halo without per-note Gaussian shadowBlur stalls!)
     let visible = 0;
     if (this.started) {
+      const effectsOn = this.cfg.effectsEnabled;
+      const noteShape = this.noteSkin.noteShape;
       for (let i = this.firstActiveIdx; i < this.notes.length; i++) {
         const note = this.notes[i];
         if (note.state === 'hit' || note.state === 'missed') continue;
@@ -902,37 +1146,36 @@ export class RhythmEngine {
         const primaryColor = this.resolveLaneColor(note.lane, keyCount, Boolean(note.accent));
 
         if (note.type === 'hold' && note.durationMs > 0) {
-          ctx.save();
           const bodyTop = Math.min(headY, tailY);
           const bodyH = Math.max(4, Math.abs(tailY - headY));
           const isHolding = note.state === 'holding';
 
-          // Frosted translucent neon glass rectangle (full tap-note width)
-          const bodyGrad = ctx.createLinearGradient(nx, bodyTop, nx, bodyTop + bodyH);
-          bodyGrad.addColorStop(0, `${primaryColor}${isHolding ? '52' : '33'}`);
-          bodyGrad.addColorStop(0.5, `${primaryColor}${isHolding ? '42' : '24'}`);
-          bodyGrad.addColorStop(1, `${primaryColor}${isHolding ? '66' : '40'}`);
-          ctx.fillStyle = bodyGrad;
+          // Soft outer hold aura (fast layered stroke instead of expensive shadowBlur)
+          if (effectsOn) {
+            ctx.globalAlpha = isHolding ? 0.24 : 0.13;
+            ctx.fillStyle = primaryColor;
+            this.drawRoundRect(ctx, nx - 2, bodyTop, nw + 4, bodyH, 6);
+            ctx.fill();
+            ctx.globalAlpha = 1;
+          }
+
+          // Frosted translucent crystal glass body
+          ctx.fillStyle = `${primaryColor}${isHolding ? '52' : '30'}`;
           this.drawRoundRect(ctx, nx, bodyTop, nw, bodyH, 5);
           ctx.fill();
 
           // Luminous outer crystal border
-          if (this.cfg.effectsEnabled) {
-            ctx.shadowColor = primaryColor;
-            ctx.shadowBlur = isHolding ? 16 : 9;
-          }
           ctx.strokeStyle = isHolding ? '#FFFFFF' : primaryColor;
-          ctx.lineWidth = isHolding ? 2.2 : 1.7;
+          ctx.lineWidth = isHolding ? 2.1 : 1.6;
           this.drawRoundRect(ctx, nx, bodyTop, nw, bodyH, 5);
           ctx.stroke();
-          ctx.shadowBlur = 0;
 
-          // Center vertical spine beam inside hold body
+          // Center vertical energy spine inside hold body
           if (bodyH > 10) {
             ctx.strokeStyle = isHolding
-              ? 'rgba(255, 255, 255, 0.78)'
-              : 'rgba(255, 255, 255, 0.42)';
-            ctx.lineWidth = 2;
+              ? 'rgba(255, 255, 255, 0.85)'
+              : 'rgba(255, 255, 255, 0.44)';
+            ctx.lineWidth = isHolding ? 2.4 : 1.8;
             ctx.beginPath();
             ctx.moveTo(nx + nw / 2, bodyTop + 3);
             ctx.lineTo(nx + nw / 2, bodyTop + bodyH - 3);
@@ -942,44 +1185,55 @@ export class RhythmEngine {
           // Glowing Tail Cap bar
           const capH = Math.max(7, noteH * 0.58);
           ctx.fillStyle = primaryColor;
-          if (this.cfg.effectsEnabled) {
-            ctx.shadowColor = primaryColor;
-            ctx.shadowBlur = 8;
-          }
           this.drawRoundRect(ctx, nx, tailY - capH / 2, nw, capH, capH / 2);
           ctx.fill();
-          ctx.shadowBlur = 0;
-          ctx.fillStyle = 'rgba(255,255,255,0.82)';
+          ctx.fillStyle = 'rgba(255,255,255,0.85)';
           this.drawRoundRect(ctx, nx + 3, tailY - 1.5, Math.max(4, nw - 6), 3, 1.5);
           ctx.fill();
 
           // Active hold plasma pulse at judgement line
-          if (isHolding && this.cfg.effectsEnabled) {
-            const pulseR = laneW * (0.28 + 0.1 * Math.sin(now * 0.024));
-            ctx.globalAlpha = 0.85;
+          if (isHolding && effectsOn) {
+            const pulseR = laneW * (0.28 + 0.09 * Math.sin(now * 0.026));
+            ctx.save();
+            ctx.globalAlpha = 0.88;
             ctx.strokeStyle = primaryColor;
-            ctx.lineWidth = 2.5;
+            ctx.lineWidth = 2.4;
             ctx.beginPath();
             ctx.ellipse(lx + laneW / 2, judgeY, pulseR, pulseR * 0.42, 0, 0, Math.PI * 2);
             ctx.stroke();
+            ctx.globalAlpha = 0.34;
+            ctx.fillStyle = '#FFFFFF';
+            ctx.beginPath();
+            ctx.ellipse(lx + laneW / 2, judgeY, pulseR * 0.55, pulseR * 0.22, 0, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.restore();
           }
-          ctx.restore();
         }
 
-        // Luminous neon capsule Tap / Hold-Head bar
-        ctx.save();
-        if (this.cfg.effectsEnabled) {
-          ctx.shadowColor = primaryColor;
-          ctx.shadowBlur = note.state === 'holding' ? 18 : 13;
+        // Soft outer luminous halo (GPU-friendly crisp glow, zero shadowBlur stall)
+        if (effectsOn) {
+          ctx.globalAlpha = note.state === 'holding' ? 0.34 : 0.22;
+          ctx.fillStyle = primaryColor;
+          this.drawNoteShape(
+            ctx,
+            nx - 2.5,
+            headY - noteH / 2 - 2.5,
+            nw + 5,
+            noteH + 5,
+            noteShape
+          );
+          ctx.fill();
+          ctx.globalAlpha = 1;
         }
+
+        // Crisp saturated Tap / Hold-Head capsule body
         ctx.fillStyle = primaryColor;
-        this.drawNoteShape(ctx, nx, headY - noteH / 2, nw, noteH, this.noteSkin.noteShape);
+        this.drawNoteShape(ctx, nx, headY - noteH / 2, nw, noteH, noteShape);
         ctx.fill();
 
         // Crisp bright white inner specular core
-        ctx.shadowBlur = 0;
-        ctx.fillStyle = 'rgba(255, 255, 255, 0.88)';
-        const coreH = Math.max(3, noteH * 0.34);
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.9)';
+        const coreH = Math.max(3, noteH * 0.32);
         this.drawRoundRect(
           ctx,
           nx + 3,
@@ -989,29 +1243,62 @@ export class RhythmEngine {
           coreH / 2
         );
         ctx.fill();
-        ctx.restore();
       }
     }
     this.visibleNoteCount = visible;
 
-    // 5. Gradient Judgement Line & Auto-Fading Minimal Key Hints
+    // 5. Gradient Judgement Line, Tactile Lane Receptors & Auto-Fading Key Hints
     ctx.save();
-    const judgeLineGrad = ctx.createLinearGradient(boardX, 0, boardX + laneMaxW, 0);
-    if (isDefaultLineSkin) {
-      judgeLineGrad.addColorStop(0, '#FF5E9C');
-      judgeLineGrad.addColorStop(0.5, '#C084FC');
-      judgeLineGrad.addColorStop(1, '#22D3EE');
-    } else {
-      judgeLineGrad.addColorStop(0, this.lineSkin.colors.judgeLine);
-      judgeLineGrad.addColorStop(1, this.noteSkin.colors.noteSecondary);
-    }
     if (this.cfg.effectsEnabled) {
-      ctx.shadowColor = isDefaultLineSkin ? '#C084FC' : this.lineSkin.colors.judgeGlow;
-      ctx.shadowBlur = 16;
+      ctx.globalAlpha = 0.28 + beatPulse * 0.14;
+      ctx.fillStyle = this.cachedJudgeLineGrad ?? '#C084FC';
+      ctx.fillRect(boardX, judgeY - 5, laneMaxW, 10);
+      ctx.globalAlpha = 1;
     }
-    ctx.fillStyle = judgeLineGrad;
+    ctx.fillStyle = this.cachedJudgeLineGrad ?? '#C084FC';
     ctx.fillRect(boardX, judgeY - 1.75, laneMaxW, 3.5);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.52)';
+    ctx.fillRect(boardX, judgeY - 0.6, laneMaxW, 1.2);
     ctx.restore();
+
+    // Per-lane tactile receptor recoil flash on press / hit
+    if (this.started) {
+      for (let i = 0; i < keyCount; i++) {
+        const impact = this.receptorImpact[i];
+        const glow = this.laneGlow[i];
+        if (impact <= 0.02 && glow <= 0.02) continue;
+
+        const lx = boardX + i * laneW;
+        const padX = Math.max(3, laneW * 0.055);
+        const nw = laneW - padX * 2;
+        const nx = lx + padX;
+        const recoilY = (isUp ? -1 : 1) * impact * 3.2;
+        const rColor = impact > 0.06 ? this.receptorImpactColor[i] : this.resolveLaneColor(i, keyCount, false);
+
+        ctx.save();
+        if (glow > 0.03) {
+          ctx.globalAlpha = glow * 0.45;
+          ctx.strokeStyle = rColor;
+          ctx.lineWidth = 1.6;
+          this.drawRoundRect(ctx, nx, judgeY - noteH / 2 + recoilY, nw, noteH, 6);
+          ctx.stroke();
+        }
+        if (impact > 0.04 && this.cfg.effectsEnabled) {
+          // Crisp horizontal arcade impact flare along the judge line
+          const flareW = laneW * (0.7 + (1 - impact) * 0.7);
+          const cx = lx + laneW / 2;
+          ctx.globalAlpha = impact * 0.92;
+          ctx.fillStyle = '#FFFFFF';
+          this.drawRoundRect(ctx, cx - flareW / 2, judgeY - 2 + recoilY, flareW, 4, 2);
+          ctx.fill();
+          ctx.globalAlpha = impact * 0.48;
+          ctx.fillStyle = rColor;
+          this.drawRoundRect(ctx, nx - 2, judgeY - noteH * 0.65 + recoilY, nw + 4, noteH * 1.3, 8);
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+    }
 
     // Subtle key hints: visible during first 3.8s of song (then auto-fade for ultra-clean highway like Rhythm Plus V2)
     if (this.started) {
@@ -1024,7 +1311,8 @@ export class RhythmEngine {
         if (alpha <= 0.02) continue;
 
         const lx = boardX + i * laneW;
-        const ry = isUp ? judgeY - 26 : judgeY + 18;
+        const recoilY = (isUp ? -1 : 1) * this.receptorImpact[i] * 2.5;
+        const ry = (isUp ? judgeY - 26 : judgeY + 18) + recoilY;
         const laneColor = this.resolveLaneColor(i, keyCount, false);
 
         ctx.save();
@@ -1045,47 +1333,102 @@ export class RhythmEngine {
       }
     }
 
-    // 6. Hit burst effects
+    // 6. Dual-Ring Shockwaves + Zero-GC Directional Hit Sparks & Hold Embers
     if (this.cfg.effectsEnabled) {
-      for (const b of this.bursts) {
-        const age = (now - b.startAt) / 380;
+      for (let i = 0; i < MAX_BURSTS; i++) {
+        const b = this.bursts[i];
+        if (!b.active) continue;
+        const age = Math.min(1, (now - b.startAt) / 360);
+        const easeOut = 1 - Math.pow(1 - age, 3);
         const cx = boardX + b.lane * laneW + laneW / 2;
-        const radius = laneW * 0.25 + age * (laneW * 0.65);
+        const radius = laneW * 0.2 + easeOut * (laneW * 0.68);
         ctx.save();
         ctx.globalAlpha = Math.max(0, 1 - age);
         ctx.strokeStyle = b.color;
-        ctx.lineWidth = 4 * (1 - age) + 1;
+        ctx.lineWidth = 3.2 * (1 - age) + 0.8;
         ctx.beginPath();
-        ctx.ellipse(cx, judgeY, radius, radius * 0.42, 0, 0, Math.PI * 2);
+        ctx.ellipse(cx, judgeY, radius, radius * 0.4, 0, 0, Math.PI * 2);
         ctx.stroke();
+
+        // Crisp inner bright flash ring on PERFECT hits
+        if (b.judgement === 'PERFECT' && age < 0.55) {
+          const innerP = age / 0.55;
+          const innerR = laneW * 0.12 + innerP * (laneW * 0.36);
+          ctx.globalAlpha = Math.max(0, (1 - innerP) * 0.88);
+          ctx.strokeStyle = '#FFFFFF';
+          ctx.lineWidth = 2 * (1 - innerP) + 0.6;
+          ctx.beginPath();
+          ctx.ellipse(cx, judgeY, innerR, innerR * 0.36, 0, 0, Math.PI * 2);
+          ctx.stroke();
+        }
         ctx.restore();
       }
+
+      // Draw pooled sparks & hold embers
+      ctx.save();
+      for (let i = 0; i < MAX_SPARKS; i++) {
+        const sp = this.sparks[i];
+        if (!sp.active) continue;
+        const lifeRatio = 1 - sp.age / sp.maxLife;
+        if (lifeRatio <= 0) continue;
+        ctx.globalAlpha = Math.min(1, lifeRatio * 1.15);
+        ctx.fillStyle = sp.color;
+        if (sp.kind === 'shard') {
+          const r = sp.size * (0.45 + lifeRatio * 0.7);
+          ctx.beginPath();
+          ctx.moveTo(sp.x, sp.y - r * 1.35);
+          ctx.lineTo(sp.x + r, sp.y);
+          ctx.lineTo(sp.x, sp.y + r * 1.35);
+          ctx.lineTo(sp.x - r, sp.y);
+          ctx.closePath();
+          ctx.fill();
+        } else {
+          const r = sp.size * (0.5 + lifeRatio * 0.6);
+          ctx.fillRect(sp.x - r / 2, sp.y - r / 2, r, r);
+        }
+      }
+      ctx.restore();
     }
 
-    // 7. Combo & Milestone
+    // 7. Combo, Live AP/FC Status Pill & Milestone Sweep
     const centerY = isUp ? H * 0.56 : H * 0.42;
     if (this.combo >= 2) {
+      const popAge = this.floatingJudge ? (now - this.floatingJudge.startAt) / 145 : 1;
       const bump =
-        this.floatingJudge && now - this.floatingJudge.startAt < 140
-          ? 1 + (1 - (now - this.floatingJudge.startAt) / 140) * 0.22
-          : 1;
+        popAge < 1 ? 1 + Math.sin(popAge * Math.PI) * 0.16 + (1 - popAge) * 0.08 : 1;
       ctx.save();
       ctx.translate(W / 2, centerY);
       ctx.scale(bump, bump);
       if (this.cfg.effectsEnabled) {
         ctx.shadowColor = this.comboSkin.colors.comboGlow;
-        ctx.shadowBlur = this.combo >= 100 ? 28 : 16;
+        ctx.shadowBlur = this.combo >= 100 ? 22 : 12;
       }
       ctx.font = `900 ${this.combo >= 100 ? 58 : 50}px "Plus Jakarta Sans", "Inter", sans-serif`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillStyle = this.comboSkin.colors.comboPrimary;
+      ctx.fillStyle =
+        feverTier >= 5 && this.comboSkin.id === 'default'
+          ? '#FEF08A'
+          : this.comboSkin.colors.comboPrimary;
       ctx.fillText(String(this.combo), 0, 0);
 
       ctx.shadowBlur = 0;
-      ctx.font = '700 12px "Plus Jakarta Sans", "Inter", sans-serif';
-      ctx.fillStyle = 'rgba(245,245,250,0.72)';
-      ctx.fillText(this.cfg.autoPlay ? 'AUTO DJ COMBO' : 'COMBO', 0, 34);
+      ctx.font = '700 11px "Plus Jakarta Sans", "Inter", sans-serif';
+      ctx.fillStyle = 'rgba(245,245,250,0.68)';
+      ctx.fillText(this.cfg.autoPlay ? 'AUTO DJ' : 'COMBO', 0, 34);
+
+      // Minimal live AP / FC streak tag when maintaining a clean combo (>= 10)
+      if (!this.cfg.autoPlay && this.combo >= 10 && this.counts.MISS === 0) {
+        const isApAlive = this.counts.GOOD === 0 && this.counts.OFFBEAT === 0;
+        const badgeText = isApAlive ? 'AP' : 'FC';
+        const badgeColor = isApAlive ? '#FDE047' : '#38BDF8';
+        ctx.font = '800 9.5px "Plus Jakarta Sans", "Inter", sans-serif';
+        ctx.fillStyle = isApAlive ? 'rgba(250, 204, 21, 0.16)' : 'rgba(56, 189, 248, 0.15)';
+        this.drawRoundRect(ctx, -15, 43, 30, 14, 7);
+        ctx.fill();
+        ctx.fillStyle = badgeColor;
+        ctx.fillText(badgeText, 0, 50.5);
+      }
 
       if (feverTier >= 2) {
         const feverLabel = feverTier >= 5 ? 'MAX FEVER x5' : `FEVER x${feverTier}`;
@@ -1098,15 +1441,22 @@ export class RhythmEngine {
 
     if (this.activeMilestone && now - this.milestoneStartAt < 1100 && this.cfg.effectsEnabled) {
       const p = (now - this.milestoneStartAt) / 1100;
-      const alpha = p < 0.2 ? p / 0.2 : 1 - (p - 0.2) / 0.8;
+      const alpha = p < 0.18 ? p / 0.18 : 1 - (p - 0.18) / 0.82;
+      const lineSpread = Math.min(1, p * 3.4) * Math.min(120, laneMaxW * 0.42);
+      const my = centerY - 64 - p * 14;
       ctx.save();
       ctx.globalAlpha = Math.max(0, alpha);
-      ctx.font = '800 22px "Plus Jakarta Sans", "Inter", sans-serif';
+      ctx.strokeStyle = this.comboSkin.colors.judgeLine;
+      ctx.lineWidth = 1.25;
+      ctx.beginPath();
+      ctx.moveTo(W / 2 - lineSpread, my + 12);
+      ctx.lineTo(W / 2 + lineSpread, my + 12);
+      ctx.stroke();
+
+      ctx.font = '800 20px "Plus Jakarta Sans", "Inter", sans-serif';
       ctx.textAlign = 'center';
       ctx.fillStyle = this.comboSkin.colors.judgeLine;
-      ctx.shadowColor = this.comboSkin.colors.comboGlow;
-      ctx.shadowBlur = 24;
-      ctx.fillText(`${this.activeMilestone} COMBO!`, W / 2, centerY - 62 - p * 18);
+      ctx.fillText(`${this.activeMilestone} COMBO`, W / 2, my);
       ctx.restore();
     }
 
@@ -1115,60 +1465,86 @@ export class RhythmEngine {
       const age = (now - this.floatingJudge.startAt) / 520;
       if (age < 1) {
         const alpha = age < 0.15 ? 1 : 1 - (age - 0.15) / 0.85;
-        const scale = age < 0.12 ? 1.24 - age * 2 : 1;
-        const jy = centerY + 68;
+        const scale = age < 0.12 ? 1.22 - age * 1.85 : 1;
+        const jy = centerY + 74;
         ctx.save();
         ctx.translate(W / 2, jy);
         ctx.scale(scale, scale);
         ctx.globalAlpha = Math.max(0, alpha);
-        ctx.font = '900 28px "Plus Jakarta Sans", "Inter", sans-serif';
+        ctx.font = '900 27px "Plus Jakarta Sans", "Inter", sans-serif';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.fillStyle = this.floatingJudge.color;
         if (this.cfg.effectsEnabled) {
           ctx.shadowColor = this.floatingJudge.color;
-          ctx.shadowBlur = 18;
+          ctx.shadowBlur = 14;
         }
         ctx.fillText(this.floatingJudge.text, 0, 0);
 
         if (this.floatingJudge.deltaLabel) {
           ctx.shadowBlur = 0;
           ctx.font = '700 11px "Plus Jakarta Sans", "Inter", sans-serif';
-          ctx.fillStyle = this.floatingJudge.deltaLabel.startsWith('FAST') ? '#00D9FF' : '#FFBE3B';
-          ctx.fillText(this.floatingJudge.deltaLabel, 0, 22);
+          ctx.fillStyle = this.floatingJudge.deltaLabel.startsWith('FAST') ? '#38BDF8' : '#FBBF24';
+          ctx.fillText(this.floatingJudge.deltaLabel, 0, 21);
         }
         ctx.restore();
       }
     }
 
-    // 9. Optional Hit Error Bar (FAST / LATE visual timing calibrator when Debug enabled)
-    if (this.cfg.showSyncDebug) {
-      const barW = Math.min(260, laneMaxW * 0.85);
+    // 9. Sleek Live Timing Error Bar (FAST <-> PERFECT <-> LATE scatter gauge + moving average caret)
+    if (this.started && (this.cfg.showFastLate !== false || this.cfg.showSyncDebug) && this.errorSamples > 0) {
+      const barW = Math.min(200, laneMaxW * 0.68);
       const barX = (W - barW) / 2;
-      const barY = isUp ? judgeY - 58 : judgeY + 52;
-      const maxRange = 180;
+      const barY = centerY + 114;
+      const maxRange = Math.max(120, this.cfg.windows.missMs);
+      const halfW = barW / 2;
+
       ctx.save();
-      ctx.fillStyle = 'rgba(11, 11, 18, 0.72)';
-      this.drawRoundRect(ctx, barX, barY, barW, 12, 6);
+      // Subtle matte capsule backdrop
+      ctx.fillStyle = 'rgba(8, 10, 16, 0.56)';
+      this.drawRoundRect(ctx, barX, barY, barW, 6, 3);
       ctx.fill();
 
-      // Perfect zone indicator
-      const perfW = (this.cfg.windows.perfectMs / maxRange) * (barW / 2);
-      ctx.fillStyle = 'rgba(0, 217, 255, 0.28)';
-      ctx.fillRect(W / 2 - perfW, barY + 2, perfW * 2, 8);
+      // Color-coded judgement zones (OFFBEAT -> GOOD -> PERFECT)
+      const offW = Math.min(halfW, (this.cfg.windows.offbeatMs / maxRange) * halfW);
+      const goodW = Math.min(halfW, (this.cfg.windows.goodMs / maxRange) * halfW);
+      const perfW = Math.min(halfW, (this.cfg.windows.perfectMs / maxRange) * halfW);
 
-      // Center 0ms marker
-      ctx.fillStyle = '#FFFFFF';
-      ctx.fillRect(W / 2 - 1, barY - 2, 2, 16);
+      ctx.fillStyle = 'rgba(251, 191, 36, 0.24)';
+      ctx.fillRect(W / 2 - offW, barY + 1.5, offW * 2, 3);
+      ctx.fillStyle = 'rgba(52, 211, 153, 0.32)';
+      ctx.fillRect(W / 2 - goodW, barY + 1.5, goodW * 2, 3);
+      ctx.fillStyle = 'rgba(56, 189, 248, 0.45)';
+      ctx.fillRect(W / 2 - perfW, barY + 1.5, perfW * 2, 3);
 
-      // Individual recent timing ticks
-      for (const tick of this.errorTicks) {
-        const age = (now - tick.at) / 3500;
-        const tx = W / 2 + (tick.deltaMs / maxRange) * (barW / 2);
-        ctx.globalAlpha = Math.max(0.1, 1 - age);
+      // Center 0ms hairline
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+      ctx.fillRect(W / 2 - 0.75, barY - 2, 1.5, 10);
+
+      // Recent individual hit ticks
+      for (let i = 0; i < MAX_ERROR_TICKS; i++) {
+        const tick = this.errorTicks[i];
+        if (!tick.active) continue;
+        const age = (now - tick.at) / 4200;
+        if (age >= 1) continue;
+        const clamped = Math.max(-maxRange, Math.min(maxRange, tick.deltaMs));
+        const tx = W / 2 + (clamped / maxRange) * halfW;
+        ctx.globalAlpha = Math.max(0.12, (1 - age) * 0.9);
         ctx.fillStyle = tick.color;
-        ctx.fillRect(tx - 1.5, barY + 1, 3, 10);
+        ctx.fillRect(tx - 1, barY - 1, 2, 8);
       }
+
+      // Smoothed moving-average pointer caret right above bar
+      const avgClamped = Math.max(-maxRange, Math.min(maxRange, this.smoothedErrorMs));
+      const avgX = W / 2 + (avgClamped / maxRange) * halfW;
+      ctx.globalAlpha = 0.92;
+      ctx.fillStyle = '#F8FAFC';
+      ctx.beginPath();
+      ctx.moveTo(avgX, barY - 1.5);
+      ctx.lineTo(avgX - 3.5, barY - 6);
+      ctx.lineTo(avgX + 3.5, barY - 6);
+      ctx.closePath();
+      ctx.fill();
       ctx.restore();
     }
 

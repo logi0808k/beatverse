@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { motion } from 'framer-motion';
 import { Crown, Database, Loader2, Medal } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { fetchRankings } from '../services/repository';
@@ -119,8 +120,18 @@ export function RankingPage({ onOpenCreator }: { onOpenCreator?: (userId: string
                 </tr>
               </thead>
               <tbody className="divide-y divide-[var(--bv-border)]">
-                {entries.map((entry) => (
-                  <tr key={entry.userId} className="transition hover:bg-white/4">
+                {entries.map((entry, idx) => (
+                  <motion.tr
+                    key={entry.userId}
+                    initial={{ opacity: 0, x: -8 }}
+                    animate={{ opacity: 1, x: 0 }}
+                    transition={{
+                      delay: Math.min(0.45, idx * 0.03),
+                      duration: 0.28,
+                      ease: [0.22, 1, 0.36, 1],
+                    }}
+                    className="transition hover:bg-white/[0.045]"
+                  >
                     <td className="px-5 py-3.5 font-display font-black">
                       {entry.rank === 1 ? (
                         <Crown className="h-5 w-5 text-[#FFE066]" />
@@ -156,7 +167,7 @@ export function RankingPage({ onOpenCreator }: { onOpenCreator?: (userId: string
                     <td className="px-5 py-3.5 text-right font-display font-bold text-[var(--bv-secondary)]">
                       {formatMetric(entry)}
                     </td>
-                  </tr>
+                  </motion.tr>
                 ))}
               </tbody>
             </table>

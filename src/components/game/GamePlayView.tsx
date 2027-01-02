@@ -256,6 +256,33 @@ export function GamePlayView({
   );
   const [pauseOptionsOpen, setPauseOptionsOpen] = useState(false);
   const [posterFallbackUsed, setPosterFallbackUsed] = useState(false);
+  const [liveSpeedPill, setLiveSpeedPill] = useState<number | null>(null);
+  const speedPillTimerRef = useRef<number | null>(null);
+
+  const nudgeNoteSpeed = useCallback(
+    (delta: number) => {
+      const next = Math.round(Math.max(1.0, Math.min(5.0, settings.noteSpeed + delta)) * 10) / 10;
+      if (next === settings.noteSpeed) return;
+      updateSettings({ noteSpeed: next });
+      setLiveSpeedPill(next);
+      if (speedPillTimerRef.current !== null) {
+        window.clearTimeout(speedPillTimerRef.current);
+      }
+      speedPillTimerRef.current = window.setTimeout(() => {
+        speedPillTimerRef.current = null;
+        setLiveSpeedPill(null);
+      }, 1150);
+    },
+    [settings.noteSpeed, updateSettings]
+  );
+
+  useEffect(() => {
+    return () => {
+      if (speedPillTimerRef.current !== null) {
+        window.clearTimeout(speedPillTimerRef.current);
+      }
+    };
+  }, []);
 
   const fallbackYtThumb = resolvedYoutubeId
     ? `https://i.ytimg.com/vi/${resolvedYoutubeId}/hqdefault.jpg`
@@ -663,6 +690,7 @@ export function GamePlayView({
         noteScale: settings.noteScale,
         keyBindings,
         effectsEnabled: settings.effectsEnabled,
+        playbackRate: rate,
         enableFail,
         hardGauge,
         autoPlay: useAuto,
@@ -1109,6 +1137,7 @@ export function GamePlayView({
       judgeLinePos: settings.judgeLinePos,
       noteScale: settings.noteScale,
       effectsEnabled: settings.effectsEnabled,
+      playbackRate: effectiveRate,
       showSyncDebug,
       keyBindings: settings.keyBindings[effectiveChart.keyCount],
       windows: effectiveWindows,
@@ -1117,7 +1146,7 @@ export function GamePlayView({
       audioOffsetMs: settings.audioOffsetMs,
       judgeOffsetMs: settings.judgeOffsetMs,
     });
-  }, [effectiveChart.keyCount, effectiveWindows, muteLocalVideoForVisualOnly, settings, showSyncDebug]);
+  }, [effectiveChart.keyCount, effectiveRate, effectiveWindows, muteLocalVideoForVisualOnly, settings, showSyncDebug]);
 
   // Notify PvP server as soon as our chart & media are ready, then start together when allLoaded fires
   useEffect(() => {
@@ -1141,11 +1170,41 @@ export function GamePlayView({
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (calibModalOpen) return;
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      const inEditable = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+      const boundKeys = settings.keyBindings[effectiveChart.keyCount] ?? [];
+
       if (e.code === 'F3') {
         e.preventDefault();
         setShowSyncDebug((v) => !v);
         return;
       }
+
+      // Live Note Speed hotkeys ([ / ] or F1 / F2) during Pre-Start & Active Gameplay
+      if (!inEditable && !boundKeys.includes(e.code)) {
+        if (e.code === 'BracketLeft' || e.code === 'F1') {
+          e.preventDefault();
+          nudgeNoteSpeed(-0.1);
+          return;
+        }
+        if (e.code === 'BracketRight' || e.code === 'F2') {
+          e.preventDefault();
+          nudgeNoteSpeed(0.1);
+          return;
+        }
+        // Instant solo Quick Restart (` / ~) without entering Pause menu
+        if (
+          e.code === 'Backquote' &&
+          started &&
+          !pvpConfig &&
+          countdownRef.current === null
+        ) {
+          e.preventDefault();
+          startPlaybackSession(autoPlayMode);
+          return;
+        }
+      }
+
       if (!started && !pvpConfig) {
         if (e.code === 'Escape') {
           e.preventDefault();
@@ -1158,8 +1217,7 @@ export function GamePlayView({
           return;
         }
         if ((e.code === 'Space' || e.code === 'Enter') && !activePopover && ytReady) {
-          const tag = (e.target as HTMLElement | null)?.tagName;
-          if (tag !== 'INPUT' && tag !== 'BUTTON' && tag !== 'SELECT') {
+          if (!inEditable && tag !== 'BUTTON') {
             e.preventDefault();
             startPlaybackSession(false);
           }
@@ -1216,13 +1274,17 @@ export function GamePlayView({
     };
   }, [
     activePopover,
+    autoPlayMode,
     calibModalOpen,
     cancelCountdownToPrestart,
     cancelResumeCountdownToPause,
+    effectiveChart.keyCount,
+    nudgeNoteSpeed,
     onExit,
     pauseOptionsOpen,
     pushToast,
     pvpConfig,
+    settings.keyBindings,
     startPlaybackSession,
     started,
     stopAllMedia,
@@ -1392,6 +1454,21 @@ export function GamePlayView({
         />
       </label>
 
+      <div className="flex items-center justify-between">
+        <span className="text-white/75">FAST/LATE 타이밍 바</span>
+        <button
+          type="button"
+          onClick={() => updateSettings({ showFastLate: settings.showFastLate === false })}
+          className={`rounded-lg px-2.5 py-1 text-[11px] font-bold ${
+            settings.showFastLate !== false
+              ? 'bg-[#00D9FF]/25 text-[#00D9FF]'
+              : 'bg-white/10 text-white/55'
+          }`}
+        >
+          {settings.showFastLate !== false ? 'ON' : 'OFF'}
+        </button>
+      </div>
+
       <button
         type="button"
         onClick={() => setCalibModalOpen(true)}
@@ -1482,6 +1559,7 @@ export function GamePlayView({
 
   return (
     <div
+      data-smooth-scroll-lock="true"
       className={`fixed inset-0 z-50 overflow-hidden bg-[#08080F] select-none ${
         isMobileUi ? 'h-[100dvh] touch-none overscroll-none' : ''
       }`}
@@ -1697,6 +1775,28 @@ export function GamePlayView({
           </button>
         </div>
       )}
+
+      {/* Live Note Speed Hotkey Feedback Pill ([ / ] or F1 / F2 — works on both Pre-Start & Active Play) */}
+      <AnimatePresence>
+        {liveSpeedPill !== null && (
+          <motion.div
+            key="live-speed-pill"
+            data-testid="live-speed-badge"
+            initial={{ opacity: 0, y: -10, scale: 0.92 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: -6, scale: 0.95 }}
+            transition={{ type: 'spring', stiffness: 460, damping: 28 }}
+            className="pointer-events-none absolute inset-x-0 top-12 z-40 flex justify-center"
+          >
+            <div className="inline-flex items-center gap-2 rounded-full border border-white/18 bg-[#0B0F18]/85 px-4 py-1.5 font-display text-xs font-extrabold tracking-wider text-white shadow-xl backdrop-blur-md">
+              <span className="text-white/55">SPEED</span>
+              <span className="text-[#2DD4BF] tabular-nums">
+                x{liveSpeedPill.toFixed(1)}
+              </span>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* Low-HP Red Danger Edge Vignette (ONLY when HP drops below threshold) */}
       {hpDangerRatio > 0 && !pvpConfig && (
@@ -2077,7 +2177,7 @@ export function GamePlayView({
               </button>
 
               {/* Player Avatar + Nickname + Level Pill */}
-              <div className="flex items-center gap-2.5 rounded-full border border-white/12 bg-black/40 py-1 pl-1.5 pr-3.5 backdrop-blur-md">
+              <div className="flex items-center gap-2.5 rounded-full border border-white/12 bg-black/40 py-1 pl-1.5 pr-1.5 backdrop-blur-md sm:pr-3.5">
                 {profile.avatarUrl ? (
                   <img
                     src={profile.avatarUrl}
@@ -2085,8 +2185,10 @@ export function GamePlayView({
                     className="h-8 w-8 rounded-full object-cover"
                   />
                 ) : (
-                  <div className="bv-gradient-bg flex h-8 w-8 items-center justify-center rounded-full text-xs font-black text-white">
-                    {profile.username.slice(0, 2)}
+                  <div className="bv-gradient-bg flex h-8 w-8 items-center justify-center rounded-full text-xs font-black text-[#080B12]">
+                    {/[가-힣]/.test(profile.username)
+                      ? profile.username.slice(0, 1)
+                      : profile.username.slice(0, 2).toUpperCase()}
                   </div>
                 )}
                 <div className="hidden text-left leading-tight sm:block">
@@ -2131,9 +2233,16 @@ export function GamePlayView({
               initial={{ opacity: 0, y: 14 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ delay: 0.05 }}
+              style={
+                isMobileUi
+                  ? {
+                      bottom: `max(calc(${Math.round((1 - settings.judgeLinePos) * 100)}% + 18px), calc(5.5rem + env(safe-area-inset-bottom)))`,
+                    }
+                  : undefined
+              }
               className={
                 isMobileUi
-                  ? 'pointer-events-auto absolute bottom-[calc(5.25rem+env(safe-area-inset-bottom))] left-4 right-4 z-20 space-y-2.5'
+                  ? 'pointer-events-auto absolute left-3.5 right-3.5 z-20 space-y-2.5 rounded-2xl border border-white/10 bg-[#080A12]/88 p-3.5 shadow-xl backdrop-blur-md'
                   : 'pointer-events-auto absolute bottom-14 left-10 z-20 space-y-3 lg:left-[9%] xl:left-[12%] md:max-w-[min(430px,calc(50vw-165px))]'
               }
             >
@@ -2549,8 +2658,10 @@ export function GamePlayView({
                     className="h-8 w-8 rounded-full object-cover"
                   />
                 ) : (
-                  <div className="bv-gradient-bg flex h-8 w-8 items-center justify-center rounded-full text-xs font-black text-white">
-                    {profile.username.slice(0, 2)}
+                  <div className="bv-gradient-bg flex h-8 w-8 items-center justify-center rounded-full text-xs font-black text-[#080B12]">
+                    {/[가-힣]/.test(profile.username)
+                      ? profile.username.slice(0, 1)
+                      : profile.username.slice(0, 2).toUpperCase()}
                   </div>
                 )}
                 <div className="hidden text-left leading-tight sm:block">

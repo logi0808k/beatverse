@@ -1639,7 +1639,7 @@ export function StudioPage({
           >
             <SlidingHighlight
               containerRef={studioModeRef}
-              activeKey={`${tab}:${drafts.length}:${aiGenerating ? 'g' : 'i'}`}
+              activeKey={`${tab}:${drafts.length}:${aiGenerating ? 'g' : 'i'}:${isMobileUi ? 'm' : 'd'}`}
               className="rounded-full border border-white/24 bg-white/[0.13] shadow-[0_2px_10px_rgba(0,0,0,0.35),inset_0_1px_0_rgba(255,255,255,0.14)]"
             />
             {(
@@ -1663,7 +1663,8 @@ export function StudioPage({
                     setTab(t.id);
                   }}
                   className={cn(
-                    'relative z-10 flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3 py-1.5 text-xs font-semibold transition-colors duration-200 active:opacity-80 sm:px-3.5',
+                    'relative z-10 flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full font-semibold transition-colors duration-200 active:opacity-80',
+                    isMobileUi ? 'px-2.5 py-1.5 text-[11px]' : 'gap-1.5 px-3.5 py-1.5 text-xs',
                     active ? 'text-white' : 'text-white/55 hover:text-white'
                   )}
                 >
@@ -1760,11 +1761,15 @@ export function StudioPage({
           <div className="flex flex-wrap items-center gap-2">
             <div
               ref={studioToolRef}
-              className="relative inline-flex flex-wrap items-center gap-1 rounded-full border border-white/12 bg-black/45 p-1"
+              className={cn(
+                'relative inline-flex items-center rounded-full border border-white/12 bg-black/45 p-1',
+                isMobileUi ? 'no-scrollbar max-w-full flex-nowrap gap-1.5 overflow-x-auto' : 'flex-wrap gap-1'
+              )}
             >
               <SlidingHighlight
                 containerRef={studioToolRef}
-                activeKey={tool}
+                activeKey={`${tool}:${isMobileUi ? 'm' : 'd'}`}
+                insetX={1}
                 className="rounded-full border border-white/25 bg-white/[0.14] shadow-[0_2px_10px_rgba(0,0,0,0.35)]"
               />
               {(
@@ -1787,7 +1792,8 @@ export function StudioPage({
                       setTool(t.id);
                     }}
                     className={cn(
-                      'relative z-10 inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-bold transition-colors duration-200 active:opacity-80',
+                      'relative z-10 inline-flex shrink-0 items-center whitespace-nowrap rounded-full font-bold transition-colors duration-200 active:opacity-80',
+                      isMobileUi ? 'gap-1 px-2.5 py-1 text-[11px]' : 'gap-1.5 px-3 py-1 text-xs',
                       active ? 'text-white' : 'text-white/55 hover:text-white'
                     )}
                   >
@@ -2589,7 +2595,10 @@ export function StudioPage({
             {/* --------------------------------------------------------------- */}
             {/* CENTER STAGE (6 cols): Pro Vertical Highway + Minimap           */}
             {/* --------------------------------------------------------------- */}
-            <div className="relative overflow-hidden rounded-3xl border border-white/12 bg-[#06080E] p-3 shadow-2xl xl:col-span-6">
+            <div
+              data-smooth-scroll-ignore
+              className="relative overflow-hidden rounded-3xl border border-white/12 bg-[#06080E] p-3 shadow-2xl xl:col-span-6"
+            >
               <TimelineCanvas
                 notes={chart.notes}
                 selectedIds={selectedIds}
