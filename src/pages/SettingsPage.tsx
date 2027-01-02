@@ -34,7 +34,7 @@ import { Card } from '../components/ui/Card';
 
 export function SettingsPage() {
   const { settings, updateSettings, resetSettings, persistToRemote } = useSettings();
-  const { user, isConfigured } = useAuth();
+  const { user, session, profile, isConfigured } = useAuth();
   const { pushToast } = useToast();
 
   const [listeningLane, setListeningLane] = useState<{ keys: KeyCount; lane: number } | null>(null);
@@ -50,10 +50,28 @@ export function SettingsPage() {
 
   const handleTestGeminiKey = async () => {
     setTestingKey(true);
-    const res = await checkGeminiServerKey();
-    setTestingKey(false);
-    pushToast(res.ok ? 'success' : 'warning', 'Gemini 연결 점검 결과', res.message);
-    fetchBackendHealth().then(setHealth);
+    try {
+      if (profile.isAdmin && session?.access_token) {
+        const res = await checkGeminiServerKey(session.access_token);
+        pushToast(res.ok ? 'success' : 'warning', 'Gemini 연결 점검 결과', res.message);
+      } else {
+        const latest = await fetchBackendHealth();
+        setHealth(latest);
+        pushToast(
+          latest.apiReachable ? 'success' : 'warning',
+          '서버 연결 상태 확인',
+          latest.geminiConfigured
+            ? '서버 및 AI 채보 엔진이 정상 연결되어 있습니다.'
+            : latest.apiReachable
+              ? '서버는 정상이나 AI 키가 설정되지 않았습니다.'
+              : '백엔드 서버에 연결할 수 없습니다.'
+        );
+        return;
+      }
+      fetchBackendHealth().then(setHealth);
+    } finally {
+      setTestingKey(false);
+    }
   };
 
   useEffect(() => {

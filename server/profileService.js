@@ -68,10 +68,38 @@ export function isProfileServerConfigured() {
 }
 
 function escapeIlikeExact(value) {
-  return String(value).replace(/\\/g, '\\\\').replace(/%/g, '\\%').replace(/_/g, '\\_');
+  return String(value)
+    .replace(/\\/g, '\\\\')
+    .replace(/%/g, '\\%')
+    .replace(/_/g, '\\_')
+    .replace(/\*/g, '');
 }
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+// Strict character allowlist for usernames (blocks ALL SQL/PostgREST/XSS metacharacters: ' " ` ; , ( ) * = < > \ % etc.)
+export const VALID_USERNAME_RE =
+  /^[a-zA-Z0-9가-힣ㄱ-ㅎㅏ-ㅣ_-]+(?: [a-zA-Z0-9가-힣ㄱ-ㅎㅏ-ㅣ_-]+)*$/;
+
+export function validateUsernameFormat(rawUsername) {
+  const clean = String(rawUsername || '').trim();
+  if (clean.length < 2 || clean.length > 24) {
+    return {
+      valid: false,
+      normalized: '',
+      code: 'INVALID_USERNAME',
+      reason: '닉네임은 2자 이상 24자 이하로 입력해 주세요.',
+    };
+  }
+  if (/[\r\n\t\0]/.test(clean) || !VALID_USERNAME_RE.test(clean)) {
+    return {
+      valid: false,
+      normalized: '',
+      code: 'INVALID_USERNAME',
+      reason: '닉네임은 한글, 영문, 숫자, 밑줄(_), 하이픈(-), 공백만 사용할 수 있습니다.',
+    };
+  }
+  return { valid: true, normalized: clean };
+}
 
 export async function checkEmailRegistered(rawEmail, fetchImpl = fetch) {
   const cleanEmail = String(rawEmail || '').trim().toLowerCase();
@@ -192,21 +220,15 @@ export async function checkUsernameAvailability(
   { excludeUserId = null } = {},
   fetchImpl = fetch
 ) {
-  const clean = String(rawUsername || '').trim();
-  if (clean.length < 2 || clean.length > 24) {
+  const fmt = validateUsernameFormat(rawUsername);
+  if (!fmt.valid) {
     return {
       available: false,
-      code: 'INVALID_USERNAME',
-      reason: '닉네임은 2자 이상 24자 이하로 입력해 주세요.',
+      code: fmt.code,
+      reason: fmt.reason,
     };
   }
-  if (/[\r\n\t]/.test(clean)) {
-    return {
-      available: false,
-      code: 'INVALID_USERNAME',
-      reason: '닉네임에 줄바꿈이나 제어 문자를 사용할 수 없습니다.',
-    };
-  }
+  const clean = fmt.normalized;
 
   const escaped = escapeIlikeExact(clean);
   let rows;
@@ -269,14 +291,14 @@ export function validateProfilePatch(input) {
   const patch = {};
 
   if (input.username !== undefined) {
-    const clean = String(input.username).trim();
-    if (clean.length < 2 || clean.length > 24) {
-      const err = new Error('닉네임은 2자 이상 24자 이하로 입력해 주세요.');
+    const fmt = validateUsernameFormat(input.username);
+    if (!fmt.valid) {
+      const err = new Error(fmt.reason);
       err.status = 400;
-      err.code = 'INVALID_USERNAME';
+      err.code = fmt.code;
       throw err;
     }
-    patch.username = clean;
+    patch.username = fmt.normalized;
   }
 
   if (input.bio !== undefined) {

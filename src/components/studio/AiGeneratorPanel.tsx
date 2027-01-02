@@ -26,6 +26,7 @@ import { formatTime } from '../../lib/utils';
 import type { AudioSection } from '../../types/ai';
 import type { ChartNote, DifficultyKey, KeyCount, Song } from '../../types/game';
 import { useAiGeneration } from '../../contexts/AiGenerationContext';
+import { useAuth } from '../../contexts/AuthContext';
 import { Button } from '../ui/Button';
 import { Badge, DifficultyBadge } from '../ui/Badge';
 import { ProgressBar } from '../ui/ProgressBar';
@@ -350,6 +351,7 @@ export function AiGeneratorPanel({
   onSaveDraft?: (payload: AiGeneratedChartPayload) => void;
   onTestPlay: (payload: AiGeneratedChartPayload) => void;
 }) {
+  const { user, isConfigured, setAuthModalOpen } = useAuth();
   const {
     inputMode,
     setInputMode,
@@ -920,16 +922,27 @@ export function AiGeneratorPanel({
           )}
 
           <div className="flex flex-col gap-2 sm:flex-row">
-            <Button
-              size="lg"
-              variant="primary"
-              className="flex-1"
-              loading={generating}
-              disabled={inputMode === 'youtube' ? !canGenerateYoutube : !canGenerateAudio}
-              onClick={handleGenerateGemini}
-            >
-              {geminiReady ? '채보 생성' : 'AI 엔진 키 미설정'}
-            </Button>
+            {isConfigured && !user ? (
+              <Button
+                size="lg"
+                variant="primary"
+                className="flex-1"
+                onClick={() => setAuthModalOpen(true)}
+              >
+                로그인하고 AI 채보 생성
+              </Button>
+            ) : (
+              <Button
+                size="lg"
+                variant="primary"
+                className="flex-1"
+                loading={generating}
+                disabled={inputMode === 'youtube' ? !canGenerateYoutube : !canGenerateAudio}
+                onClick={handleGenerateGemini}
+              >
+                {geminiReady ? '채보 생성' : 'AI 엔진 키 미설정'}
+              </Button>
+            )}
             {inputMode === 'audio' && (
               <Button
                 size="lg"

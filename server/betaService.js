@@ -224,9 +224,7 @@ export async function verifyAdminRequest(req) {
     authorized: false,
     status: 401,
     code: 'ADMIN_AUTH_REQUIRED',
-    error: configuredAdminKey
-      ? '관리자 인증이 필요합니다. (Supabase 관리자 로그인 또는 운영자 키 입력)'
-      : '관리자 인증이 필요합니다. 서버에 BETA_ADMIN_KEY 또는 Supabase 관리자 계정을 설정해 주세요.',
+    error: '관리자 인증이 필요합니다.',
   };
 }
 

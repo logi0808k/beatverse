@@ -21,6 +21,7 @@ import type {
 } from '../types/ai';
 import type { DifficultyKey, KeyCount, Song } from '../types/game';
 import { uid } from '../lib/utils';
+import { useAuth } from './AuthContext';
 import { useToast } from './ToastContext';
 
 async function fileToBase64(file: File): Promise<string> {
@@ -142,6 +143,7 @@ interface AiGenerationContextValue {
 const AiGenerationContext = createContext<AiGenerationContextValue | null>(null);
 
 export function AiGenerationProvider({ children }: { children: ReactNode }) {
+  const { session, isConfigured, setAuthModalOpen } = useAuth();
   const { pushToast } = useToast();
 
   const [inputMode, setInputMode] = useState<'youtube' | 'audio'>('youtube');
@@ -506,6 +508,12 @@ export function AiGenerationProvider({ children }: { children: ReactNode }) {
       return;
     }
 
+    if (isConfigured && !session?.access_token) {
+      setGenError('AI 채보 생성은 로그인한 사용자만 이용할 수 있습니다. 먼저 로그인해 주세요.');
+      setAuthModalOpen(true);
+      return;
+    }
+
     if (inputMode === 'youtube') {
       const id = extractYouTubeId(youtubeUrl);
       if (!id) {
@@ -575,7 +583,8 @@ export function AiGenerationProvider({ children }: { children: ReactNode }) {
             keyCount,
             difficulty,
           },
-          ac.signal
+          ac.signal,
+          session?.access_token ?? null
         );
       } else {
         let audioBase64: string | undefined;
@@ -600,7 +609,8 @@ export function AiGenerationProvider({ children }: { children: ReactNode }) {
             audioMimeType,
             rightsConfirmed: true,
           },
-          ac.signal
+          ac.signal,
+          session?.access_token ?? null
         );
       }
 
@@ -651,10 +661,13 @@ export function AiGenerationProvider({ children }: { children: ReactNode }) {
     generating,
     health?.geminiConfigured,
     inputMode,
+    isConfigured,
     keyCount,
     manualBpm,
     pushToast,
     rightsConfirmed,
+    session?.access_token,
+    setAuthModalOpen,
     stopProgressTimer,
     targetSongContext,
     title,

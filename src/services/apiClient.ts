@@ -126,13 +126,18 @@ export async function fetchBackendHealth(): Promise<BackendHealth> {
 
 export async function requestGeminiChartGeneration(
   payload: AiChartGenerationRequest | YouTubeAiChartGenerationRequest,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  accessToken?: string | null
 ): Promise<AiChartGenerationResponse> {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (accessToken) {
+    headers.Authorization = `Bearer ${accessToken}`;
+  }
   const res = await fetchWithTimeout(
     `${API_BASE}/api/ai/analyze-and-chart`,
     {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers,
       body: JSON.stringify(payload),
     },
     180000,
@@ -144,21 +149,40 @@ export async function requestGeminiChartGeneration(
     throw buildFriendlyApiError(
       res.status,
       data,
-      res.status === 503
-        ? 'Gemini AI 서버 키가 설정되지 않았습니다. 수동 편집기 또는 로컬 DSP 자동 채보(베타)를 이용해 주세요.'
-        : 'AI 채보 생성 요청 실패'
+      res.status === 401
+        ? 'AI 채보 생성은 로그인 후 이용할 수 있습니다.'
+        : res.status === 503
+          ? 'Gemini AI 서버 키가 설정되지 않았습니다. 수동 편집기 또는 로컬 DSP 자동 채보(베타)를 이용해 주세요.'
+          : 'AI 채보 생성 요청 실패'
     );
   }
   return data as AiChartGenerationResponse;
 }
 
-export async function checkGeminiServerKey(): Promise<{ ok: boolean; message: string }> {
+export async function checkGeminiServerKey(
+  accessToken?: string | null
+): Promise<{ ok: boolean; message: string }> {
   try {
-    const res = await fetchWithTimeout(`${API_BASE}/api/ai/check-key`, { method: 'POST' }, 12000);
-    const data = (await res.json().catch(() => ({}))) as { ok?: boolean; message?: string };
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (accessToken) {
+      headers.Authorization = `Bearer ${accessToken}`;
+    }
+    const res = await fetchWithTimeout(
+      `${API_BASE}/api/ai/check-key`,
+      { method: 'POST', headers, body: '{}' },
+      12000
+    );
+    const data = (await res.json().catch(() => ({}))) as {
+      ok?: boolean;
+      message?: string;
+      error?: string;
+    };
     return {
       ok: Boolean(res.ok && data.ok),
-      message: data.message || (res.ok ? 'Gemini API 연결 정상' : `키 확인 실패 (HTTP ${res.status})`),
+      message:
+        data.message ||
+        data.error ||
+        (res.ok ? 'Gemini API 연결 정상' : `키 확인 실패 (HTTP ${res.status})`),
     };
   } catch (err) {
     return {
@@ -390,6 +414,9 @@ export async function checkServerUsernameAvailability(
     8000
   );
   const data = await res.json().catch(() => null);
+  if (res.status === 400 && data && typeof data === 'object' && data.available === false) {
+    return data as { available: boolean; code?: string; reason?: string; normalized?: string };
+  }
   if (!res.ok) {
     throw buildFriendlyApiError(res.status, data, '닉네임 중복 확인에 실패했습니다.');
   }

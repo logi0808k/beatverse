@@ -19,6 +19,7 @@ import {
 import {
   checkUsernameAvailability,
   getAuthenticatedProfileBundle,
+  isProfileServerConfigured,
   precheckSignupCredentials,
   updateAuthenticatedProfile,
   uploadAuthenticatedAvatar,
@@ -40,7 +41,12 @@ import {
   setUserBanStatus,
   submitCommentReport,
 } from './moderationService.js';
-import { fetchYouTubeOEmbed } from './youtubeService.js';
+import { fetchYouTubeOEmbed, validateStrictYouTubeUrl } from './youtubeService.js';
+import {
+  buildPublicHealthPayload,
+  inspectAndNormalizeApiPath,
+  verifyAiGenerationAccess,
+} from './securityService.js';
 import { PvpRoomManager } from './pvpService.js';
 import { executeServerSearch, invalidateSearchCatalogCache } from './searchService.js';
 import {
@@ -85,15 +91,72 @@ const ALLOWED_ORIGINS = new Set(
   ].filter(Boolean)
 );
 
+app.disable('x-powered-by');
+
+// Normalize duplicate slashes (preventing `/api//admin` guard bypasses) and block path traversal
+app.use((req, res, next) => {
+  const checked = inspectAndNormalizeApiPath(req.url);
+  if (!checked.valid) {
+    return res.status(400).json({
+      error: checked.reason || '허용되지 않는 요청 경로입니다.',
+      code: 'INVALID_PATH',
+    });
+  }
+  req.url = checked.normalizedUrl;
+  next();
+});
+
 app.use(
   helmet({
-    contentSecurityPolicy: false,
+    contentSecurityPolicy: {
+      directives: {
+        defaultSrc: ["'self'"],
+        scriptSrc: ["'self'", 'https://www.youtube.com', 'https://s.ytimg.com'],
+        styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com', 'https://cdn.jsdelivr.net'],
+        fontSrc: ["'self'", 'data:', 'https://fonts.gstatic.com', 'https://cdn.jsdelivr.net'],
+        imgSrc: ["'self'", 'data:', 'blob:', 'https:'],
+        mediaSrc: ["'self'", 'blob:', 'data:', 'https:'],
+        connectSrc: [
+          "'self'",
+          'ws:',
+          'wss:',
+          'https://*.supabase.co',
+          'wss://*.supabase.co',
+          'https://www.youtube.com',
+          'https://noembed.com',
+        ],
+        frameSrc: ["'self'", 'https://www.youtube.com', 'https://www.youtube-nocookie.com'],
+        workerSrc: ["'self'", 'blob:'],
+        objectSrc: ["'none'"],
+        baseUri: ["'self'"],
+        formAction: ["'self'"],
+        frameAncestors: ["'none'"],
+        upgradeInsecureRequests: null,
+      },
+    },
+    frameguard: { action: 'deny' },
+    hsts: { maxAge: 31536000, includeSubDomains: true },
     crossOriginEmbedderPolicy: false,
     crossOriginOpenerPolicy: false,
     // Required by YouTube IFrame Player (prevents mobile Error 153 "동영상 플레이어 구성 오류")
     referrerPolicy: { policy: 'strict-origin-when-cross-origin' },
   })
 );
+
+// Additional defense-in-depth headers
+app.use((req, res, next) => {
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=()');
+  if (
+    req.path.startsWith('/api/ai/') ||
+    req.path.startsWith('/api/admin/') ||
+    req.path.startsWith('/api/profile/') ||
+    req.path.startsWith('/api/auth/')
+  ) {
+    res.setHeader('Cache-Control', 'no-store');
+  }
+  next();
+});
+
 app.use(
   cors({
     origin: (origin, callback) => {
@@ -111,6 +174,22 @@ app.use(
     credentials: true,
   })
 );
+
+// Reject unauthenticated requests to paid AI routes BEFORE parsing large JSON bodies
+app.use('/api/ai', (req, res, next) => {
+  if (req.method === 'OPTIONS') return next();
+  const hasAuthHeader =
+    String(req.headers.authorization || '').trim().length > 0 ||
+    String(req.headers['x-beta-admin-key'] || '').trim().length > 0;
+  if (!hasAuthHeader && (isProfileServerConfigured() || process.env.NODE_ENV === 'production')) {
+    return res.status(401).json({
+      error: 'AI 기능은 로그인 후 이용할 수 있습니다.',
+      code: 'AUTH_REQUIRED',
+    });
+  }
+  next();
+});
+
 app.use(express.json({ limit: '18mb' }));
 
 // Global basic limiter
@@ -250,26 +329,24 @@ const AiRequestSchema = z.object({
   }),
 });
 
-app.get('/api/health', (_req, res) => {
-  res.json({
-    ok: true,
-    apiReachable: true,
-    appVersion: '0.9.0-beta',
-    betaMode: true,
-    betaStorageMode: getBetaStorageMode(),
-    betaAdminKeyConfigured: Boolean((process.env.BETA_ADMIN_KEY || '').trim().length >= 8),
-    geminiConfigured: Boolean(GEMINI_API_KEY),
-    geminiModel: getActiveGeminiModel(GEMINI_MODEL),
-    supabaseServerConfigured: Boolean(
-      (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL) &&
-        process.env.SUPABASE_SERVICE_ROLE_KEY
-    ),
-    rateLimit: { max: AI_RATE_LIMIT_MAX, windowMs: AI_RATE_LIMIT_WINDOW_MS },
-  });
+const adminAuthLimiter = rateLimit({
+  windowMs: 10 * 60 * 1000,
+  max: 45,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    error: '관리자 인증 요청이 너무 많습니다. 잠시 후 다시 시도해 주세요.',
+    code: 'RATE_LIMITED',
+  },
 });
 
-// Safe server-side Gemini API key & generateContent probe (never reveals key value)
-app.post('/api/ai/check-key', aiLimiter, async (_req, res) => {
+app.get('/api/health', (_req, res) => {
+  // Minimal non-fingerprinting status payload (detailed diagnostics moved to admin-only status)
+  res.json(buildPublicHealthPayload({ geminiConfigured: Boolean(GEMINI_API_KEY) }));
+});
+
+// Admin-only server-side Gemini API key & generateContent probe (never exposed anonymously)
+app.post('/api/ai/check-key', adminAuthLimiter, requireAdmin, aiLimiter, async (_req, res) => {
   const result = await verifyGeminiKeyAndModel({
     geminiApiKey: GEMINI_API_KEY,
     geminiModel: GEMINI_MODEL,
@@ -306,8 +383,8 @@ app.post('/api/auth/precheck-signup', authPrecheckLimiter, async (req, res, next
   }
 });
 
-// Case-insensitive username availability check (supports optional authenticated self-exclusion)
-app.get('/api/auth/check-username', async (req, res, next) => {
+// Case-insensitive username availability check with strict character allowlist & rate limit
+app.get('/api/auth/check-username', authPrecheckLimiter, async (req, res, next) => {
   try {
     const username = String(req.query.username || '');
     let excludeUserId = null;
@@ -320,6 +397,9 @@ app.get('/api/auth/check-username', async (req, res, next) => {
       }
     }
     const result = await checkUsernameAvailability(username, { excludeUserId });
+    if (!result.available && result.code === 'INVALID_USERNAME') {
+      return res.status(400).json(result);
+    }
     return res.json(result);
   } catch (err) {
     next(err);
@@ -469,6 +549,13 @@ const YouTubeAiRequestSchema = z.object({
 
 app.post('/api/ai/analyze-and-chart', aiLimiter, async (req, res, next) => {
   try {
+    // 1. Strict authentication, ban check, and per-user daily quota BEFORE any paid Gemini call
+    const access = await verifyAiGenerationAccess(req);
+    if (access.quota) {
+      res.setHeader('X-AI-Quota-Limit', String(access.quota.limit));
+      res.setHeader('X-AI-Quota-Remaining', String(access.quota.remaining));
+    }
+
     if (req.body?.mode === 'youtube_url') {
       const ytParsed = YouTubeAiRequestSchema.safeParse(req.body);
       if (!ytParsed.success) {
@@ -478,7 +565,20 @@ app.post('/api/ai/analyze-and-chart', aiLimiter, async (req, res, next) => {
           details: ytParsed.error.issues.slice(0, 6).map((i) => `${i.path.join('.')}: ${i.message}`),
         });
       }
-      const result = await generateChartFromYouTubeWithGemini(ytParsed.data, {
+      // 2. Strict SSRF defense: allow ONLY canonical YouTube domains & 11-char video IDs
+      const ytCheck = validateStrictYouTubeUrl(ytParsed.data.youtubeUrl);
+      if (!ytCheck.valid || !ytCheck.canonicalUrl || !ytCheck.videoId) {
+        return res.status(400).json({
+          error: ytCheck.reason || '공식 YouTube 영상 링크만 분석할 수 있습니다.',
+          code: 'INVALID_YOUTUBE_URL',
+        });
+      }
+      const safeData = {
+        ...ytParsed.data,
+        youtubeUrl: ytCheck.canonicalUrl,
+        youtubeId: ytCheck.videoId,
+      };
+      const result = await generateChartFromYouTubeWithGemini(safeData, {
         geminiApiKey: GEMINI_API_KEY,
         geminiModel: GEMINI_MODEL,
       });
@@ -494,12 +594,27 @@ app.post('/api/ai/analyze-and-chart', aiLimiter, async (req, res, next) => {
       });
     }
 
-    const result = await generateChartWithGemini(parsed.data, {
+    let safeAudioPayload = parsed.data;
+    if (parsed.data.youtubeUrl) {
+      const ytCheck = validateStrictYouTubeUrl(parsed.data.youtubeUrl);
+      if (!ytCheck.valid || !ytCheck.canonicalUrl) {
+        return res.status(400).json({
+          error: ytCheck.reason || '공식 YouTube 영상 링크만 연결할 수 있습니다.',
+          code: 'INVALID_YOUTUBE_URL',
+        });
+      }
+      safeAudioPayload = { ...parsed.data, youtubeUrl: ytCheck.canonicalUrl };
+    }
+
+    const result = await generateChartWithGemini(safeAudioPayload, {
       geminiApiKey: GEMINI_API_KEY,
       geminiModel: GEMINI_MODEL,
     });
     return res.json(result);
   } catch (err) {
+    if (err?.retryAfterSec) {
+      res.setHeader('Retry-After', String(err.retryAfterSec));
+    }
     next(err);
   }
 });
@@ -524,7 +639,7 @@ app.post('/api/beta/bug-reports', betaBugLimiter, async (req, res, next) => {
   }
 });
 
-app.get('/api/beta/bug-reports/:id/status', async (req, res, next) => {
+app.get('/api/beta/bug-reports/:id/status', authPrecheckLimiter, async (req, res, next) => {
   try {
     const statusInfo = await getBugReportPublicStatus(req.params.id);
     return res.json(statusInfo);
@@ -561,13 +676,13 @@ async function requireAdmin(req, res, next) {
   next();
 }
 
+app.use('/api/admin', adminAuthLimiter);
+
 app.get('/api/admin/beta/status', async (req, res) => {
   const check = await verifyAdminRequest(req);
   if (!check.authorized) {
     return res.status(check.status || 401).json({
       authorized: false,
-      storageMode: getBetaStorageMode(),
-      adminKeyConfigured: Boolean((process.env.BETA_ADMIN_KEY || '').trim().length >= 8),
       error: check.error,
       code: check.code,
     });
@@ -577,6 +692,11 @@ app.get('/api/admin/beta/status', async (req, res) => {
     method: check.method,
     adminLabel: check.adminLabel,
     storageMode: getBetaStorageMode(),
+    appVersion: '0.9.0-beta',
+    adminKeyConfigured: Boolean((process.env.BETA_ADMIN_KEY || '').trim().length >= 8),
+    geminiConfigured: Boolean(GEMINI_API_KEY),
+    geminiModel: getActiveGeminiModel(GEMINI_MODEL),
+    supabaseServerConfigured: isProfileServerConfigured(),
   });
 });
 
@@ -723,8 +843,20 @@ if (fs.existsSync(distDir)) {
   });
 }
 
-// Error handler (sanitizes 5xx internal error messages in production)
+// Error handler (sanitizes malformed JSON parser details and 5xx internals)
 app.use((err, _req, res, _next) => {
+  if (err?.type === 'entity.parse.failed' || (err instanceof SyntaxError && err?.status === 400)) {
+    return res.status(400).json({
+      error: '요청 JSON 형식이 올바르지 않습니다.',
+      code: 'INVALID_JSON',
+    });
+  }
+  if (err?.type === 'entity.too.large') {
+    return res.status(413).json({
+      error: '요청 크기가 허용 한도를 초과했습니다.',
+      code: 'PAYLOAD_TOO_LARGE',
+    });
+  }
   const status = Number(err?.status) || 500;
   console.error(`[BEATVERSE API ERROR]`, err?.code || status, err?.message || err);
   const safeClientMessage =
