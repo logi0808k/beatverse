@@ -38,7 +38,6 @@ import {
   Swords,
   Target,
   Volume2,
-  X,
 } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { useSettings } from '../../contexts/SettingsContext';
@@ -1761,6 +1760,7 @@ export function GamePlayView({
           isResumeCountdown && hasYouTube && settings.showVideo && ytState === 2;
         const showPosterCover =
           !started ||
+          paused ||
           isStartCountdown ||
           maskPausedYtDuringResume ||
           !hasBackdropVideo ||
@@ -1782,7 +1782,7 @@ export function GamePlayView({
                   }
                 }}
                 className={`h-full w-full scale-105 object-cover transition-all duration-500 ${
-                  !started || isStartCountdown
+                  !started || paused || isStartCountdown
                     ? 'opacity-78 blur-xl'
                     : 'opacity-38 blur-xl'
                 }`}
@@ -1792,7 +1792,7 @@ export function GamePlayView({
               className="absolute inset-0"
               style={{
                 background:
-                  !started || isStartCountdown
+                  !started || paused || isStartCountdown
                     ? 'linear-gradient(180deg, rgba(6,6,12,0.68) 0%, rgba(8,8,15,0.22) 22%, rgba(8,8,15,0.24) 76%, rgba(6,6,12,0.78) 100%)'
                     : 'linear-gradient(180deg, rgba(8,8,15,0.68) 0%, rgba(8,8,15,0.52) 50%, rgba(8,8,15,0.88) 100%)',
               }}
@@ -1801,12 +1801,12 @@ export function GamePlayView({
         );
       })()}
 
-      {/* Pre-Start / Resume Background Soft Blur (sits BEHIND z-10 highway canvas so rails & upcoming notes stay razor-sharp!) */}
-      {(!started || countdown !== null) && !pvpConfig && (
+      {/* Pre-Start / Pause / Resume Background Soft Blur */}
+      {(!started || paused || countdown !== null) && !pvpConfig && (
         <div
           className={`pointer-events-none absolute inset-0 z-[8] backdrop-blur-md transition-opacity duration-300 ${
-            !started
-              ? 'bg-black/22 opacity-100'
+            !started || paused
+              ? 'bg-black/26 opacity-100'
               : countdownPhase === 'resume'
                 ? 'bg-black/28 opacity-85'
                 : 'bg-black/14 opacity-75'
@@ -1814,12 +1814,12 @@ export function GamePlayView({
         />
       )}
 
-      {/* Layer 1: Full-Viewport Canvas Highway (hidden on Pre-Start; smoothly appears when PLAY starts!) */}
+      {/* Layer 1: Full-Viewport Canvas Highway (instantly hidden on Pre-Start & Pause; smoothly fades in on Countdown & Gameplay!) */}
       <div className="absolute inset-0 z-10 overflow-hidden">
         <canvas
           ref={canvasRef}
-          className={`block h-full w-full transition-opacity duration-300 ${
-            started ? 'opacity-100' : 'opacity-0'
+          className={`block h-full w-full ${
+            started && !paused ? 'opacity-100 transition-opacity duration-200' : 'opacity-0'
           }`}
         />
 
@@ -1937,17 +1937,19 @@ export function GamePlayView({
       {/* ===================================================================== */}
       {started && (
         <>
-          {/* Ultra-slim 3px Top Edge Song Progress Line (tinted by active UI Theme Skin) */}
-          <div className="pointer-events-none absolute inset-x-0 top-0 z-30 h-[3px] bg-white/10">
-            <div
-              className="h-full transition-all duration-100"
-              style={{
-                width: `${Math.min(100, Math.round(hud.progressRatio * 1000) / 10)}%`,
-                background: `linear-gradient(90deg, ${activeUiSkin.gear.frameAccent}, ${activeUiSkin.colors.judgeLine}, ${activeUiSkin.gear.frameAccentAlt})`,
-                boxShadow: `0 0 12px ${activeUiSkin.colors.judgeGlow}`,
-              }}
-            />
-          </div>
+          {/* Ultra-slim 3px Top Edge Song Progress Line (hidden during Pause since Pause renders its own progress bar) */}
+          {!paused && (
+            <div className="pointer-events-none absolute inset-x-0 top-0 z-30 h-[3px] bg-white/10">
+              <div
+                className="h-full transition-all duration-100"
+                style={{
+                  width: `${Math.min(100, Math.round(hud.progressRatio * 1000) / 10)}%`,
+                  background: `linear-gradient(90deg, ${activeUiSkin.gear.frameAccent}, ${activeUiSkin.colors.judgeLine}, ${activeUiSkin.gear.frameAccentAlt})`,
+                  boxShadow: `0 0 12px ${activeUiSkin.colors.judgeGlow}`,
+                }}
+              />
+            </div>
+          )}
 
           {/* Top-Left Minimal Circular Pause Button + Compact Mode Pills */}
           {!paused && (
@@ -2616,7 +2618,7 @@ export function GamePlayView({
       )}
 
       {/* ===================================================================== */}
-      {/* SCREEN C: ORIGINAL BEATVERSE PAUSE CONSOLE                            */}
+      {/* SCREEN C: UNIFIED CENTERED PAUSE STAGE (Matches Pre-Start, No Frame!) */}
       {/* ===================================================================== */}
       <AnimatePresence>
         {paused && (
@@ -2625,197 +2627,306 @@ export function GamePlayView({
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            transition={{ duration: 0.18 }}
-            className="absolute inset-0 z-40 flex items-center justify-center bg-[#06080F]/72 px-4 backdrop-blur-2xl"
+            transition={{ duration: 0.2 }}
+            className="pointer-events-none absolute inset-0 z-40"
           >
-            <motion.div
-              initial={{ opacity: 0, y: 14, scale: 0.96 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: 10, scale: 0.97 }}
-              transition={{ type: 'spring', stiffness: 360, damping: 30 }}
-              className="w-full max-w-[440px] max-h-[88dvh] overflow-y-auto rounded-2xl border border-white/12 bg-[#0B0F19]/94 p-5 shadow-[0_28px_80px_rgba(0,0,0,0.82)] sm:p-6"
-            >
-              <AnimatePresence mode="wait">
-                {!pauseOptionsOpen ? (
-                  <motion.div
-                    key="pause-main"
-                    initial={{ opacity: 0, x: -10 }}
-                    animate={{ opacity: 1, x: 0 }}
-                    exit={{ opacity: 0, x: -10 }}
-                    transition={{ duration: 0.16 }}
-                    className="space-y-5"
+            {/* Top Slim Command Bar (identical layout rhythm to Pre-Start) */}
+            <div className="pointer-events-auto absolute inset-x-0 top-0 z-20 flex items-center justify-between gap-2 bg-gradient-to-b from-[#06080E]/88 via-[#06080E]/45 to-transparent px-4 py-3.5 sm:px-6">
+              <div className="flex items-center gap-2">
+                <motion.button
+                  type="button"
+                  whileHover={{ scale: 1.03 }}
+                  whileTap={{ scale: 0.96 }}
+                  onClick={() => {
+                    stopAllMedia();
+                    onExit();
+                  }}
+                  aria-label="나가기"
+                  className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-white/12 bg-[#0D111A]/82 px-3 text-xs font-semibold text-white/90 shadow-lg backdrop-blur-xl transition hover:border-[#F43F5E]/45 hover:bg-[#F43F5E]/15 hover:text-[#FDA4AF]"
+                >
+                  <LogOut className="h-3.5 w-3.5" />
+                  <span>곡 나가기</span>
+                </motion.button>
+
+                <span className="rounded-lg border border-[#2DD4BF]/30 bg-[#0D111A]/80 px-2.5 py-1 font-display text-[10px] font-extrabold tracking-widest text-[#2DD4BF] backdrop-blur-md">
+                  PAUSED
+                </span>
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                <div className="flex items-center gap-0.5 rounded-xl border border-white/10 bg-[#0D111A]/80 p-1 backdrop-blur-xl">
+                  <button
+                    type="button"
+                    onClick={cycleBackdropMode}
+                    title="배경 밝기 / 표시 전환"
+                    className="flex h-7 w-7 items-center justify-center rounded-lg text-white/70 transition hover:bg-white/12 hover:text-white"
                   >
-                    {/* Header: Song Artwork + Title + PAUSED Tag */}
-                    <div className="flex items-center gap-3.5 border-b border-white/[0.08] pb-4">
-                      <ChartArtwork
-                        chart={chart}
-                        alt={chart.title}
-                        className="h-14 w-14 shrink-0 rounded-xl border border-white/12"
-                      />
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-2">
-                          <span className="rounded-md bg-white/[0.08] px-2 py-0.5 font-display text-[10px] font-extrabold tracking-widest text-[#2DD4BF]">
-                            PAUSED
-                          </span>
-                          <span
-                            className="font-display text-[11px] font-bold"
-                            style={{ color: diffMeta.color }}
-                          >
-                            {diffMeta.label} · {chart.keyCount}K
-                          </span>
-                        </div>
-                        <h2 className="mt-1 truncate text-lg font-extrabold text-white">
-                          {chart.title}
-                        </h2>
-                        <p className="truncate text-xs text-white/55">
-                          {chart.song?.artist || chart.creatorName}
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={togglePause}
-                        aria-label="일시정지 닫기"
-                        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-white/50 transition hover:bg-white/10 hover:text-white"
-                      >
-                        <X className="h-4 w-4" />
-                      </button>
+                    <PictureInPicture2 className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCalibModalOpen(true)}
+                    title="키보드 타이밍 자동 보정"
+                    className="flex h-7 w-7 items-center justify-center rounded-lg text-white/70 transition hover:bg-white/12 hover:text-white"
+                  >
+                    <Keyboard className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowSyncDebug((v) => !v)}
+                    title="싱크 디버그 HUD (F3)"
+                    className={`flex h-7 w-7 items-center justify-center rounded-lg transition ${
+                      showSyncDebug
+                        ? 'bg-[#2DD4BF]/25 text-[#2DD4BF]'
+                        : 'text-white/70 hover:bg-white/12 hover:text-white'
+                    }`}
+                  >
+                    <Bug className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={toggleFullscreen}
+                    title="전체화면 전환"
+                    className="flex h-7 w-7 items-center justify-center rounded-lg text-white/70 transition hover:bg-white/12 hover:text-white"
+                  >
+                    {isFullscreen ? (
+                      <Minimize2 className="h-3.5 w-3.5" />
+                    ) : (
+                      <Maximize2 className="h-3.5 w-3.5" />
+                    )}
+                  </button>
+                </div>
+
+                <div className="flex items-center gap-2 rounded-xl border border-white/10 bg-[#0D111A]/80 py-1 pl-1.5 pr-1.5 backdrop-blur-xl sm:pr-3">
+                  {profile.avatarUrl ? (
+                    <img
+                      src={profile.avatarUrl}
+                      alt={profile.username}
+                      className="h-7 w-7 rounded-lg object-cover"
+                    />
+                  ) : (
+                    <div className="bv-gradient-bg flex h-7 w-7 items-center justify-center rounded-lg text-[11px] font-black text-[#080B12]">
+                      {/[가-힣]/.test(profile.username)
+                        ? profile.username.slice(0, 1)
+                        : profile.username.slice(0, 2).toUpperCase()}
                     </div>
-
-                    {/* Live Run Progress & Telemetry */}
-                    <div className="space-y-2.5 rounded-xl border border-white/[0.06] bg-black/35 p-3.5">
-                      <div className="flex items-center justify-between text-[11px] bv-tabular">
-                        <span className="text-white/55">진행 상태</span>
-                        <span className="font-display font-bold text-white/85">
-                          {Math.round(hud.progressRatio * 100)}% ·{' '}
-                          {formatTime(Math.floor(hud.timeMs / 1000))} / {formatTime(songDurationSec)}
-                        </span>
-                      </div>
-                      <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/[0.08]">
-                        <div
-                          className="h-full rounded-full bg-gradient-to-r from-[#2DD4BF] to-[#EAB308]"
-                          style={{ width: `${Math.min(100, Math.round(hud.progressRatio * 100))}%` }}
-                        />
-                      </div>
-                      <div className="grid grid-cols-3 gap-2 pt-1 text-center bv-tabular">
-                        <div>
-                          <div className="text-[10px] text-white/45">SCORE</div>
-                          <div className="font-display text-sm font-extrabold text-white">
-                            {isTestPlay ? 'TEST' : formatNumber(hud.score)}
-                          </div>
-                        </div>
-                        <div className="border-x border-white/[0.07]">
-                          <div className="text-[10px] text-white/45">ACCURACY</div>
-                          <div className="font-display text-sm font-extrabold text-[#2DD4BF]">
-                            {hud.accuracy.toFixed(2)}%
-                          </div>
-                        </div>
-                        <div>
-                          <div className="text-[10px] text-white/45">MAX COMBO</div>
-                          <div className="font-display text-sm font-extrabold text-[#EAB308]">
-                            {hud.maxCombo}
-                          </div>
-                        </div>
-                      </div>
+                  )}
+                  <div className="hidden text-left leading-tight sm:block">
+                    <div className="max-w-[96px] truncate text-[11px] font-bold text-white">
+                      {profile.username}
                     </div>
-
-                    {/* Primary Resume Hero Action + 2-Column Secondary Actions */}
-                    <div className="space-y-2.5">
-                      <motion.button
-                        type="button"
-                        whileHover={{ scale: 1.015 }}
-                        whileTap={{ scale: 0.975 }}
-                        onClick={togglePause}
-                        className="flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-white font-bold text-[#080B12] shadow-lg transition hover:bg-white/92"
-                      >
-                        <Play className="h-4 w-4 fill-current" />
-                        <span className="text-sm">계속하기</span>
-                        {!isMobileUi && (
-                          <span className="ml-1 rounded bg-black/12 px-1.5 py-0.5 font-display text-[10px] font-bold text-[#080B12]/70">
-                            Space
-                          </span>
-                        )}
-                      </motion.button>
-
-                      <div className="grid grid-cols-2 gap-2.5">
-                        <motion.button
-                          type="button"
-                          whileHover={{ scale: 1.015 }}
-                          whileTap={{ scale: 0.975 }}
-                          onClick={() => startPlaybackSession()}
-                          className="flex h-11 items-center justify-center gap-2 rounded-xl border border-white/10 bg-white/[0.06] text-xs font-semibold text-white transition hover:border-white/25 hover:bg-white/[0.12]"
-                        >
-                          <RotateCcw className="h-3.5 w-3.5 text-white/80" />
-                          <span>다시 시작</span>
-                          {!isMobileUi && <span className="bv-keycap">R</span>}
-                        </motion.button>
-
-                        <motion.button
-                          type="button"
-                          whileHover={{ scale: 1.015 }}
-                          whileTap={{ scale: 0.975 }}
-                          onClick={() => setPauseOptionsOpen(true)}
-                          className="flex h-11 items-center justify-center gap-2 rounded-xl border border-white/10 bg-white/[0.06] text-xs font-semibold text-white transition hover:border-white/25 hover:bg-white/[0.12]"
-                        >
-                          <Settings className="h-3.5 w-3.5 text-[#2DD4BF]" />
-                          <span>설정 · 모드</span>
-                        </motion.button>
-                      </div>
+                    <div className="font-display text-[10px] text-[#EAB308] bv-tabular">
+                      Lv.{profile.level}
                     </div>
+                  </div>
+                </div>
+              </div>
+            </div>
 
-                    {/* Footer Utilities & Exit */}
-                    <div className="flex items-center justify-between gap-2 border-t border-white/[0.08] pt-3.5">
-                      <div className="flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={cycleBackdropMode}
-                          title="배경 밝기 / 표시 전환"
-                          className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.04] px-2.5 text-[11px] font-medium text-white/70 transition hover:border-white/20 hover:text-white"
-                        >
-                          <PictureInPicture2 className="h-3.5 w-3.5" />
-                          <span>배경</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={toggleFullscreen}
-                          title="전체화면 전환"
-                          className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.04] px-2.5 text-[11px] font-medium text-white/70 transition hover:border-white/20 hover:text-white"
-                        >
-                          {isFullscreen ? (
-                            <Minimize2 className="h-3.5 w-3.5" />
-                          ) : (
-                            <Maximize2 className="h-3.5 w-3.5" />
-                          )}
-                          <span>화면</span>
-                        </button>
-                      </div>
+            {/* Unified Centered Pause Hero */}
+            <div className="pointer-events-auto flex h-full w-full flex-col items-center justify-center px-5 pt-14 pb-8">
+              <motion.div
+                initial={{ opacity: 0, y: 16, scale: 0.985 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: 10, scale: 0.985 }}
+                transition={{ type: 'spring', stiffness: 340, damping: 28 }}
+                className="flex w-full max-w-[540px] flex-col items-center text-center"
+              >
+                {/* Album Artwork Hero with PAUSED Pill */}
+                <div className="relative">
+                  <div
+                    className={`relative overflow-hidden rounded-2xl border border-white/15 bg-black/50 shadow-[0_24px_64px_rgba(0,0,0,0.65)] ${
+                      isMobileUi ? 'h-28 w-28' : 'h-38 w-38'
+                    }`}
+                  >
+                    <ChartArtwork
+                      chart={chart}
+                      alt={chart.title}
+                      className="h-full w-full"
+                      imgClassName="opacity-92"
+                    />
+                    <div className="pointer-events-none absolute inset-0 rounded-2xl ring-1 ring-inset ring-white/10" />
+                  </div>
+                  <div className="absolute -bottom-2.5 left-1/2 flex -translate-x-1/2 items-center gap-1.5 whitespace-nowrap rounded-full border border-white/15 bg-[#0A0E17]/92 px-3 py-0.5 shadow-lg backdrop-blur-md">
+                    <span className="font-display text-[10px] font-extrabold tracking-widest text-[#2DD4BF]">
+                      PAUSED
+                    </span>
+                    <span className="text-white/25">·</span>
+                    <span
+                      className="font-display text-[11px] font-bold"
+                      style={{ color: diffMeta.color }}
+                    >
+                      {diffMeta.label} {chart.keyCount}K
+                    </span>
+                  </div>
+                </div>
 
-                      <button
-                        type="button"
-                        onClick={() => {
-                          stopAllMedia();
-                          onExit();
+                {/* Track Title & Live Run Telemetry */}
+                <div className="mt-6 w-full space-y-2">
+                  <h2
+                    className={`truncate font-extrabold tracking-tight text-white drop-shadow-[0_4px_20px_rgba(0,0,0,0.55)] ${
+                      isMobileUi ? 'text-2xl' : 'text-3xl sm:text-4xl'
+                    }`}
+                  >
+                    {chart.title}
+                  </h2>
+                  <p className="truncate text-sm font-medium text-white/65">
+                    {chart.song?.artist || chart.creatorName}
+                  </p>
+
+                  {/* Slim Live Progress Bar + Score / Accuracy / Combo Readout */}
+                  <div className="mx-auto w-full max-w-[360px] space-y-2 pt-2">
+                    <div className="flex items-center justify-between font-display text-[11px] text-white/60 bv-tabular">
+                      <span>{Math.round(hud.progressRatio * 100)}% 진행</span>
+                      <span>
+                        {formatTime(Math.floor(hud.timeMs / 1000))} / {formatTime(songDurationSec)}
+                      </span>
+                    </div>
+                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/12">
+                      <div
+                        className="h-full rounded-full transition-all duration-150"
+                        style={{
+                          width: `${Math.min(100, Math.round(hud.progressRatio * 100))}%`,
+                          background: `linear-gradient(90deg, ${activeUiSkin.gear.frameAccent}, ${activeUiSkin.colors.judgeLine}, ${activeUiSkin.gear.frameAccentAlt})`,
                         }}
-                        aria-label="나가기"
-                        className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#F43F5E]/30 bg-[#F43F5E]/12 px-3 text-[11px] font-bold text-[#FDA4AF] transition hover:border-[#F43F5E]/55 hover:bg-[#F43F5E]/22"
+                      />
+                    </div>
+                    <div className="flex items-center justify-center gap-4 pt-1 font-display text-xs bv-tabular">
+                      <span className="text-white/90">
+                        <span className="mr-1 text-[10px] text-white/45">SCORE</span>
+                        <strong>{isTestPlay ? 'TEST' : formatNumber(hud.score)}</strong>
+                      </span>
+                      <span className="text-white/20">•</span>
+                      <span className="text-[#2DD4BF]">
+                        <span className="mr-1 text-[10px] text-white/45">ACC</span>
+                        <strong>{hud.accuracy.toFixed(2)}%</strong>
+                      </span>
+                      <span className="text-white/20">•</span>
+                      <span className="text-[#EAB308]">
+                        <span className="mr-1 text-[10px] text-white/45">MAX</span>
+                        <strong>{hud.maxCombo}</strong>
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Focal Centered RESUME Pill + Single Slim Quick-Action Bar */}
+                <div className="mt-7 flex w-full flex-col items-center gap-4">
+                  <motion.button
+                    type="button"
+                    whileHover={{ scale: 1.03 }}
+                    whileTap={{ scale: 0.97 }}
+                    onClick={togglePause}
+                    aria-label="계속하기"
+                    className={`bv-play-trigger flex items-center justify-center gap-2.5 rounded-full border border-white/25 font-display font-black tracking-wide text-white shadow-[0_16px_44px_rgba(0,0,0,0.5)] transition ${
+                      isMobileUi ? 'h-12 w-full max-w-[280px] text-sm' : 'h-13 px-12 text-base'
+                    }`}
+                  >
+                    <Play className="h-4 w-4 fill-white" />
+                    <span>계속하기</span>
+                    {!isMobileUi && (
+                      <span className="ml-1 rounded-full bg-black/25 px-2 py-0.5 text-[10px] font-bold text-white/90">
+                        Space
+                      </span>
+                    )}
+                  </motion.button>
+
+                  {/* Single Sleek Inline Pause Control Pill Bar */}
+                  <div className="flex flex-wrap items-center justify-center gap-2 rounded-2xl border border-white/12 bg-[#0B0F19]/78 px-3 py-2 shadow-[0_14px_36px_rgba(0,0,0,0.45)] backdrop-blur-xl">
+                    {/* Restart */}
+                    <button
+                      type="button"
+                      onClick={() => startPlaybackSession()}
+                      className="inline-flex h-7 items-center gap-1.5 rounded-lg bg-white/[0.06] px-3 text-[11px] font-semibold text-white/90 transition hover:bg-white/15"
+                    >
+                      <RotateCcw className="h-3.5 w-3.5 text-white/80" />
+                      <span>다시 시작</span>
+                      {!isMobileUi && (
+                        <span className="ml-0.5 rounded bg-white/10 px-1 py-0.5 font-display text-[9px] text-white/65">
+                          R
+                        </span>
+                      )}
+                    </button>
+
+                    <span className="h-4 w-px bg-white/12" />
+
+                    {/* Inline Speed Stepper */}
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => nudgeNoteSpeed(-0.1)}
+                        aria-label="노트 속도 감소"
+                        className="flex h-7 w-7 items-center justify-center rounded-lg border border-white/10 bg-white/[0.06] text-white transition hover:bg-white/15"
                       >
-                        <LogOut className="h-3.5 w-3.5" />
-                        <span>곡 나가기</span>
+                        <Minus className="h-3 w-3" />
+                      </button>
+                      <span className="min-w-[42px] text-center font-display text-xs font-extrabold text-white bv-tabular">
+                        x{settings.noteSpeed.toFixed(1)}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => nudgeNoteSpeed(0.1)}
+                        aria-label="노트 속도 증가"
+                        className="flex h-7 w-7 items-center justify-center rounded-lg border border-white/10 bg-white/[0.06] text-white transition hover:bg-white/15"
+                      >
+                        <Plus className="h-3 w-3" />
                       </button>
                     </div>
-                  </motion.div>
-                ) : (
+
+                    <span className="h-4 w-px bg-white/12" />
+
+                    {/* Unified Settings Trigger */}
+                    <button
+                      type="button"
+                      onClick={() => setPauseOptionsOpen(true)}
+                      aria-label="게임 설정 및 플레이 모드"
+                      className="inline-flex h-7 items-center gap-1.5 rounded-lg bg-white/[0.08] px-3 text-[11px] font-semibold text-white/90 transition hover:bg-white/15"
+                    >
+                      <Settings className="h-3.5 w-3.5 text-[#2DD4BF]" />
+                      <span>설정</span>
+                      <span className="hidden text-white/45 sm:inline">
+                        · {getSkinById(settings.equippedSkins.laneBg).name}
+                      </span>
+                    </button>
+                  </div>
+
+                  {!isMobileUi && (
+                    <span className="text-[11px] text-white/45">
+                      계속하기를 누르면 3·2·1 카운트다운 후 이어서 재생됩니다
+                    </span>
+                  )}
+                </div>
+              </motion.div>
+            </div>
+
+            {/* Unified Pause Settings Modal (PC centered dialog / Mobile bottom sheet) */}
+            <AnimatePresence>
+              {pauseOptionsOpen && (
+                <motion.div
+                  key="pause-settings-modal"
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  exit={{ opacity: 0 }}
+                  className={`pointer-events-auto fixed inset-0 z-50 flex justify-center bg-black/60 backdrop-blur-md ${
+                    isMobileUi
+                      ? 'items-end p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]'
+                      : 'items-center p-6'
+                  }`}
+                  onClick={() => setPauseOptionsOpen(false)}
+                >
                   <motion.div
-                    key="pause-options"
-                    initial={{ opacity: 0, x: 14 }}
-                    animate={{ opacity: 1, x: 0 }}
-                    exit={{ opacity: 0, x: 14 }}
-                    transition={{ duration: 0.16 }}
+                    initial={isMobileUi ? { y: 36, opacity: 0 } : { scale: 0.95, opacity: 0, y: 8 }}
+                    animate={isMobileUi ? { y: 0, opacity: 1 } : { scale: 1, opacity: 1, y: 0 }}
+                    exit={isMobileUi ? { y: 28, opacity: 0 } : { scale: 0.96, opacity: 0, y: 6 }}
+                    transition={{ type: 'spring', stiffness: 380, damping: 32 }}
+                    onClick={(e) => e.stopPropagation()}
+                    className="max-h-[82dvh] w-full max-w-md overflow-y-auto rounded-2xl border border-white/15 bg-[#0C101A]/95 p-5 shadow-[0_24px_64px_rgba(0,0,0,0.75)]"
                   >
                     {renderQuickOptionsContent(() => setPauseOptionsOpen(false), true)}
                   </motion.div>
-                )}
-              </AnimatePresence>
-            </motion.div>
+                </motion.div>
+              )}
+            </AnimatePresence>
           </motion.div>
         )}
       </AnimatePresence>
