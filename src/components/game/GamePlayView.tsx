@@ -161,7 +161,6 @@ export function GamePlayView({
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const engineRef = useRef<RhythmEngine | null>(null);
-  const previewEngineRef = useRef<RhythmEngine | null>(null);
   const audioRef = useRef<BeatverseAudioEngine | null>(null);
   const ytRef = useRef<YouTubePlayerHandle | null>(null);
   const localVideoRef = useRef<LocalVideoPlayerHandle | null>(null);
@@ -440,53 +439,14 @@ export function GamePlayView({
     }
   };
 
-  // Render crisp idle Note Highway on the Start Screen (`!started`) so the lane & judgement line are already visible!
+  // Keep the canvas completely clear on the Pre-Start screen (`!started`) so no rhythm lane frame appears before PLAY
   useEffect(() => {
-    if (started || !canvasRef.current) {
-      previewEngineRef.current?.dispose();
-      previewEngineRef.current = null;
-      return;
+    if (started || !canvasRef.current) return;
+    const ctx = canvasRef.current.getContext('2d');
+    if (ctx) {
+      ctx.clearRect(0, 0, canvasRef.current.width, canvasRef.current.height);
     }
-    const preview = new RhythmEngine(canvasRef.current, {
-      chart: effectiveChart,
-      audioOffsetMs: settings.audioOffsetMs,
-      judgeOffsetMs: settings.judgeOffsetMs,
-      noteSpeed: settings.noteSpeed,
-      scrollDirection: settings.scrollDirection,
-      judgeLinePos: settings.judgeLinePos,
-      noteScale: settings.noteScale,
-      keyBindings: settings.keyBindings[effectiveChart.keyCount],
-      effectsEnabled: settings.effectsEnabled,
-      enableFail: false,
-      windows: effectiveWindows,
-      skins: settings.equippedSkins,
-      getExternalTimeMs: () => 0,
-      onHudUpdate: () => {},
-      onJudgementSfx: () => {},
-      onFinish: () => {},
-    });
-    preview.renderPreviewFrame();
-    previewEngineRef.current = preview;
-    return () => {
-      preview.dispose();
-      if (previewEngineRef.current === preview) {
-        previewEngineRef.current = null;
-      }
-    };
-  }, [
-    effectiveChart,
-    effectiveWindows,
-    settings.audioOffsetMs,
-    settings.effectsEnabled,
-    settings.equippedSkins,
-    settings.judgeLinePos,
-    settings.judgeOffsetMs,
-    settings.keyBindings,
-    settings.noteScale,
-    settings.noteSpeed,
-    settings.scrollDirection,
-    started,
-  ]);
+  }, [started]);
 
   // Always read latest chart-relative elapsed ms (playbackRate-aware)
   const getActiveTimeMs = useCallback(() => {
@@ -601,8 +561,6 @@ export function GamePlayView({
     }
     ytRef.current?.pause();
     localVideoRef.current?.pause();
-    previewEngineRef.current?.dispose();
-    previewEngineRef.current = null;
     engineRef.current?.dispose();
     engineRef.current = null;
   }, [clearCountdown, releaseAllTouchLanes]);
@@ -1856,9 +1814,14 @@ export function GamePlayView({
         />
       )}
 
-      {/* Layer 1: Full-Viewport Canvas Highway (top-to-bottom 0..H) */}
+      {/* Layer 1: Full-Viewport Canvas Highway (hidden on Pre-Start; smoothly appears when PLAY starts!) */}
       <div className="absolute inset-0 z-10 overflow-hidden">
-        <canvas ref={canvasRef} className="block h-full w-full" />
+        <canvas
+          ref={canvasRef}
+          className={`block h-full w-full transition-opacity duration-300 ${
+            started ? 'opacity-100' : 'opacity-0'
+          }`}
+        />
 
         {/* Mobile-ONLY Multi-Touch Surface & Pixel-Aligned Touch Pads (NEVER rendered on Desktop PC) */}
         {isMobileUi && started && !paused && countdown === null && !autoPlayMode && (
@@ -2375,434 +2338,105 @@ export function GamePlayView({
               </div>
             )}
 
-            {/* DESKTOP PC LAYOUT: Asymmetric Split Stage Deck (Left Track Card | Open Center Highway | Right Launch Console) */}
-            {!isMobileUi ? (
-              <>
-                {/* LEFT DECK: Framed Track Showcase Card */}
-                <motion.aside
-                  initial={{ opacity: 0, x: -22 }}
-                  animate={{ opacity: 1, x: 0 }}
-                  transition={{ type: 'spring', stiffness: 320, damping: 28, delay: 0.04 }}
-                  className="pointer-events-auto absolute left-6 top-1/2 z-20 w-[min(340px,calc(50vw-215px))] -translate-y-1/2 overflow-hidden rounded-2xl border border-white/12 bg-[#0B0E17]/88 shadow-[0_24px_60px_rgba(0,0,0,0.68)] backdrop-blur-2xl xl:left-10 xl:w-[368px]"
-                >
-                  {/* 16:9 Artwork Banner */}
-                  <div className="relative aspect-[16/9] w-full overflow-hidden bg-black/50">
+            {/* UNIFIED CENTERED PRE-START STAGE (Original Single-Focus Feel + Subtle BEATVERSE Polish, No Lane Frame!) */}
+            <div className="pointer-events-auto flex h-full w-full flex-col items-center justify-center px-5 pt-14 pb-8">
+              <motion.div
+                initial={{ opacity: 0, y: 18, scale: 0.985 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                transition={{ type: 'spring', stiffness: 320, damping: 28 }}
+                className="flex w-full max-w-[540px] flex-col items-center text-center"
+              >
+                {/* Album Artwork Hero */}
+                <div className="relative">
+                  <div
+                    className={`relative overflow-hidden rounded-2xl border border-white/15 bg-black/50 shadow-[0_24px_64px_rgba(0,0,0,0.65)] ${
+                      isMobileUi ? 'h-32 w-32' : 'h-44 w-44'
+                    }`}
+                  >
                     <ChartArtwork
                       chart={chart}
                       alt={chart.title}
                       className="h-full w-full"
-                      imgClassName="opacity-90"
+                      imgClassName="opacity-95"
                     />
-                    <div className="absolute inset-0 bg-gradient-to-t from-[#0B0E17] via-[#0B0E17]/25 to-black/20" />
-                    <div className="absolute left-3 top-3 flex flex-wrap items-center gap-1.5">
-                      <span
-                        className="rounded-lg border px-2 py-0.5 font-display text-[11px] font-extrabold backdrop-blur-md"
-                        style={{
-                          borderColor: `${diffMeta.color}66`,
-                          backgroundColor: 'rgba(8, 11, 18, 0.78)',
-                          color: diffMeta.color,
-                        }}
-                      >
-                        {diffMeta.label} · Lv.{chart.levelRating}
-                      </span>
-                      <span className="rounded-lg border border-white/15 bg-black/70 px-2 py-0.5 font-display text-[11px] font-bold text-white backdrop-blur-md">
-                        {chart.keyCount}K
-                      </span>
-                    </div>
+                    <div className="pointer-events-none absolute inset-0 rounded-2xl ring-1 ring-inset ring-white/10" />
                   </div>
-
-                  {/* Track Info & Tech Spec Strip */}
-                  <div className="space-y-4 p-5">
-                    <div>
-                      <div className="flex items-center gap-1.5">
-                        <h1 className="truncate text-xl font-extrabold tracking-tight text-white">
-                          {chart.title}
-                        </h1>
-                        {isOfficialChart(chart) && (
-                          <CheckCircle2
-                            aria-label="인증된 공식 오리지널"
-                            className="h-4 w-4 shrink-0 fill-[#34D399] text-[#081018]"
-                          />
-                        )}
-                      </div>
-                      <p className="mt-0.5 truncate text-xs text-white/65">
-                        {chart.song?.artist || chart.creatorName}
-                      </p>
-                    </div>
-
-                    {/* 3-Column Spec Telemetry */}
-                    <div className="grid grid-cols-3 gap-2 rounded-xl border border-white/[0.06] bg-black/35 p-2.5 text-center bv-tabular">
-                      <div>
-                        <div className="text-[10px] font-medium text-white/45">BPM</div>
-                        <div className="mt-0.5 font-display text-sm font-extrabold text-white">
-                          {chart.bpm}
-                        </div>
-                      </div>
-                      <div className="border-x border-white/[0.07]">
-                        <div className="text-[10px] font-medium text-white/45">NOTES</div>
-                        <div className="mt-0.5 font-display text-sm font-extrabold text-white">
-                          {chart.noteCount}
-                        </div>
-                      </div>
-                      <div>
-                        <div className="text-[10px] font-medium text-white/45">LENGTH</div>
-                        <div className="mt-0.5 font-display text-sm font-extrabold text-white">
-                          {formatTime(songDurationSec)}
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* Creator & Description */}
-                    <div className="flex items-center gap-2.5 border-t border-white/[0.07] pt-3">
-                      {chart.creatorAvatarUrl ? (
-                        <img
-                          src={chart.creatorAvatarUrl}
-                          alt={chart.creatorName}
-                          className="h-8 w-8 shrink-0 rounded-lg border border-white/15 object-cover"
-                        />
-                      ) : (
-                        <div className="bv-gradient-bg flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-xs font-black text-[#080B12]">
-                          {chart.creatorName.slice(0, 1).toUpperCase()}
-                        </div>
-                      )}
-                      <div className="min-w-0 flex-1">
-                        <div className="truncate text-xs font-semibold text-white/90">
-                          {chart.creatorName}
-                        </div>
-                        <div className="truncate text-[11px] text-white/50">
-                          {isTestPlay
-                            ? '스튜디오 테스트 · 기록 미반영'
-                            : missionBanner
-                              ? missionBanner.objectiveText
-                              : chart.description || `${chart.source.toUpperCase()} 채보`}
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                </motion.aside>
-
-                {/* RIGHT DECK: Launch Console OR Expanded Settings Sheet */}
-                <motion.aside
-                  initial={{ opacity: 0, x: 22 }}
-                  animate={{ opacity: 1, x: 0 }}
-                  transition={{ type: 'spring', stiffness: 320, damping: 28, delay: 0.06 }}
-                  className="pointer-events-auto absolute right-6 top-1/2 z-20 w-[min(320px,calc(50vw-215px))] max-h-[calc(100vh-7rem)] -translate-y-1/2 overflow-y-auto rounded-2xl border border-white/12 bg-[#0B0E17]/90 p-5 shadow-[0_24px_60px_rgba(0,0,0,0.68)] backdrop-blur-2xl xl:right-10 xl:w-[340px]"
-                >
-                  <AnimatePresence mode="wait">
-                    {prestartSettingsOpen ? (
-                      <motion.div
-                        key="prestart-settings"
-                        initial={{ opacity: 0, x: 14 }}
-                        animate={{ opacity: 1, x: 0 }}
-                        exit={{ opacity: 0, x: 14 }}
-                        transition={{ duration: 0.18 }}
-                      >
-                        {renderQuickOptionsContent(() => setPrestartSettingsOpen(false), true)}
-                      </motion.div>
-                    ) : (
-                      <motion.div
-                        key="prestart-launch"
-                        initial={{ opacity: 0, x: -12 }}
-                        animate={{ opacity: 1, x: 0 }}
-                        exit={{ opacity: 0, x: -12 }}
-                        transition={{ duration: 0.18 }}
-                        className="space-y-4"
-                      >
-                        <div className="flex items-center justify-between">
-                          <span className="font-display text-[11px] font-extrabold tracking-widest text-white/55">
-                            STAGE READY
-                          </span>
-                          <div className="flex items-center gap-1.5">
-                            {activeEffector !== 'none' && (
-                              <span className="rounded-md bg-[#2DD4BF]/18 px-2 py-0.5 font-display text-[10px] font-bold text-[#2DD4BF]">
-                                {activeEffector.replace('_', ' ').toUpperCase()}
-                              </span>
-                            )}
-                            {activeGauge !== 'standard' && (
-                              <span
-                                className={`rounded-md px-2 py-0.5 font-display text-[10px] font-bold ${
-                                  activeGauge === 'hard'
-                                    ? 'bg-[#F43F5E]/20 text-[#FDA4AF]'
-                                    : 'bg-[#34D399]/20 text-[#6EE7B7]'
-                                }`}
-                              >
-                                {activeGauge === 'hard' ? 'HARD' : 'NO FAIL'}
-                              </span>
-                            )}
-                          </div>
-                        </div>
-
-                        {/* Inline Note Speed Stepper */}
-                        <div className="rounded-xl border border-white/[0.07] bg-black/35 p-3">
-                          <div className="flex items-center justify-between text-[11px]">
-                            <span className="font-medium text-white/60">노트 속도</span>
-                            <span className="text-[10px] text-white/40">[ / ] 조절</span>
-                          </div>
-                          <div className="mt-2 flex items-center justify-between gap-2">
-                            <button
-                              type="button"
-                              onClick={() => nudgeNoteSpeed(-0.1)}
-                              aria-label="노트 속도 감소"
-                              className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/10 bg-white/[0.06] text-white transition hover:bg-white/15"
-                            >
-                              <Minus className="h-3.5 w-3.5" />
-                            </button>
-                            <span className="font-display text-lg font-black text-white bv-tabular">
-                              x{settings.noteSpeed.toFixed(1)}
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => nudgeNoteSpeed(0.1)}
-                              aria-label="노트 속도 증가"
-                              className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/10 bg-white/[0.06] text-white transition hover:bg-white/15"
-                            >
-                              <Plus className="h-3.5 w-3.5" />
-                            </button>
-                          </div>
-                        </div>
-
-                        {/* Inline Playback Speed Rate */}
-                        <div className="space-y-1.5">
-                          <div className="flex items-center justify-between text-[11px] text-white/60">
-                            <span>음악 배속</span>
-                            <span className="font-display font-bold text-[#2DD4BF] bv-tabular">
-                              {playbackRate.toFixed(2).replace(/\.00$/, '.0')}X
-                            </span>
-                          </div>
-                          <div className="grid grid-cols-5 gap-1">
-                            {PLAYBACK_RATE_OPTIONS.map((r) => (
-                              <button
-                                key={r}
-                                type="button"
-                                onClick={() => {
-                                  sharedAudioEngine.playClickSfx(false);
-                                  setPlaybackRate(r);
-                                }}
-                                className={`rounded-lg py-1.5 font-display text-[11px] font-bold transition ${
-                                  playbackRate === r
-                                    ? 'bg-white text-[#080B12]'
-                                    : 'bg-white/[0.06] text-white/65 hover:bg-white/[0.12] hover:text-white'
-                                }`}
-                              >
-                                {r}X
-                              </button>
-                            ))}
-                          </div>
-                          {playbackRate < 1.0 && (
-                            <p className="text-[10px] text-[#EAB308]">
-                              1.0X 미만 저속 연습 모드는 공식 기록에 저장되지 않습니다.
-                            </p>
-                          )}
-                        </div>
-
-                        {/* Active Key Bindings Preview */}
-                        <div className="space-y-1.5">
-                          <div className="flex items-center justify-between text-[11px] text-white/55">
-                            <span>입력 키 ({chart.keyCount}K)</span>
-                            <span>{settings.scrollDirection === 'up' ? '업스크롤' : '다운스크롤'}</span>
-                          </div>
-                          <div className="flex flex-wrap gap-1.5">
-                            {(settings.keyBindings[chart.keyCount] ?? []).map((code, idx) => (
-                              <span
-                                key={`${code}-${idx}`}
-                                className="bv-keycap flex-1 py-2.5 text-[11px]"
-                              >
-                                {formatKeyCode(code)}
-                              </span>
-                            ))}
-                          </div>
-                        </div>
-
-                        {/* Primary Launch CTA + Unified Settings Button (includes Play Mode & Effectors) */}
-                        <div className="space-y-2 pt-1">
-                          <motion.button
-                            type="button"
-                            disabled={!ytReady}
-                            whileHover={ytReady ? { scale: 1.015 } : undefined}
-                            whileTap={ytReady ? { scale: 0.975 } : undefined}
-                            onClick={() => startPlaybackSession(false)}
-                            aria-label="플레이 시작"
-                            className="bv-play-trigger flex h-12 w-full items-center justify-center gap-2 rounded-xl border border-white/25 font-display text-sm font-black tracking-wide text-white shadow-xl transition disabled:opacity-55"
-                          >
-                            {ytReady ? (
-                              <>
-                                <Play className="h-4 w-4 fill-white" />
-                                <span>PLAY START</span>
-                                <span className="ml-1 rounded bg-black/25 px-1.5 py-0.5 text-[10px] font-bold text-white/90">
-                                  Space
-                                </span>
-                              </>
-                            ) : (
-                              <>
-                                <Loader2 className="h-4 w-4 animate-spin" />
-                                <span>LOADING...</span>
-                              </>
-                            )}
-                          </motion.button>
-
-                          <button
-                            type="button"
-                            onClick={() => setPrestartSettingsOpen(true)}
-                            aria-label="게임 설정 및 플레이 모드"
-                            className="flex h-10 w-full items-center justify-center gap-2 rounded-xl border border-white/12 bg-white/[0.05] text-xs font-semibold text-white/85 transition hover:border-white/25 hover:bg-white/[0.1] hover:text-white"
-                          >
-                            <Settings className="h-3.5 w-3.5 text-[#2DD4BF]" />
-                            <span>설정 · 모드 / 이펙터</span>
-                          </button>
-                        </div>
-                      </motion.div>
-                    )}
-                  </AnimatePresence>
-                </motion.aside>
-              </>
-            ) : (
-              /* MOBILE LAYOUT: Unified Bottom Launch Sheet (zero scattered corner circles, zero judge-line overlap!) */
-              <>
-                <AnimatePresence>
-                  {prestartSettingsOpen && (
-                    <motion.div
-                      key="mobile-prestart-settings"
-                      initial={{ opacity: 0 }}
-                      animate={{ opacity: 1 }}
-                      exit={{ opacity: 0 }}
-                      className="pointer-events-auto fixed inset-0 z-30 flex items-end justify-center bg-black/65 p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] backdrop-blur-md"
-                      onClick={() => setPrestartSettingsOpen(false)}
+                  <div className="absolute -bottom-2.5 left-1/2 flex -translate-x-1/2 items-center gap-1 whitespace-nowrap rounded-full border border-white/15 bg-[#0A0E17]/92 px-3 py-0.5 shadow-lg backdrop-blur-md">
+                    <span
+                      className="font-display text-[11px] font-extrabold"
+                      style={{ color: diffMeta.color }}
                     >
-                      <motion.div
-                        initial={{ y: 36, opacity: 0 }}
-                        animate={{ y: 0, opacity: 1 }}
-                        exit={{ y: 28, opacity: 0 }}
-                        transition={{ type: 'spring', stiffness: 380, damping: 32 }}
-                        onClick={(e) => e.stopPropagation()}
-                        className="max-h-[82dvh] w-full max-w-md overflow-y-auto rounded-2xl border border-white/15 bg-[#0C101A]/96 p-4 shadow-2xl"
-                      >
-                        {renderQuickOptionsContent(() => setPrestartSettingsOpen(false), true)}
-                      </motion.div>
-                    </motion.div>
-                  )}
-                </AnimatePresence>
-
-                <motion.div
-                  initial={{ opacity: 0, y: 24 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={{ type: 'spring', stiffness: 340, damping: 30 }}
-                  className="pointer-events-auto absolute inset-x-3 bottom-3 z-20 rounded-2xl border border-white/12 bg-[#0A0E17]/92 p-3.5 pb-[max(0.875rem,env(safe-area-inset-bottom))] shadow-[0_-12px_40px_rgba(0,0,0,0.65)] backdrop-blur-2xl"
-                >
-                  {/* Row 1: Artwork + Song Info */}
-                  <div className="flex items-center gap-3">
-                    <ChartArtwork
-                      chart={chart}
-                      alt={chart.title}
-                      className="h-14 w-14 shrink-0 rounded-xl border border-white/12"
-                    />
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-1.5">
-                        <h1 className="truncate text-base font-extrabold text-white">
-                          {chart.title}
-                        </h1>
-                        {isOfficialChart(chart) && (
-                          <CheckCircle2 className="h-3.5 w-3.5 shrink-0 fill-[#34D399] text-[#081018]" />
-                        )}
-                      </div>
-                      <p className="truncate text-xs text-white/60">
-                        {chart.song?.artist || chart.creatorName} · {chart.creatorName}
-                      </p>
-                      <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[10px] bv-tabular">
-                        <span
-                          className="rounded-md px-1.5 py-0.5 font-bold"
-                          style={{
-                            backgroundColor: `${diffMeta.color}22`,
-                            color: diffMeta.color,
-                          }}
-                        >
-                          {diffMeta.label} Lv.{chart.levelRating}
-                        </span>
-                        <span className="font-display text-white/75">{chart.keyCount}K</span>
-                        <span className="font-display text-white/60">{chart.bpm} BPM</span>
-                        <span className="inline-flex items-center gap-0.5 font-display text-white/60">
-                          <Music2 className="h-2.5 w-2.5" /> {chart.noteCount}
-                        </span>
-                        <span className="inline-flex items-center gap-0.5 font-display text-white/60">
-                          <Clock className="h-2.5 w-2.5" /> {formatTime(songDurationSec)}
-                        </span>
-                      </div>
-                    </div>
+                      {diffMeta.label} Lv.{chart.levelRating}
+                    </span>
+                    <span className="text-white/25">·</span>
+                    <span className="font-display text-[11px] font-bold text-white">
+                      {chart.keyCount}K
+                    </span>
                   </div>
+                </div>
 
-                  {/* Row 2: Compact Speed & Playback Controls + Unified Settings Trigger */}
-                  <div className="mt-3 flex items-center justify-between gap-2 rounded-xl border border-white/[0.07] bg-black/35 px-2.5 py-2">
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => nudgeNoteSpeed(-0.1)}
-                        aria-label="노트 속도 감소"
-                        className="flex h-7 w-7 items-center justify-center rounded-lg bg-white/10 text-white"
-                      >
-                        <Minus className="h-3 w-3" />
-                      </button>
-                      <span className="min-w-[46px] text-center font-display text-xs font-extrabold text-white bv-tabular">
-                        x{settings.noteSpeed.toFixed(1)}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => nudgeNoteSpeed(0.1)}
-                        aria-label="노트 속도 증가"
-                        className="flex h-7 w-7 items-center justify-center rounded-lg bg-white/10 text-white"
-                      >
-                        <Plus className="h-3 w-3" />
-                      </button>
-                    </div>
-
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          sharedAudioEngine.playClickSfx(false);
-                          const idx = PLAYBACK_RATE_OPTIONS.indexOf(
-                            playbackRate as (typeof PLAYBACK_RATE_OPTIONS)[number]
-                          );
-                          const next =
-                            PLAYBACK_RATE_OPTIONS[(idx + 1) % PLAYBACK_RATE_OPTIONS.length];
-                          setPlaybackRate(next);
-                        }}
-                        className={`h-7 rounded-lg px-2 font-display text-[11px] font-bold ${
-                          playbackRate !== 1
-                            ? 'bg-[#2DD4BF]/20 text-[#2DD4BF]'
-                            : 'bg-white/10 text-white/80'
-                        }`}
-                      >
-                        {playbackRate === 1 ? '1.0X' : `${playbackRate}X`}
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => setPrestartSettingsOpen(true)}
-                        aria-label="게임 설정 및 플레이 모드"
-                        className={`inline-flex h-7 items-center gap-1 rounded-lg px-2.5 text-[11px] font-semibold ${
-                          activeEffector !== 'none' || activeGauge !== 'standard'
-                            ? 'bg-[#2DD4BF]/20 text-[#2DD4BF]'
-                            : 'bg-white/10 text-white/85'
-                        }`}
-                      >
-                        <Settings className="h-3 w-3" />
-                        <span>설정</span>
-                      </button>
-                    </div>
+                {/* Track Title & Clean Metadata */}
+                <div className="mt-6 w-full space-y-1.5">
+                  <div className="flex items-center justify-center gap-2">
+                    <h1
+                      className={`truncate font-extrabold tracking-tight text-white drop-shadow-[0_4px_20px_rgba(0,0,0,0.55)] ${
+                        isMobileUi ? 'text-2xl' : 'text-3xl sm:text-4xl'
+                      }`}
+                    >
+                      {chart.title}
+                    </h1>
+                    {isOfficialChart(chart) && (
+                      <CheckCircle2
+                        aria-label="인증된 공식 오리지널"
+                        className="h-5 w-5 shrink-0 fill-[#34D399] text-[#081018]"
+                      />
+                    )}
                   </div>
+                  <p className="truncate text-sm font-medium text-white/70">
+                    {chart.song?.artist || chart.creatorName}
+                    {chart.song?.artist && chart.creatorName && chart.song.artist !== chart.creatorName
+                      ? ` · 제작 ${chart.creatorName}`
+                      : ''}
+                  </p>
 
-                  {/* Row 3: Full-Width Tactile Launch Button */}
+                  {/* Minimal Telemetry Line */}
+                  <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 pt-1 font-display text-xs text-white/55 bv-tabular">
+                    <span>{chart.bpm} BPM</span>
+                    <span className="text-white/20">•</span>
+                    <span className="inline-flex items-center gap-1">
+                      <Music2 className="h-3 w-3 text-white/45" />
+                      {chart.noteCount} 노트
+                    </span>
+                    <span className="text-white/20">•</span>
+                    <span className="inline-flex items-center gap-1">
+                      <Clock className="h-3 w-3 text-white/45" />
+                      {formatTime(songDurationSec)}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Focal Centered PLAY Trigger */}
+                <div className="mt-7 flex w-full flex-col items-center gap-4">
                   <motion.button
                     type="button"
                     disabled={!ytReady}
-                    whileTap={ytReady ? { scale: 0.975 } : undefined}
+                    whileHover={ytReady ? { scale: 1.03 } : undefined}
+                    whileTap={ytReady ? { scale: 0.97 } : undefined}
                     onClick={() => startPlaybackSession(false)}
                     aria-label="플레이 시작"
-                    className="bv-play-trigger mt-3 flex h-12 w-full items-center justify-center gap-2 rounded-xl border border-white/25 font-display text-sm font-black tracking-wide text-white shadow-lg disabled:opacity-55"
+                    className={`bv-play-trigger flex items-center justify-center gap-2.5 rounded-full border border-white/25 font-display font-black tracking-wide text-white shadow-[0_16px_44px_rgba(0,0,0,0.5)] transition disabled:opacity-55 ${
+                      isMobileUi ? 'h-12 w-full max-w-[280px] text-sm' : 'h-13 px-12 text-base'
+                    }`}
                   >
                     {ytReady ? (
                       <>
                         <Play className="h-4 w-4 fill-white" />
                         <span>PLAY START</span>
+                        {!isMobileUi && (
+                          <span className="ml-1 rounded-full bg-black/25 px-2 py-0.5 text-[10px] font-bold text-white/90">
+                            Space
+                          </span>
+                        )}
                       </>
                     ) : (
                       <>
@@ -2811,9 +2445,147 @@ export function GamePlayView({
                       </>
                     )}
                   </motion.button>
+
+                  {/* Single Sleek Inline Quick-Control Pill Bar */}
+                  <div className="flex flex-wrap items-center justify-center gap-2 rounded-2xl border border-white/12 bg-[#0B0F19]/78 px-3 py-2 shadow-[0_14px_36px_rgba(0,0,0,0.45)] backdrop-blur-xl">
+                    {/* Speed Stepper */}
+                    <div className="flex items-center gap-1.5">
+                      <span className="hidden text-[11px] font-medium text-white/50 sm:inline">
+                        속도
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => nudgeNoteSpeed(-0.1)}
+                        aria-label="노트 속도 감소"
+                        className="flex h-7 w-7 items-center justify-center rounded-lg border border-white/10 bg-white/[0.06] text-white transition hover:bg-white/15"
+                      >
+                        <Minus className="h-3 w-3" />
+                      </button>
+                      <span className="min-w-[44px] text-center font-display text-xs font-extrabold text-white bv-tabular">
+                        x{settings.noteSpeed.toFixed(1)}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => nudgeNoteSpeed(0.1)}
+                        aria-label="노트 속도 증가"
+                        className="flex h-7 w-7 items-center justify-center rounded-lg border border-white/10 bg-white/[0.06] text-white transition hover:bg-white/15"
+                      >
+                        <Plus className="h-3 w-3" />
+                      </button>
+                    </div>
+
+                    <span className="h-4 w-px bg-white/12" />
+
+                    {/* Playback Rate Cycler */}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        sharedAudioEngine.playClickSfx(false);
+                        const idx = PLAYBACK_RATE_OPTIONS.indexOf(
+                          playbackRate as (typeof PLAYBACK_RATE_OPTIONS)[number]
+                        );
+                        const next =
+                          PLAYBACK_RATE_OPTIONS[(idx + 1) % PLAYBACK_RATE_OPTIONS.length];
+                        setPlaybackRate(next);
+                      }}
+                      title="음악 배속 변경"
+                      className={`h-7 rounded-lg px-2.5 font-display text-[11px] font-bold transition ${
+                        playbackRate !== 1
+                          ? 'bg-[#2DD4BF]/20 text-[#2DD4BF]'
+                          : 'bg-white/[0.06] text-white/80 hover:bg-white/12 hover:text-white'
+                      }`}
+                    >
+                      {playbackRate === 1 ? '1.0X' : `${playbackRate}X`}
+                    </button>
+
+                    <span className="h-4 w-px bg-white/12" />
+
+                    {/* Active Skin Indicator + Unified Settings Trigger */}
+                    <button
+                      type="button"
+                      onClick={() => setPrestartSettingsOpen(true)}
+                      aria-label="게임 설정 및 플레이 모드"
+                      className="inline-flex h-7 items-center gap-1.5 rounded-lg bg-white/[0.08] px-3 text-[11px] font-semibold text-white/90 transition hover:bg-white/15"
+                    >
+                      <Settings className="h-3.5 w-3.5 text-[#2DD4BF]" />
+                      <span>설정</span>
+                      <span className="hidden text-white/45 sm:inline">
+                        · {getSkinById(settings.equippedSkins.laneBg).name}
+                      </span>
+                    </button>
+                  </div>
+
+                  {/* Subtle Status / Keycap Guide Footer */}
+                  <div className="flex flex-wrap items-center justify-center gap-2 text-[11px] text-white/50">
+                    {!isMobileUi && (
+                      <div className="flex items-center gap-1">
+                        {(settings.keyBindings[chart.keyCount] ?? []).map((code, idx) => (
+                          <span
+                            key={`${code}-${idx}`}
+                            className="inline-flex h-6 min-w-[26px] items-center justify-center rounded-md border border-white/12 bg-black/40 px-1.5 font-display text-[10px] font-bold text-white/75"
+                          >
+                            {formatKeyCode(code)}
+                          </span>
+                        ))}
+                        <span className="ml-1 text-[10px] text-white/45">
+                          {settings.scrollDirection === 'up' ? '업스크롤' : '다운스크롤'}
+                        </span>
+                      </div>
+                    )}
+                    {activeEffector !== 'none' && (
+                      <span className="rounded-md bg-[#2DD4BF]/18 px-2 py-0.5 font-display text-[10px] font-bold text-[#2DD4BF]">
+                        {activeEffector.replace('_', ' ').toUpperCase()}
+                      </span>
+                    )}
+                    {activeGauge !== 'standard' && (
+                      <span
+                        className={`rounded-md px-2 py-0.5 font-display text-[10px] font-bold ${
+                          activeGauge === 'hard'
+                            ? 'bg-[#F43F5E]/20 text-[#FDA4AF]'
+                            : 'bg-[#34D399]/20 text-[#6EE7B7]'
+                        }`}
+                      >
+                        {activeGauge === 'hard' ? 'HARD' : 'NO FAIL'}
+                      </span>
+                    )}
+                    {playbackRate < 1.0 && (
+                      <span className="text-[10px] text-[#EAB308]">
+                        저속 연습 (기록 미반영)
+                      </span>
+                    )}
+                  </div>
+                </div>
+              </motion.div>
+            </div>
+
+            {/* Unified Pre-Start Settings Modal (PC centered dialog / Mobile bottom sheet) */}
+            <AnimatePresence>
+              {prestartSettingsOpen && (
+                <motion.div
+                  key="prestart-settings-modal"
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  exit={{ opacity: 0 }}
+                  className={`pointer-events-auto fixed inset-0 z-30 flex justify-center bg-black/60 backdrop-blur-md ${
+                    isMobileUi
+                      ? 'items-end p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]'
+                      : 'items-center p-6'
+                  }`}
+                  onClick={() => setPrestartSettingsOpen(false)}
+                >
+                  <motion.div
+                    initial={isMobileUi ? { y: 36, opacity: 0 } : { scale: 0.95, opacity: 0, y: 8 }}
+                    animate={isMobileUi ? { y: 0, opacity: 1 } : { scale: 1, opacity: 1, y: 0 }}
+                    exit={isMobileUi ? { y: 28, opacity: 0 } : { scale: 0.96, opacity: 0, y: 6 }}
+                    transition={{ type: 'spring', stiffness: 380, damping: 32 }}
+                    onClick={(e) => e.stopPropagation()}
+                    className="max-h-[82dvh] w-full max-w-md overflow-y-auto rounded-2xl border border-white/15 bg-[#0C101A]/95 p-5 shadow-[0_24px_64px_rgba(0,0,0,0.75)]"
+                  >
+                    {renderQuickOptionsContent(() => setPrestartSettingsOpen(false), true)}
+                  </motion.div>
                 </motion.div>
-              </>
-            )}
+              )}
+            </AnimatePresence>
           </motion.div>
         )}
       </AnimatePresence>
