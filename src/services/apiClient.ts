@@ -104,7 +104,7 @@ export async function fetchBackendHealth(): Promise<BackendHealth> {
       betaStorageMode: data.betaStorageMode === 'supabase' ? 'supabase' : 'local_file',
       betaAdminKeyConfigured: Boolean(data.betaAdminKeyConfigured),
       geminiConfigured: Boolean(data.geminiConfigured),
-      geminiModel: String(data.geminiModel || 'gemini-3.5-flash-lite'),
+      geminiModel: String(data.geminiModel || 'gemini-helium'),
       supabaseServerConfigured: Boolean(data.supabaseServerConfigured),
       rateLimit: data.rateLimit ?? { max: 10, windowMs: 60000 },
     };
@@ -117,7 +117,7 @@ export async function fetchBackendHealth(): Promise<BackendHealth> {
       betaStorageMode: 'local_file',
       betaAdminKeyConfigured: false,
       geminiConfigured: false,
-      geminiModel: 'gemini-3.5-flash-lite',
+      geminiModel: 'gemini-helium',
       supabaseServerConfigured: false,
       rateLimit: { max: 10, windowMs: 60000 },
     };

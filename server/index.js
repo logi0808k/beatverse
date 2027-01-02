@@ -73,6 +73,7 @@ const PORT = Number(process.env.PORT) || 8787;
 const CORS_ORIGIN = process.env.CORS_ORIGIN || 'http://localhost:5173';
 const GEMINI_API_KEY = process.env.GEMINI_API_KEY || '';
 const GEMINI_MODEL = process.env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL;
+const GEMINI_THINKING_LEVEL = process.env.GEMINI_THINKING_LEVEL || '';
 const AI_RATE_LIMIT_MAX = Number(process.env.AI_RATE_LIMIT_MAX) || 10;
 const AI_RATE_LIMIT_WINDOW_MS = Number(process.env.AI_RATE_LIMIT_WINDOW_MS) || 60000;
 
@@ -350,6 +351,7 @@ app.post('/api/ai/check-key', adminAuthLimiter, requireAdmin, aiLimiter, async (
   const result = await verifyGeminiKeyAndModel({
     geminiApiKey: GEMINI_API_KEY,
     geminiModel: GEMINI_MODEL,
+    geminiThinkingLevel: GEMINI_THINKING_LEVEL,
   });
   return res.status(result.status || (result.ok ? 200 : 502)).json({
     ok: result.ok,
@@ -581,6 +583,7 @@ app.post('/api/ai/analyze-and-chart', aiLimiter, async (req, res, next) => {
       const result = await generateChartFromYouTubeWithGemini(safeData, {
         geminiApiKey: GEMINI_API_KEY,
         geminiModel: GEMINI_MODEL,
+        geminiThinkingLevel: GEMINI_THINKING_LEVEL,
       });
       return res.json(result);
     }
@@ -609,6 +612,7 @@ app.post('/api/ai/analyze-and-chart', aiLimiter, async (req, res, next) => {
     const result = await generateChartWithGemini(safeAudioPayload, {
       geminiApiKey: GEMINI_API_KEY,
       geminiModel: GEMINI_MODEL,
+      geminiThinkingLevel: GEMINI_THINKING_LEVEL,
     });
     return res.json(result);
   } catch (err) {

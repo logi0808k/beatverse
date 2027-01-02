@@ -3,10 +3,12 @@ import { validateAndRepairChart } from '../server/chartValidator.js';
 import { extractYouTubeId } from '../server/youtubeService.js';
 import {
   buildSyntheticAnalysisFromBlueprint,
+  DEFAULT_GEMINI_MODEL,
   densifySparseHighDifficultyChart,
   diversifyRepetitivePatterns,
   ensureFullSongCoverage,
   extractSuggestedModelFromError,
+  FALLBACK_GEMINI_MODELS,
   generateChartFromYouTubeWithGemini,
   generateChartWithGemini,
   normalizeAudioMimeType,
@@ -14,6 +16,7 @@ import {
   planSongChunks,
   relieveHardClimaxClumps,
   resetCachedGeminiModel,
+  resolveGeminiThinkingConfig,
   verifyGeminiKeyAndModel,
 } from '../server/geminiChartService.js';
 import {
@@ -64,6 +67,130 @@ describe('server shared modules', () => {
   it('extracts YouTube IDs in server youtubeService', () => {
     expect(extractYouTubeId('https://youtu.be/abcDEF12345')).toBe('abcDEF12345');
     expect(extractYouTubeId('invalid')).toBeNull();
+  });
+
+  it('uses gemini-helium as the default AI chart model with optimal thinkingConfig per stage', async () => {
+    expect(DEFAULT_GEMINI_MODEL).toBe('gemini-helium');
+    expect(FALLBACK_GEMINI_MODELS[0]).toBe('gemini-helium');
+    expect(resolveGeminiThinkingConfig('gemini-helium', { mode: 'probe' })).toEqual({
+      thinkingLevel: 'MINIMAL',
+      includeThoughts: false,
+    });
+    expect(resolveGeminiThinkingConfig('gemini-helium', { mode: 'blueprint' })).toEqual({
+      thinkingLevel: 'MEDIUM',
+      includeThoughts: false,
+    });
+    expect(resolveGeminiThinkingConfig('gemini-helium', { mode: 'chart' })).toEqual({
+      thinkingLevel: 'LOW',
+      includeThoughts: false,
+    });
+    expect(
+      resolveGeminiThinkingConfig('gemini-helium', {
+        mode: 'chart',
+        configuredThinkingLevel: 'high',
+      })
+    ).toEqual({
+      thinkingLevel: 'HIGH',
+      includeThoughts: false,
+    });
+    expect(resolveGeminiThinkingConfig('gemini-2.5-flash', { mode: 'chart' })).toBeUndefined();
+
+    const captured: { url: string; body: Record<string, unknown> }[] = [];
+    const mockFetch = async (url: string, init?: RequestInit) => {
+      const body = init?.body ? JSON.parse(String(init.body)) : {};
+      captured.push({ url, body });
+      if (body?.contents?.[0]?.parts?.[0]?.text === 'Reply with ok.') {
+        return new Response(
+          JSON.stringify({ candidates: [{ content: { parts: [{ text: 'ok' }] } }] }),
+          { status: 200 }
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  {
+                    text: JSON.stringify({
+                      metadata: {
+                        title: 'Helium Groove',
+                        artist: 'Tester',
+                        bpm: 128,
+                        durationSec: 12,
+                        difficulty: 'normal',
+                        timeSignature: '4/4',
+                        styleSummary: 'Helium 4K',
+                      },
+                      musicalAnalysis: {
+                        mood: 'bright',
+                        drumCharacter: 'crisp kick',
+                        melodyShiftSummary: 'dynamic climb',
+                        climaxRangeMs: [5000, 10000],
+                      },
+                      notes: [
+                        { lane: 0, timeMs: 1000, durationMs: 0, type: 'tap' },
+                        { lane: 1, timeMs: 1500, durationMs: 0, type: 'tap' },
+                        { lane: 2, timeMs: 2000, durationMs: 0, type: 'tap' },
+                        { lane: 3, timeMs: 2500, durationMs: 0, type: 'tap' },
+                        { lane: 1, timeMs: 3000, durationMs: 0, type: 'tap' },
+                        { lane: 2, timeMs: 3500, durationMs: 0, type: 'tap' },
+                        { lane: 0, timeMs: 4000, durationMs: 400, type: 'hold' },
+                        { lane: 3, timeMs: 4500, durationMs: 0, type: 'tap' },
+                      ],
+                    }),
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+        { status: 200 }
+      );
+    };
+
+    const probe = await verifyGeminiKeyAndModel(
+      { geminiApiKey: 'test-key' },
+      mockFetch as unknown as typeof fetch
+    );
+    expect(probe.ok).toBe(true);
+    expect(probe.model).toBe('gemini-helium');
+    expect(captured[0].url).toContain('gemini-helium:generateContent');
+    expect(
+      (captured[0].body.generationConfig as { thinkingConfig?: { thinkingLevel?: string } })
+        ?.thinkingConfig?.thinkingLevel
+    ).toBe('MINIMAL');
+
+    const chartRes = await generateChartWithGemini(
+      {
+        title: 'Helium Groove',
+        artist: 'Tester',
+        keyCount: 4,
+        difficulty: 'normal',
+        analysis: {
+          durationMs: 12000,
+          durationSec: 12,
+          estimatedBpm: 128,
+          musicStartMs: 0,
+          musicEndMs: 11500,
+          beatTimesMs: [1000, 1500, 2000, 2500, 3000, 3500, 4000, 4500],
+          onsets: [],
+          sections: [],
+          repeatRegions: [],
+        },
+      },
+      { geminiApiKey: 'test-key' },
+      mockFetch as unknown as typeof fetch
+    );
+    expect(chartRes.model).toBe('gemini-helium');
+    expect(captured[1].url).toContain('gemini-helium:generateContent');
+    expect(
+      (captured[1].body.generationConfig as { thinkingConfig?: { thinkingLevel?: string } })
+        ?.thinkingConfig?.thinkingLevel
+    ).toBe('LOW');
+    expect(
+      (captured[1].body.generationConfig as { maxOutputTokens?: number })?.maxOutputTokens
+    ).toBe(24576);
   });
 
   it('extracts suggested replacement model from Google 404 deprecation error', () => {

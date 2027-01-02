@@ -1,13 +1,42 @@
 import { validateAndRepairChart, DIFFICULTY_DENSITY_BOUNDS } from './chartValidator.js';
 import { extractYouTubeId } from './youtubeService.js';
 
-export const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
+export const DEFAULT_GEMINI_MODEL = 'gemini-helium';
 export const FALLBACK_GEMINI_MODELS = [
+  'gemini-helium',
   'gemini-3.5-flash-lite',
   'gemini-3-flash-preview',
   'gemini-2.5-flash-lite',
   'gemini-2.5-flash',
 ];
+
+const VALID_THINKING_LEVELS = new Set(['MINIMAL', 'LOW', 'MEDIUM', 'HIGH', 'XHIGH']);
+
+export function supportsGeminiThinkingLevel(model) {
+  const clean = String(model || '').trim().toLowerCase().replace(/^models\//, '');
+  return clean === 'gemini-helium' || clean.startsWith('gemini-helium-') || clean.startsWith('gemini-4-');
+}
+
+export function resolveGeminiThinkingConfig(
+  model,
+  { mode = 'chart', configuredThinkingLevel = '' } = {}
+) {
+  if (!supportsGeminiThinkingLevel(model)) return undefined;
+
+  if (mode === 'probe') {
+    return { thinkingLevel: 'MINIMAL', includeThoughts: false };
+  }
+
+  const normalizedOverride = String(configuredThinkingLevel || '').trim().toUpperCase();
+  if (VALID_THINKING_LEVELS.has(normalizedOverride)) {
+    return { thinkingLevel: normalizedOverride, includeThoughts: false };
+  }
+
+  // Blueprint listening (YouTube audio analysis) benefits from MEDIUM reasoning;
+  // per-chunk note synthesis uses LOW so multi-chunk full songs stay fast & richly structured.
+  const thinkingLevel = mode === 'blueprint' ? 'MEDIUM' : 'LOW';
+  return { thinkingLevel, includeThoughts: false };
+}
 
 let cachedWorkingModel = null;
 
@@ -1296,6 +1325,9 @@ async function callSingleGeminiModel({
   youtubeFileUri,
   useSchema = true,
   temperature,
+  thinkingMode = 'chart',
+  configuredThinkingLevel = '',
+  omitThinkingConfig = false,
   fetchImpl = fetch,
 }) {
   const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
@@ -1327,11 +1359,20 @@ async function callSingleGeminiModel({
 
   const resolvedTemp =
     typeof temperature === 'number' ? temperature : youtubeFileUri ? 0.35 : 0.78;
+  const thinkingConfig = omitThinkingConfig
+    ? undefined
+    : resolveGeminiThinkingConfig(model, {
+        mode: thinkingMode,
+        configuredThinkingLevel,
+      });
   const generationConfig = {
     responseMimeType: 'application/json',
     temperature: resolvedTemp,
-    maxOutputTokens: 16384,
+    maxOutputTokens: supportsGeminiThinkingLevel(model) ? 24576 : 16384,
   };
+  if (thinkingConfig) {
+    generationConfig.thinkingConfig = thinkingConfig;
+  }
   if (useSchema && schema) {
     generationConfig.responseSchema = schema;
   }
@@ -1355,6 +1396,30 @@ async function callSingleGeminiModel({
 
     if (!res.ok) {
       const errText = await res.text().catch(() => '');
+      // Graceful safeguard: if an endpoint variant rejects thinkingConfig with HTTP 400, retry once without it
+      if (
+        res.status === 400 &&
+        thinkingConfig &&
+        !omitThinkingConfig &&
+        /thinking/i.test(errText)
+      ) {
+        clearTimeout(timeout);
+        return callSingleGeminiModel({
+          apiKey,
+          model,
+          prompt,
+          schema,
+          audioBase64,
+          audioMimeType,
+          youtubeFileUri,
+          useSchema,
+          temperature,
+          thinkingMode,
+          configuredThinkingLevel,
+          omitThinkingConfig: true,
+          fetchImpl,
+        });
+      }
       const err = new Error(
         `Gemini API 요청 실패 (HTTP ${res.status}): ${errText.slice(0, 260) || res.statusText}`
       );
@@ -1406,6 +1471,8 @@ async function callGeminiWithFallback({
   fallbackPromptWithoutYouTube,
   warnings,
   temperature,
+  thinkingMode = 'chart',
+  configuredThinkingLevel = '',
   fetchImpl = fetch,
 }) {
   const queue = buildCandidateModels(configuredModel);
@@ -1429,6 +1496,8 @@ async function callGeminiWithFallback({
         youtubeFileUri,
         useSchema: true,
         temperature,
+        thinkingMode,
+        configuredThinkingLevel,
         fetchImpl,
       });
       cachedWorkingModel = candidate;
@@ -1483,6 +1552,8 @@ async function callGeminiWithFallback({
             schema,
             youtubeFileUri: undefined,
             useSchema: true,
+            thinkingMode,
+            configuredThinkingLevel,
             fetchImpl,
           });
           cachedWorkingModel = candidate;
@@ -1506,6 +1577,8 @@ async function callGeminiWithFallback({
             audioBase64: undefined,
             audioMimeType: undefined,
             useSchema: true,
+            thinkingMode,
+            configuredThinkingLevel,
             fetchImpl,
           });
           cachedWorkingModel = candidate;
@@ -1566,6 +1639,11 @@ export async function verifyGeminiKeyAndModel(config, fetchImpl = fetch) {
     tried.add(candidate);
 
     try {
+      const probeThinking = resolveGeminiThinkingConfig(candidate, { mode: 'probe' });
+      const probeGenConfig = { maxOutputTokens: 64 };
+      if (probeThinking) {
+        probeGenConfig.thinkingConfig = probeThinking;
+      }
       const res = await fetchImpl(
         `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
           candidate
@@ -1578,7 +1656,7 @@ export async function verifyGeminiKeyAndModel(config, fetchImpl = fetch) {
           },
           body: JSON.stringify({
             contents: [{ role: 'user', parts: [{ text: 'Reply with ok.' }] }],
-            generationConfig: { maxOutputTokens: 32 },
+            generationConfig: probeGenConfig,
           }),
         }
       );
@@ -1645,6 +1723,7 @@ export async function verifyGeminiKeyAndModel(config, fetchImpl = fetch) {
 export async function generateChartWithGemini(reqBody, config, fetchImpl = fetch) {
   const apiKey = config.geminiApiKey;
   const configuredModel = config.geminiModel || DEFAULT_GEMINI_MODEL;
+  const configuredThinkingLevel = config.geminiThinkingLevel || '';
 
   if (!apiKey) {
     const err = new Error(
@@ -1690,6 +1769,8 @@ export async function generateChartWithGemini(reqBody, config, fetchImpl = fetch
         audioMimeType: attempt === 0 ? audioMimeType : undefined,
         warnings,
         temperature: chunkTemp(chunks[0]),
+        thinkingMode: 'chart',
+        configuredThinkingLevel,
         fetchImpl,
       });
       activeModel = modelUsed;
@@ -1768,6 +1849,8 @@ export async function generateChartWithGemini(reqBody, config, fetchImpl = fetch
           schema: CHUNK_NOTES_SCHEMA,
           warnings,
           temperature: chunkTemp(chunk),
+          thinkingMode: 'chart',
+          configuredThinkingLevel,
           fetchImpl,
         });
         activeModel = modelUsed;
@@ -2264,6 +2347,7 @@ export function buildSyntheticAnalysisFromBlueprint({
 export async function generateChartFromYouTubeWithGemini(reqBody, config, fetchImpl = fetch) {
   const apiKey = config.geminiApiKey;
   const configuredModel = config.geminiModel || DEFAULT_GEMINI_MODEL;
+  const configuredThinkingLevel = config.geminiThinkingLevel || '';
 
   if (!apiKey) {
     const err = new Error(
@@ -2334,6 +2418,8 @@ export async function generateChartFromYouTubeWithGemini(reqBody, config, fetchI
       youtubeFileUri: canonicalYouTubeUri || undefined,
       schema: YOUTUBE_BLUEPRINT_SCHEMA,
       warnings,
+      thinkingMode: 'blueprint',
+      configuredThinkingLevel,
       fetchImpl,
     });
     activeModel = modelUsed;
@@ -2392,7 +2478,11 @@ export async function generateChartFromYouTubeWithGemini(reqBody, config, fetchI
       difficulty,
       analysis: syntheticAnalysis,
     },
-    { geminiApiKey: apiKey, geminiModel: activeModel },
+    {
+      geminiApiKey: apiKey,
+      geminiModel: activeModel,
+      geminiThinkingLevel: configuredThinkingLevel,
+    },
     fetchImpl
   );
 

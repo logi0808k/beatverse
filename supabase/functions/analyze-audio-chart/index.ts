@@ -16,7 +16,8 @@ serve(async (req) => {
   }
 
   const apiKey = Deno.env.get('GEMINI_API_KEY');
-  const model = Deno.env.get('GEMINI_MODEL') ?? 'gemini-2.5-flash';
+  const model = Deno.env.get('GEMINI_MODEL') ?? 'gemini-helium';
+  const thinkingLevel = (Deno.env.get('GEMINI_THINKING_LEVEL') ?? 'LOW').toUpperCase();
 
   if (!apiKey) {
     return new Response(
@@ -45,6 +46,19 @@ BPM: ${body.analysis.estimatedBpm}, 길이: ${body.analysis.durationMs}ms
 온셋 샘플: ${JSON.stringify((body.analysis.onsets ?? []).slice(0, 240))}
 난이도에 맞는 독립적인 채보를 { metadata, musicalAnalysis, notes } JSON 형식으로 생성하세요.`;
 
+    const isHelium = model === 'gemini-helium' || model.startsWith('gemini-helium-') || model.startsWith('gemini-4-');
+    const generationConfig: Record<string, unknown> = {
+      responseMimeType: 'application/json',
+      temperature: 0.65,
+      maxOutputTokens: isHelium ? 24576 : 16384,
+    };
+    if (isHelium) {
+      generationConfig.thinkingConfig = {
+        thinkingLevel,
+        includeThoughts: false,
+      };
+    }
+
     const res = await fetch(
       `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
       {
@@ -55,11 +69,7 @@ BPM: ${body.analysis.estimatedBpm}, 길이: ${body.analysis.durationMs}ms
         },
         body: JSON.stringify({
           contents: [{ role: 'user', parts: [{ text: prompt }] }],
-          generationConfig: {
-            responseMimeType: 'application/json',
-            temperature: 0.65,
-            maxOutputTokens: 16384,
-          },
+          generationConfig,
         }),
       }
     );
@@ -73,7 +83,14 @@ BPM: ${body.analysis.estimatedBpm}, 길이: ${body.analysis.durationMs}ms
     }
 
     const data = await res.json();
-    const raw = data?.candidates?.[0]?.content?.parts?.[0]?.text ?? '{}';
+    const parts = Array.isArray(data?.candidates?.[0]?.content?.parts)
+      ? data.candidates[0].content.parts
+      : [];
+    const raw =
+      parts.find((p: { thought?: boolean; text?: string }) => !p?.thought && typeof p?.text === 'string' && p.text.trim())
+        ?.text ??
+      parts[0]?.text ??
+      '{}';
     const parsed = JSON.parse(raw);
 
     return new Response(
