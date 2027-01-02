@@ -26,6 +26,7 @@ import {
   Minimize2,
   Minus,
   Music2,
+  Palette,
   Pause,
   PictureInPicture2,
   Play,
@@ -59,6 +60,7 @@ import {
 } from '../../engine/scoring';
 import type { HudSnapshot } from '../../engine/types';
 import { formatNumber, formatTime } from '../../lib/utils';
+import { buildFullEquippedSkins, getSkinById, SKINS } from '../../lib/skins';
 import { resolveChartMediaAsset, type LocalMediaAsset } from '../../lib/localMedia';
 import { extractYouTubeId } from '../../lib/youtube';
 import { isOfficialChart, type Chart, type GaugeMode, type LaneEffector } from '../../types/game';
@@ -133,9 +135,29 @@ export function GamePlayView({
   onExit: () => void;
   onComplete: (snap: HudSnapshot, durationPlayedSec: number) => void;
 }) {
-  const { profile } = useAuth();
-  const { settings, updateSettings } = useSettings();
+  const { profile, user, unlockedSkins } = useAuth();
+  const { settings, updateSettings, persistToRemote } = useSettings();
   const { pushToast } = useToast();
+
+  const activeUiSkin = useMemo(
+    () => getSkinById(settings.equippedSkins.uiTheme),
+    [settings.equippedSkins.uiTheme]
+  );
+  const unlockedSkinList = useMemo(
+    () => SKINS.filter((s) => unlockedSkins.includes(s.id) || profile.level >= s.unlockLevel),
+    [profile.level, unlockedSkins]
+  );
+  const applyQuickGearSkin = useCallback(
+    (skinId: string) => {
+      const nextEquipped = buildFullEquippedSkins(skinId);
+      sharedAudioEngine.playClickSfx(false);
+      updateSettings({ equippedSkins: nextEquipped });
+      if (user) {
+        void persistToRemote(user.id, { ...settings, equippedSkins: nextEquipped }).catch(() => {});
+      }
+    },
+    [persistToRemote, settings, updateSettings, user]
+  );
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const engineRef = useRef<RhythmEngine | null>(null);
@@ -1414,6 +1436,44 @@ export function GamePlayView({
         </div>
       )}
 
+      {/* Quick Gear Skin Switcher (live previews directly onto the highway canvas!) */}
+      <div className="space-y-2 rounded-xl border border-white/[0.08] bg-black/30 p-3">
+        <div className="flex items-center justify-between text-[11px]">
+          <span className="flex items-center gap-1.5 font-bold text-white/90">
+            <Palette className="h-3.5 w-3.5 text-[#2DD4BF]" />
+            기어 스킨
+          </span>
+          <span className="text-[10px] font-semibold text-white/55">
+            {getSkinById(settings.equippedSkins.laneBg).name}
+          </span>
+        </div>
+        <div className="grid grid-cols-2 gap-1.5">
+          {unlockedSkinList.map((skin) => {
+            const active = settings.equippedSkins.laneBg === skin.id;
+            return (
+              <button
+                key={skin.id}
+                type="button"
+                onClick={() => applyQuickGearSkin(skin.id)}
+                className={`flex items-center gap-2 rounded-lg border px-2.5 py-1.5 text-left text-[11px] font-semibold transition ${
+                  active
+                    ? 'border-white/45 bg-white/14 text-white shadow-sm'
+                    : 'border-white/10 bg-white/[0.04] text-white/70 hover:border-white/25 hover:bg-white/[0.08] hover:text-white'
+                }`}
+              >
+                <span
+                  className="h-3 w-3 shrink-0 rounded-full border border-white/30"
+                  style={{
+                    background: `linear-gradient(135deg, ${skin.gear.frameAccent}, ${skin.gear.frameAccentAlt})`,
+                  }}
+                />
+                <span className="truncate">{skin.name}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
       <label className="block space-y-1">
         <div className="flex justify-between text-white/75">
           <span>노트 낙하 속도</span>
@@ -1813,11 +1873,11 @@ export function GamePlayView({
             className="absolute inset-x-0 bottom-0 top-[20%] z-20 touch-none select-none"
           >
             <div
-              className="pointer-events-none absolute bottom-0 flex pb-[env(safe-area-inset-bottom)]"
+              className="pointer-events-none absolute bottom-8 flex pb-[env(safe-area-inset-bottom)]"
               style={{
                 left: `${highwayGeom.boardX}px`,
                 width: `${highwayGeom.boardWidth}px`,
-                height: '18%',
+                height: '13%',
               }}
             >
               {Array.from({ length: chart.keyCount }).map((_, idx) => {
@@ -1825,13 +1885,13 @@ export function GamePlayView({
                 return (
                   <div
                     key={idx}
-                    className={`flex flex-1 flex-col items-center justify-end border-t border-white/10 pb-2 transition-colors duration-75 ${
-                      idx > 0 ? 'border-l border-white/[0.06]' : ''
-                    } ${active ? 'bg-white/16' : 'bg-white/[0.02]'}`}
+                    className={`flex flex-1 flex-col items-center justify-end pb-1.5 transition-colors duration-75 ${
+                      idx > 0 ? 'border-l border-white/[0.05]' : ''
+                    } ${active ? 'bg-white/14' : 'bg-transparent'}`}
                   >
                     <span
-                      className={`h-1.5 w-7 rounded-full transition-all duration-75 ${
-                        active ? 'scale-x-110 bg-[#00E5FF] shadow-[0_0_12px_#00E5FF]' : 'bg-white/25'
+                      className={`h-1 w-6 rounded-full transition-all duration-75 ${
+                        active ? 'scale-x-110 bg-[#00E5FF] shadow-[0_0_12px_#00E5FF]' : 'bg-white/20'
                       }`}
                     />
                   </div>
@@ -1914,11 +1974,15 @@ export function GamePlayView({
       {/* ===================================================================== */}
       {started && (
         <>
-          {/* Ultra-slim 3px Top Edge Song Progress Line */}
+          {/* Ultra-slim 3px Top Edge Song Progress Line (tinted by active UI Theme Skin) */}
           <div className="pointer-events-none absolute inset-x-0 top-0 z-30 h-[3px] bg-white/10">
             <div
-              className="h-full bg-gradient-to-r from-[#FF5E9C] via-[#C084FC] to-[#00E5FF] shadow-[0_0_12px_rgba(0,229,255,0.75)] transition-all duration-100"
-              style={{ width: `${Math.min(100, Math.round(hud.progressRatio * 1000) / 10)}%` }}
+              className="h-full transition-all duration-100"
+              style={{
+                width: `${Math.min(100, Math.round(hud.progressRatio * 1000) / 10)}%`,
+                background: `linear-gradient(90deg, ${activeUiSkin.gear.frameAccent}, ${activeUiSkin.colors.judgeLine}, ${activeUiSkin.gear.frameAccentAlt})`,
+                boxShadow: `0 0 12px ${activeUiSkin.colors.judgeGlow}`,
+              }}
             />
           </div>
 

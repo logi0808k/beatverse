@@ -147,8 +147,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const applyProfileRow = useCallback(
     (p: RawProfileRow, skinIds?: string[], achIds?: string[]) => {
       const lvl = getLevelStateFromTotalXp(Number(p.total_xp) || 0);
+      const levelSkins = getUnlockedSkinIds(lvl.level);
       const resolvedSkins =
-        skinIds && skinIds.length > 0 ? skinIds : getUnlockedSkinIds(lvl.level);
+        skinIds && skinIds.length > 0
+          ? Array.from(new Set([...levelSkins, ...skinIds]))
+          : levelSkins;
       if (skinIds !== undefined) {
         setRemoteSkins(resolvedSkins);
       }

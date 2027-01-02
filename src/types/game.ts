@@ -147,14 +147,43 @@ export type SkinCategory =
   | 'comboEffect'
   | 'uiTheme';
 
+export type GearThemeStyle =
+  | 'cyber_circuit'
+  | 'synthwave'
+  | 'industrial'
+  | 'frost_crystal'
+  | 'astral_gold'
+  | 'pastel_ribbon'
+  | 'crimson_lacquer'
+  | 'matrix_hud'
+  | 'street_graffiti'
+  | 'gothic_sanctuary';
+
+export interface SkinGearDesign {
+  style: GearThemeStyle;
+  framePrimary: string;
+  frameSecondary: string;
+  frameBorder: string;
+  frameAccent: string;
+  frameAccentAlt: string;
+  keyDeckBg: string;
+  keyCapColors: string[];
+  keyCapText: string;
+  motifColor: string;
+  motifOpacity: number;
+  railWidth: number;
+}
+
 export interface SkinPalette {
   id: string;
   name: string;
+  subtitle?: string;
   description: string;
   unlockLevel: number;
   unlockHint: string;
   rarity: 'common' | 'rare' | 'epic' | 'legendary';
   categories: SkinCategory[];
+  gear: SkinGearDesign;
   colors: {
     notePrimary: string;
     noteSecondary: string;

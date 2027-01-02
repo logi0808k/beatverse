@@ -25,7 +25,7 @@ import { ACHIEVEMENTS } from '../lib/achievements';
 import { sharedAudioEngine } from '../lib/audioSynth';
 import { loadLocalRecords } from '../lib/localStore';
 import { SPRING_CHEWY } from '../lib/motion';
-import { SKIN_CATEGORIES, SKINS } from '../lib/skins';
+import { buildFullEquippedSkins, getSkinById, SKIN_CATEGORIES, SKINS } from '../lib/skins';
 import { fetchCreatorProfile } from '../services/repository';
 import { cn, formatNumber } from '../lib/utils';
 import type { UserProfile } from '../types/database';
@@ -93,8 +93,9 @@ export function ProfilePage({
   const [tab, setTab] = useState<'skins' | 'achievements' | 'created' | 'favorites'>(
     isViewingOther ? 'created' : 'skins'
   );
-  const [skinCategory, setSkinCategory] = useState<SkinCategory>('note');
-  const [previewSkinId, setPreviewSkinId] = useState<string>(settings.equippedSkins.note);
+  const [skinCategory, setSkinCategory] = useState<SkinCategory>('laneBg');
+  const [previewSkinId, setPreviewSkinId] = useState<string>(settings.equippedSkins.laneBg);
+  const [previewMixMode, setPreviewMixMode] = useState(false);
   const [editing, setEditing] = useState(false);
   const [nextName, setNextName] = useState(ownProfile.username);
   const [nextBio, setNextBio] = useState(ownProfile.bio ?? '');
@@ -173,6 +174,7 @@ export function ProfilePage({
       pushToast('warning', '잠긴 스킨입니다', `${skin.unlockHint}`);
       return;
     }
+    sharedAudioEngine.playClickSfx(false);
     const nextEquipped = { ...settings.equippedSkins, [skinCategory]: skinId };
     updateSettings({ equippedSkins: nextEquipped });
     if (user) {
@@ -180,8 +182,30 @@ export function ProfilePage({
     }
     pushToast(
       'success',
-      '스킨이 적용되었습니다',
+      '스킨 부위가 적용되었습니다',
       `${skin.name} → ${SKIN_CATEGORIES.find((c) => c.id === skinCategory)?.label}`
+    );
+  };
+
+  const equipFullSkinSet = async (skinId: string) => {
+    const skin = SKINS.find((s) => s.id === skinId);
+    if (!skin) return;
+    if (!unlockedSkinSet.has(skinId) && ownProfile.level < skin.unlockLevel) {
+      pushToast('warning', '잠긴 스킨입니다', `${skin.unlockHint}`);
+      return;
+    }
+    sharedAudioEngine.playUiNavSfx();
+    const nextEquipped = buildFullEquippedSkins(skinId);
+    updateSettings({ equippedSkins: nextEquipped });
+    setPreviewSkinId(skinId);
+    setPreviewMixMode(false);
+    if (user) {
+      await persistToRemote(user.id, { ...settings, equippedSkins: nextEquipped }).catch(() => {});
+    }
+    pushToast(
+      'success',
+      `${skin.name} 세트 전체 적용 완료`,
+      '기어 프레임·노트·판정선·이펙트·UI 테마가 모두 반영되었습니다.'
     );
   };
 
@@ -606,133 +630,306 @@ export function ProfilePage({
         </div>
 
         {/* Tab: Skins */}
-        {!isViewingOther && tab === 'skins' && (
-          <div className="grid gap-6 lg:grid-cols-3">
-            <div className="space-y-4 lg:col-span-2">
-              <div
-                ref={skinCatRef}
-                className="relative inline-flex flex-wrap gap-1 rounded-full border border-white/10 bg-white/[0.03] p-1"
-              >
-                <SlidingHighlight
-                  containerRef={skinCatRef}
-                  activeKey={skinCategory}
-                  className="rounded-full border border-[var(--bv-primary)]/50 bg-[var(--bv-primary)]/20"
-                />
-                {SKIN_CATEGORIES.map((cat) => {
-                  const active = skinCategory === cat.id;
-                  return (
-                    <button
-                      key={cat.id}
-                      type="button"
-                      data-slide-active={active ? 'true' : undefined}
-                      onClick={() => {
-                        setSkinCategory(cat.id);
-                        setPreviewSkinId(settings.equippedSkins[cat.id]);
-                      }}
-                      className={cn(
-                        'relative z-10 rounded-full px-3.5 py-1.5 text-xs font-bold transition-colors duration-150',
-                        active
-                          ? 'text-[var(--bv-primary)]'
-                          : 'text-white/65 hover:text-white'
-                      )}
-                    >
-                      {cat.label}
-                    </button>
-                  );
-                })}
-              </div>
+        {!isViewingOther && tab === 'skins' && (() => {
+          const previewSkin = getSkinById(previewSkinId);
+          const previewUnlocked =
+            unlockedSkinSet.has(previewSkin.id) || ownProfile.level >= previewSkin.unlockLevel;
+          const isPreviewFullSetActive = SKIN_CATEGORIES.every(
+            (cat) => settings.equippedSkins[cat.id] === previewSkin.id
+          );
+          const activeCategoryLabel =
+            SKIN_CATEGORIES.find((c) => c.id === skinCategory)?.label ?? '기어 프레임';
 
-              <div className="grid gap-3.5 sm:grid-cols-2">
-                {SKINS.map((skin) => {
-                  const unlocked =
-                    unlockedSkinSet.has(skin.id) || ownProfile.level >= skin.unlockLevel;
-                  const equipped = settings.equippedSkins[skinCategory] === skin.id;
-                  return (
-                    <Card
-                      key={skin.id}
-                      hoverable
-                      onClick={() => setPreviewSkinId(skin.id)}
-                      className={cn(
-                        'space-y-3 p-4',
-                        previewSkinId === skin.id && 'border-[var(--bv-primary)]/60'
-                      )}
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <div>
-                          <div className="flex items-center gap-2">
-                            <h3 className="text-sm font-bold text-white">{skin.name}</h3>
-                            <span className="rounded bg-white/10 px-1.5 py-0.5 text-[10px] uppercase text-white/60">
-                              {skin.rarity}
-                            </span>
-                          </div>
-                          <p className="mt-1 text-[11px] text-white/60">{skin.description}</p>
-                        </div>
-                        {!unlocked && <Lock className="h-4 w-4 shrink-0 text-[#FBBF24]" />}
-                      </div>
+          const rarityStyle = (rarity: string) => {
+            if (rarity === 'legendary') return 'border-[#F59E0B]/45 bg-[#F59E0B]/15 text-[#FDE68A]';
+            if (rarity === 'epic') return 'border-[#A78BFA]/45 bg-[#A78BFA]/15 text-[#DDD6FE]';
+            if (rarity === 'rare') return 'border-[#38BDF8]/40 bg-[#38BDF8]/15 text-[#BAE6FD]';
+            return 'border-white/15 bg-white/[0.08] text-white/70';
+          };
 
-                      <div className="flex items-center gap-1.5">
-                        {[
-                          skin.colors.notePrimary,
-                          skin.colors.noteSecondary,
-                          skin.colors.noteAccent,
-                          skin.colors.judgeLine,
-                        ].map((hex, i) => (
-                          <span
-                            key={i}
-                            className="h-4 w-4 rounded-full border border-white/25"
-                            style={{ backgroundColor: hex }}
-                          />
-                        ))}
-                        <span className="ml-auto text-[10px] text-white/50">
-                          {unlocked ? '해금 완료' : skin.unlockHint}
-                        </span>
-                      </div>
-
-                      <div className="flex gap-2">
-                        <Button
-                          size="sm"
-                          variant={equipped ? 'secondary' : unlocked ? 'primary' : 'outline'}
-                          className="flex-1"
-                          disabled={!unlocked && equipped}
-                          icon={
-                            equipped ? (
-                              <Check className="h-3.5 w-3.5 text-[#34D399]" />
-                            ) : !unlocked ? (
-                              <Lock className="h-3.5 w-3.5" />
-                            ) : undefined
-                          }
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            equipSkin(skin.id);
+          return (
+            <div className="grid gap-6 lg:grid-cols-12">
+              <div className="space-y-4 lg:col-span-8">
+                {/* Category Filter Strip (for optional part-by-part mix & match) */}
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div
+                    ref={skinCatRef}
+                    className="relative inline-flex flex-wrap gap-1 rounded-full border border-white/10 bg-white/[0.03] p-1"
+                  >
+                    <SlidingHighlight
+                      containerRef={skinCatRef}
+                      activeKey={skinCategory}
+                      className="rounded-full border border-[var(--bv-primary)]/50 bg-[var(--bv-primary)]/20"
+                    />
+                    {SKIN_CATEGORIES.map((cat) => {
+                      const active = skinCategory === cat.id;
+                      return (
+                        <button
+                          key={cat.id}
+                          type="button"
+                          data-slide-active={active ? 'true' : undefined}
+                          onClick={() => {
+                            sharedAudioEngine.playClickSfx(false);
+                            setSkinCategory(cat.id);
+                            setPreviewSkinId(settings.equippedSkins[cat.id]);
+                            setPreviewMixMode(false);
                           }}
+                          className={cn(
+                            'relative z-10 rounded-full px-3 py-1.5 text-xs font-bold transition-colors duration-150',
+                            active
+                              ? 'text-[var(--bv-primary)]'
+                              : 'text-white/65 hover:text-white'
+                          )}
                         >
-                          {equipped
-                            ? '적용 중'
-                            : unlocked
-                              ? '적용하기'
-                              : `잠김 (Lv.${skin.unlockLevel})`}
-                        </Button>
-                      </div>
-                    </Card>
-                  );
-                })}
-              </div>
-            </div>
+                          {cat.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <span className="text-[11px] text-white/50">
+                    세트 전체 적용 또는 부위별 믹스매치 지원
+                  </span>
+                </div>
 
-            <Card className="h-fit space-y-4 p-5 lg:sticky lg:top-24">
-              <div className="flex items-center justify-between">
-                <h2 className="text-sm font-bold text-white">실시간 스킨 미리보기</h2>
-                <span className="text-xs font-bold text-[var(--bv-primary)]">
-                  {SKINS.find((s) => s.id === previewSkinId)?.name}
-                </span>
+                {/* 10 Bespoke Gear Skin Showcase Cards */}
+                <div className="grid gap-3.5 sm:grid-cols-2">
+                  {SKINS.map((skin) => {
+                    const unlocked =
+                      unlockedSkinSet.has(skin.id) || ownProfile.level >= skin.unlockLevel;
+                    const partEquipped = settings.equippedSkins[skinCategory] === skin.id;
+                    const fullSetEquipped = SKIN_CATEGORIES.every(
+                      (cat) => settings.equippedSkins[cat.id] === skin.id
+                    );
+                    const isSelected = !previewMixMode && previewSkinId === skin.id;
+
+                    return (
+                      <Card
+                        key={skin.id}
+                        hoverable
+                        onClick={() => {
+                          setPreviewSkinId(skin.id);
+                          setPreviewMixMode(false);
+                        }}
+                        className={cn(
+                          'flex gap-3.5 p-3.5 transition-colors',
+                          isSelected && 'border-[var(--bv-primary)]/65 bg-white/[0.04]'
+                        )}
+                      >
+                        {/* Crisp Static Vertical Gear Cabinet Thumbnail */}
+                        <div className="relative shrink-0">
+                          <SkinPreview
+                            skinId={skin.id}
+                            width={116}
+                            height={154}
+                            animated={false}
+                            className="rounded-xl"
+                          />
+                          {!unlocked && (
+                            <span className="absolute right-1.5 top-1.5 flex h-6 w-6 items-center justify-center rounded-full border border-[#FBBF24]/45 bg-black/75 text-[#FBBF24] backdrop-blur-sm">
+                              <Lock className="h-3 w-3" />
+                            </span>
+                          )}
+                          {fullSetEquipped && (
+                            <span className="absolute bottom-1.5 left-1.5 right-1.5 rounded-md bg-[#10B981]/90 py-0.5 text-center text-[9px] font-black tracking-wider text-[#04120D]">
+                              SET ACTIVE
+                            </span>
+                          )}
+                        </div>
+
+                        {/* Skin Metadata & Quick Apply Controls */}
+                        <div className="flex min-w-0 flex-1 flex-col justify-between gap-2">
+                          <div>
+                            <div className="flex items-center justify-between gap-1.5">
+                              <h3 className="truncate text-sm font-bold text-white">{skin.name}</h3>
+                              <span
+                                className={cn(
+                                  'shrink-0 rounded-md border px-1.5 py-0.5 font-display text-[9px] font-bold uppercase',
+                                  rarityStyle(skin.rarity)
+                                )}
+                              >
+                                {skin.rarity}
+                              </span>
+                            </div>
+                            {skin.subtitle && (
+                              <div className="mt-0.5 truncate font-display text-[10px] font-semibold tracking-wider text-white/45">
+                                {skin.subtitle}
+                              </div>
+                            )}
+                            <p className="mt-1.5 line-clamp-2 text-[11px] leading-relaxed text-white/60">
+                              {skin.description}
+                            </p>
+                          </div>
+
+                          <div className="space-y-2">
+                            <div className="flex items-center gap-1.5">
+                              {[
+                                skin.gear.frameAccent,
+                                skin.gear.frameAccentAlt,
+                                skin.colors.notePrimary,
+                                skin.colors.judgeLine,
+                              ].map((hex, i) => (
+                                <span
+                                  key={i}
+                                  className="h-3.5 w-3.5 rounded-full border border-white/25"
+                                  style={{ backgroundColor: hex }}
+                                />
+                              ))}
+                              <span className="ml-auto text-[10px] font-semibold text-white/50">
+                                {unlocked ? '해금됨' : `Lv.${skin.unlockLevel}`}
+                              </span>
+                            </div>
+
+                            <div className="flex gap-1.5">
+                              <Button
+                                size="sm"
+                                variant={
+                                  fullSetEquipped ? 'secondary' : unlocked ? 'primary' : 'outline'
+                                }
+                                className="flex-1 px-2.5 text-[11px]"
+                                disabled={!unlocked}
+                                icon={
+                                  fullSetEquipped ? (
+                                    <Check className="h-3.5 w-3.5 text-[#34D399]" />
+                                  ) : !unlocked ? (
+                                    <Lock className="h-3 w-3" />
+                                  ) : undefined
+                                }
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  equipFullSkinSet(skin.id);
+                                }}
+                              >
+                                {fullSetEquipped
+                                  ? '세트 적용 중'
+                                  : unlocked
+                                    ? '세트 전체 적용'
+                                    : `잠김 (Lv.${skin.unlockLevel})`}
+                              </Button>
+
+                              {unlocked && !fullSetEquipped && (
+                                <button
+                                  type="button"
+                                  title={`${activeCategoryLabel} 부위만 적용`}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    equipSkin(skin.id);
+                                  }}
+                                  className={cn(
+                                    'shrink-0 rounded-xl border px-2.5 text-[11px] font-semibold transition',
+                                    partEquipped
+                                      ? 'border-[#34D399]/50 bg-[#34D399]/15 text-[#6EE7B7]'
+                                      : 'border-white/15 bg-white/[0.05] text-white/75 hover:border-white/30 hover:text-white'
+                                  )}
+                                >
+                                  {partEquipped ? '부위 ON' : '부위만'}
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                      </Card>
+                    );
+                  })}
+                </div>
               </div>
-              <SkinPreview skinId={previewSkinId} height={220} />
-              <p className="text-xs leading-relaxed text-white/60">
-                잠긴 스킨도 미리보기로 디자인을 확인할 수 있으며, 레벨을 올려 해금하면 즉시 적용할 수 있습니다.
-              </p>
-            </Card>
-          </div>
-        )}
+
+              {/* Sticky Right Live Animated Gear Showcase */}
+              <Card className="h-fit space-y-4 p-5 lg:col-span-4 lg:sticky lg:top-24">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <h2 className="text-sm font-bold text-white">실시간 기어 미리보기</h2>
+                    <div className="truncate text-xs font-semibold text-[var(--bv-primary)]">
+                      {previewMixMode
+                        ? '현재 장착 조합'
+                        : `${previewSkin.name}${previewSkin.subtitle ? ` · ${previewSkin.subtitle}` : ''}`}
+                    </div>
+                  </div>
+                  <div className="flex shrink-0 rounded-lg border border-white/10 bg-black/35 p-0.5 text-[10px] font-bold">
+                    <button
+                      type="button"
+                      onClick={() => setPreviewMixMode(false)}
+                      className={cn(
+                        'rounded-md px-2 py-1 transition',
+                        !previewMixMode ? 'bg-white text-[#080B12]' : 'text-white/60 hover:text-white'
+                      )}
+                    >
+                      선택 스킨
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPreviewMixMode(true)}
+                      className={cn(
+                        'rounded-md px-2 py-1 transition',
+                        previewMixMode ? 'bg-white text-[#080B12]' : 'text-white/60 hover:text-white'
+                      )}
+                    >
+                      내 조합
+                    </button>
+                  </div>
+                </div>
+
+                <div className="flex justify-center">
+                  <SkinPreview
+                    skinId={previewSkin.id}
+                    mixSkins={previewMixMode ? settings.equippedSkins : undefined}
+                    width={276}
+                    height={352}
+                    animated
+                  />
+                </div>
+
+                {!previewMixMode && (
+                  <div className="space-y-2.5">
+                    <p className="text-xs leading-relaxed text-white/65">
+                      {previewSkin.description}
+                    </p>
+                    <Button
+                      size="sm"
+                      variant={
+                        isPreviewFullSetActive ? 'secondary' : previewUnlocked ? 'primary' : 'outline'
+                      }
+                      className="w-full"
+                      disabled={!previewUnlocked}
+                      icon={
+                        isPreviewFullSetActive ? (
+                          <Check className="h-3.5 w-3.5 text-[#34D399]" />
+                        ) : !previewUnlocked ? (
+                          <Lock className="h-3.5 w-3.5" />
+                        ) : undefined
+                      }
+                      onClick={() => equipFullSkinSet(previewSkin.id)}
+                    >
+                      {isPreviewFullSetActive
+                        ? '현재 전체 세트 적용 중'
+                        : previewUnlocked
+                          ? `${previewSkin.name} 세트 전체 적용`
+                          : `레벨 ${previewSkin.unlockLevel} 달성 시 해금 (현재 Lv.${ownProfile.level})`}
+                    </Button>
+                  </div>
+                )}
+
+                {/* Current Equipped 6-Part Summary */}
+                <div className="space-y-1.5 border-t border-white/10 pt-3">
+                  <div className="text-[11px] font-bold text-white/60">현재 적용된 부위별 스킨</div>
+                  <div className="grid grid-cols-2 gap-1.5 text-[11px]">
+                    {SKIN_CATEGORIES.map((cat) => {
+                      const s = getSkinById(settings.equippedSkins[cat.id]);
+                      return (
+                        <div
+                          key={cat.id}
+                          className="flex items-center justify-between gap-1.5 rounded-lg bg-black/30 px-2.5 py-1.5"
+                        >
+                          <span className="truncate text-white/50">{cat.label}</span>
+                          <span className="truncate font-semibold text-white/90">{s.name}</span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              </Card>
+            </div>
+          );
+        })()}
 
         {/* Tab: Achievements */}
         {!isViewingOther && tab === 'achievements' && (

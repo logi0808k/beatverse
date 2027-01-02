@@ -105,7 +105,7 @@ import {
   type SearchSortMode,
   type SearchUiStatus,
 } from '../lib/searchEngine';
-import { SKINS } from '../lib/skins';
+import { buildFullEquippedSkins, getSkinById, SKINS } from '../lib/skins';
 import { DIFFICULTY_SORT_ORDER } from '../lib/studioEditor';
 import { resolveSongMainTitle } from '../lib/songTitle';
 import { cn, formatNumber, formatRelativeDate, formatTime } from '../lib/utils';
@@ -264,7 +264,7 @@ export function PlayPage({
     togglePreviewChart,
     stopPreview,
   } = usePreviewPlayer();
-  const { settings, updateSettings } = useSettings();
+  const { settings, updateSettings, persistToRemote } = useSettings();
   const { pushToast } = useToast();
 
   // Initialize from URL hash query parameters (#/play?q=...) or incoming searchIntent
@@ -827,18 +827,20 @@ export function PlayPage({
 
   const cycleNoteSkin = useCallback(() => {
     sharedAudioEngine.playClickSfx(false);
-    const pool = SKINS.filter((s) => unlockedSkins.includes(s.id));
+    const pool = SKINS.filter(
+      (s) => unlockedSkins.includes(s.id) || profile.level >= s.unlockLevel
+    );
     if (pool.length <= 1) return;
-    const curIdx = pool.findIndex((s) => s.id === settings.equippedSkins.note);
+    const curId = settings.equippedSkins.laneBg || settings.equippedSkins.note;
+    const curIdx = pool.findIndex((s) => s.id === curId);
     const nextSkin = pool[(curIdx + 1) % pool.length];
-    updateSettings({
-      equippedSkins: {
-        ...settings.equippedSkins,
-        note: nextSkin.id,
-        judgeLine: nextSkin.id,
-      },
-    });
-  }, [settings.equippedSkins, unlockedSkins, updateSettings]);
+    const nextEquipped = buildFullEquippedSkins(nextSkin.id);
+    updateSettings({ equippedSkins: nextEquipped });
+    if (user) {
+      void persistToRemote(user.id, { ...settings, equippedSkins: nextEquipped }).catch(() => {});
+    }
+    pushToast('info', `기어 스킨 변경: ${nextSkin.name}`, nextSkin.subtitle);
+  }, [persistToRemote, profile.level, pushToast, settings, unlockedSkins, updateSettings, user]);
 
   const spinRandomSong = useCallback(() => {
     if (songGroups.length === 0) return;
@@ -1234,8 +1236,7 @@ export function PlayPage({
       EFFECTOR_CYCLE.find((e) => e.id === (settings.laneEffector ?? 'none')) ?? EFFECTOR_CYCLE[0];
     const activeGauge =
       GAUGE_CYCLE.find((g) => g.id === (settings.gaugeMode ?? 'standard')) ?? GAUGE_CYCLE[0];
-    const activeSkin =
-      SKINS.find((s) => s.id === settings.equippedSkins.note) ?? SKINS[0];
+    const activeSkin = getSkinById(settings.equippedSkins.laneBg || settings.equippedSkins.note);
     const allTags = Array.from(
       new Set([...(activeInspectorChart.tags ?? []), ...(activeInspectorChart.song?.tags ?? [])])
     ).slice(0, 6);
@@ -1811,25 +1812,25 @@ export function PlayPage({
               </span>
             </motion.button>
 
-            {/* Tile 4: NOTE SKIN */}
+            {/* Tile 4: GEAR SKIN */}
             <motion.button
               type="button"
               whileTap={{ scale: 0.94 }}
               onClick={cycleNoteSkin}
-              title="해금된 노트 스킨 빠른 변경"
+              title="해금된 기어 스킨 세트 빠른 변경"
               className="flex flex-col items-center justify-between rounded-xl border border-white/10 bg-black/35 p-2 text-center transition hover:bg-white/[0.07]"
             >
               <span className="font-display text-[9px] font-bold tracking-wider text-white/50">
-                SKIN
+                GEAR
               </span>
               <span
-                className="my-0.5 flex h-3 w-6 rounded-full"
+                className="my-0.5 flex h-3 w-6 rounded-full border border-white/25"
                 style={{
-                  background: `linear-gradient(90deg, ${activeSkin.colors.notePrimary}, ${activeSkin.colors.noteSecondary})`,
+                  background: `linear-gradient(90deg, ${activeSkin.gear.frameAccent}, ${activeSkin.gear.frameAccentAlt})`,
                 }}
               />
               <span className="w-full truncate text-[10px] font-semibold text-white">
-                {activeSkin.name.replace(' 스킨', '')}
+                {activeSkin.name}
               </span>
             </motion.button>
           </div>

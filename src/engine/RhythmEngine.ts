@@ -1,6 +1,15 @@
 import { getSkinById } from '../lib/skins';
-import { formatKeyCode } from '../data/keyLayouts';
 import type { ChartNote, JudgementCounts, JudgementType, SkinPalette } from '../types/game';
+import {
+  computeEffectiveRailWidth,
+  drawNoteShapePath,
+  drawRoundRectPath,
+  renderDynamicGearAccents,
+  renderMechanicalKeyDeck,
+  renderStaticGearChassis,
+  resolveLaneNoteColor,
+  type GearRenderGeometry,
+} from './gearRenderer';
 import {
   INITIAL_HEALTH,
   applyHealthDelta,
@@ -157,11 +166,11 @@ export class RhythmEngine {
   private sparkCursor = 0;
   private floatingJudge: FloatingJudge | null = null;
 
-  // Cached Canvas gradients rebuilt only on resize/skin change
-  private cachedLeftRailGrad: CanvasGradient | null = null;
-  private cachedRightRailGrad: CanvasGradient | null = null;
+  // Cached Canvas gradients & offscreen static Gear Chassis (rebuilt only on resize/skin change)
   private cachedJudgeLineGrad: CanvasGradient | null = null;
   private cachedGradKey = '';
+  private gearCacheCanvas: HTMLCanvasElement | null = null;
+  private gearCacheKey = '';
 
   private rafId: number | null = null;
   private started = false;
@@ -184,6 +193,7 @@ export class RhythmEngine {
   private laneSkin: SkinPalette;
   private judgeSkin: SkinPalette;
   private comboSkin: SkinPalette;
+  private uiSkin: SkinPalette;
 
   private keyDownBound: (e: KeyboardEvent) => void;
   private keyUpBound: (e: KeyboardEvent) => void;
@@ -202,6 +212,7 @@ export class RhythmEngine {
     this.laneSkin = getSkinById(cfg.skins.laneBg);
     this.judgeSkin = getSkinById(cfg.skins.judgeEffect);
     this.comboSkin = getSkinById(cfg.skins.comboEffect);
+    this.uiSkin = getSkinById(cfg.skins.uiTheme);
 
     this.notes = cfg.chart.notes
       .slice()
@@ -328,7 +339,12 @@ export class RhythmEngine {
       this.laneSkin = getSkinById(this.cfg.skins.laneBg);
       this.judgeSkin = getSkinById(this.cfg.skins.judgeEffect);
       this.comboSkin = getSkinById(this.cfg.skins.comboEffect);
+      this.uiSkin = getSkinById(this.cfg.skins.uiTheme);
       this.cachedGradKey = '';
+      this.gearCacheKey = '';
+    }
+    if (partial.judgeLinePos !== undefined || partial.scrollDirection !== undefined) {
+      this.gearCacheKey = '';
     }
     if (!this.started && !this.disposed) {
       this.renderPreviewFrame();
@@ -379,6 +395,7 @@ export class RhythmEngine {
       window.cancelAnimationFrame(this.rafId);
       this.rafId = null;
     }
+    this.gearCacheCanvas = null;
     window.removeEventListener('keydown', this.keyDownBound);
     window.removeEventListener('keyup', this.keyUpBound);
     window.removeEventListener('blur', this.blurBound);
@@ -398,6 +415,7 @@ export class RhythmEngine {
     this.canvas.height = Math.floor(this.height * this.dpr);
     this.ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     this.cachedGradKey = '';
+    this.gearCacheKey = '';
     if (!this.started && !this.disposed) {
       this.render(performance.now());
     }
@@ -964,41 +982,18 @@ export class RhythmEngine {
         )
       : -9999;
 
-    const isDefaultLineSkin = this.lineSkin.id === 'default';
-    const leftRailTop = isDefaultLineSkin ? '#38BDF8' : this.lineSkin.colors.judgeLine;
-    const leftRailBottom = isDefaultLineSkin ? '#FF5E9C' : this.noteSkin.colors.notePrimary;
-    const rightRailTop = isDefaultLineSkin ? '#22D3EE' : this.lineSkin.colors.judgeLine;
-    const rightRailBottom = isDefaultLineSkin ? '#FF7EB3' : this.noteSkin.colors.noteSecondary;
-
-    // Cache static vertical rail & horizontal judge-line gradients (rebuilt only on resize/skin change)
+    // Cache horizontal judge-line gradient (rebuilt only on resize/skin change)
     const gradKey = `${W}:${H}:${boardX}:${laneMaxW}:${this.lineSkin.id}:${this.noteSkin.id}`;
     if (this.cachedGradKey !== gradKey) {
-      const lGrad = ctx.createLinearGradient(0, 0, 0, H);
-      lGrad.addColorStop(0, leftRailTop);
-      lGrad.addColorStop(0.55, '#B56CFF');
-      lGrad.addColorStop(1, leftRailBottom);
-      this.cachedLeftRailGrad = lGrad;
-
-      const rGrad = ctx.createLinearGradient(0, 0, 0, H);
-      rGrad.addColorStop(0, rightRailTop);
-      rGrad.addColorStop(0.65, '#38BDF8');
-      rGrad.addColorStop(1, rightRailBottom);
-      this.cachedRightRailGrad = rGrad;
-
       const jGrad = ctx.createLinearGradient(boardX, 0, boardX + laneMaxW, 0);
-      if (isDefaultLineSkin) {
-        jGrad.addColorStop(0, '#FF5E9C');
-        jGrad.addColorStop(0.5, '#C084FC');
-        jGrad.addColorStop(1, '#22D3EE');
-      } else {
-        jGrad.addColorStop(0, this.lineSkin.colors.judgeLine);
-        jGrad.addColorStop(1, this.noteSkin.colors.noteSecondary);
-      }
+      jGrad.addColorStop(0, this.lineSkin.gear.frameAccent);
+      jGrad.addColorStop(0.5, this.lineSkin.colors.judgeLine);
+      jGrad.addColorStop(1, this.lineSkin.gear.frameAccentAlt);
       this.cachedJudgeLineGrad = jGrad;
       this.cachedGradKey = gradKey;
     }
 
-    // 1. Translucent glass highway column + Neon gradient side rails + Combo FEVER aura
+    // 1. Sculpted BEATVERSE Gear Chassis (Offscreen-cached for 120fps) + BPM-Synced Hardware Accents
     const feverTier =
       this.combo >= 300 ? 5 : this.combo >= 200 ? 4 : this.combo >= 100 ? 3 : this.combo >= 50 ? 2 : 1;
     const bpmForPulse = Math.max(40, this.cfg.chart.bpm || 120);
@@ -1009,74 +1004,63 @@ export class RhythmEngine {
           beatMsForPulse
       : 0.35;
 
-    ctx.save();
-    ctx.fillStyle =
-      this.laneSkin.id === 'default' ? 'rgba(11, 12, 20, 0.62)' : this.laneSkin.colors.laneBg;
-    ctx.fillRect(boardX, 0, laneMaxW, H);
+    const railW = computeEffectiveRailWidth(this.laneSkin, boardX);
+    const staticGeom: GearRenderGeometry = {
+      W,
+      H,
+      boardX,
+      boardW: laneMaxW,
+      laneW,
+      keyCount,
+      judgeY: baseJudgeY,
+      isUp,
+      railW,
+    };
+    const liveGeom: GearRenderGeometry = { ...staticGeom, judgeY };
 
-    // Subtle soft ambient outer bloom along left & right highway edges
-    if (this.cfg.effectsEnabled) {
-      const baseGlowW = feverTier >= 2 ? 18 + feverTier * 4 : 16;
-      const glowAlpha =
-        feverTier >= 2
-          ? (0.16 + feverTier * 0.04) * (0.68 + beatPulse * 0.32)
-          : 0.14;
-      const leftBloomColor =
-        feverTier >= 5 ? '#FFE066' : feverTier === 4 ? '#FF3B6B' : '#FF5E9C';
-      const rightBloomColor =
-        feverTier >= 5 ? '#FFE066' : feverTier === 4 ? '#FF3B6B' : '#00E5FF';
-
-      const leftGrad = ctx.createLinearGradient(boardX - baseGlowW, 0, boardX + 4, 0);
-      leftGrad.addColorStop(0, 'transparent');
-      leftGrad.addColorStop(1, leftBloomColor);
-      ctx.globalAlpha = glowAlpha;
-      ctx.fillStyle = leftGrad;
-      ctx.fillRect(boardX - baseGlowW, 0, baseGlowW + 4, H);
-
-      const rightGrad = ctx.createLinearGradient(
-        boardX + laneMaxW - 4,
-        0,
-        boardX + laneMaxW + baseGlowW,
-        0
-      );
-      rightGrad.addColorStop(0, rightBloomColor);
-      rightGrad.addColorStop(1, 'transparent');
-      ctx.fillStyle = rightGrad;
-      ctx.fillRect(boardX + laneMaxW - 4, 0, baseGlowW + 4, H);
+    const staticGearKey = `${W}:${H}:${this.dpr}:${keyCount}:${Math.round(baseJudgeY)}:${isUp ? 1 : 0}:${this.laneSkin.id}`;
+    if (this.gearCacheKey !== staticGearKey || !this.gearCacheCanvas) {
+      if (!this.gearCacheCanvas) {
+        this.gearCacheCanvas = document.createElement('canvas');
+      }
+      const pw = Math.max(1, Math.floor(W * this.dpr));
+      const ph = Math.max(1, Math.floor(H * this.dpr));
+      if (this.gearCacheCanvas.width !== pw || this.gearCacheCanvas.height !== ph) {
+        this.gearCacheCanvas.width = pw;
+        this.gearCacheCanvas.height = ph;
+      }
+      const gCtx = this.gearCacheCanvas.getContext('2d');
+      if (gCtx) {
+        gCtx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+        gCtx.clearRect(0, 0, W, H);
+        renderStaticGearChassis(gCtx, this.laneSkin, staticGeom);
+        this.gearCacheKey = staticGearKey;
+      }
+    }
+    if (this.gearCacheCanvas) {
+      ctx.drawImage(this.gearCacheCanvas, 0, 0, W, H);
     }
 
-    // Crisp luminous vertical left & right highway rails (top-to-bottom 0..H)
-    ctx.globalAlpha = feverTier >= 2 ? 0.72 + beatPulse * 0.2 : 0.68;
-    ctx.lineWidth = 2;
+    renderDynamicGearAccents(
+      ctx,
+      this.laneSkin,
+      liveGeom,
+      beatPulse,
+      feverTier,
+      this.cfg.effectsEnabled
+    );
 
-    ctx.strokeStyle = this.cachedLeftRailGrad ?? leftRailTop;
-    ctx.beginPath();
-    ctx.moveTo(boardX, 0);
-    ctx.lineTo(boardX, H);
-    ctx.stroke();
-
-    ctx.strokeStyle = this.cachedRightRailGrad ?? rightRailTop;
-    ctx.beginPath();
-    ctx.moveTo(boardX + laneMaxW, 0);
-    ctx.lineTo(boardX + laneMaxW, H);
-    ctx.stroke();
-    ctx.restore();
-
-    // 2. Lane dividers, pressed feedback beams & restrained miss flashes
+    // 2. Pressed feedback beams & restrained miss flashes (lane dividers are rendered inside gear chassis)
     for (let i = 0; i < keyCount; i++) {
       const lx = boardX + i * laneW;
-      if (i > 0) {
-        ctx.fillStyle = 'rgba(255, 255, 255, 0.032)';
-        ctx.fillRect(lx, 0, 1, H);
-      }
 
       const glow = this.laneGlow[i];
       if (glow > 0.02) {
         const laneBeamColor = this.resolveLaneColor(i, keyCount, false);
-        const beamH = H * 0.38;
+        const beamH = Math.min(H * 0.42, isUp ? H - judgeY : judgeY);
         const grad = ctx.createLinearGradient(0, judgeY, 0, isUp ? judgeY + beamH : judgeY - beamH);
-        grad.addColorStop(0, `${laneBeamColor}4C`);
-        grad.addColorStop(0.45, `${laneBeamColor}1C`);
+        grad.addColorStop(0, `${laneBeamColor}54`);
+        grad.addColorStop(0.42, `${laneBeamColor}1E`);
         grad.addColorStop(1, 'transparent');
         ctx.save();
         ctx.globalAlpha = glow;
@@ -1087,7 +1071,7 @@ export class RhythmEngine {
 
       const missFlash = this.laneMissFlash[i];
       if (missFlash > 0.02 && this.cfg.effectsEnabled) {
-        const flashH = H * 0.24;
+        const flashH = Math.min(H * 0.24, isUp ? H - judgeY : judgeY);
         const mGrad = ctx.createLinearGradient(0, judgeY, 0, isUp ? judgeY + flashH : judgeY - flashH);
         mGrad.addColorStop(0, 'rgba(244, 63, 94, 0.34)');
         mGrad.addColorStop(1, 'transparent');
@@ -1226,10 +1210,13 @@ export class RhythmEngine {
           ctx.globalAlpha = 1;
         }
 
-        // Crisp saturated Tap / Hold-Head capsule body
+        // Crisp saturated Tap / Hold-Head capsule body with high-contrast bevel rim
         ctx.fillStyle = primaryColor;
         this.drawNoteShape(ctx, nx, headY - noteH / 2, nw, noteH, noteShape);
         ctx.fill();
+        ctx.strokeStyle = 'rgba(6, 8, 16, 0.55)';
+        ctx.lineWidth = 1.25;
+        ctx.stroke();
 
         // Crisp bright white inner specular core
         ctx.fillStyle = 'rgba(255, 255, 255, 0.9)';
@@ -1247,18 +1234,23 @@ export class RhythmEngine {
     }
     this.visibleNoteCount = visible;
 
-    // 5. Gradient Judgement Line, Tactile Lane Receptors & Auto-Fading Key Hints
+    // 5. Sculpted Theme Judgement Line, Tactile Lane Receptors & Illuminated Mechanical Keycap Deck
     ctx.save();
     if (this.cfg.effectsEnabled) {
-      ctx.globalAlpha = 0.28 + beatPulse * 0.14;
-      ctx.fillStyle = this.cachedJudgeLineGrad ?? '#C084FC';
-      ctx.fillRect(boardX, judgeY - 5, laneMaxW, 10);
+      ctx.globalAlpha = 0.3 + beatPulse * 0.16;
+      ctx.fillStyle = this.cachedJudgeLineGrad ?? this.lineSkin.colors.judgeLine;
+      ctx.fillRect(boardX, judgeY - 5.5, laneMaxW, 11);
       ctx.globalAlpha = 1;
     }
-    ctx.fillStyle = this.cachedJudgeLineGrad ?? '#C084FC';
-    ctx.fillRect(boardX, judgeY - 1.75, laneMaxW, 3.5);
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.52)';
-    ctx.fillRect(boardX, judgeY - 0.6, laneMaxW, 1.2);
+    ctx.fillStyle = this.cachedJudgeLineGrad ?? this.lineSkin.colors.judgeLine;
+    ctx.fillRect(boardX, judgeY - 2, laneMaxW, 4);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.65)';
+    ctx.fillRect(boardX, judgeY - 0.65, laneMaxW, 1.3);
+    // Crisp metallic judge-line anchor lugs locking into the side rails
+    ctx.fillStyle = this.lineSkin.gear.frameAccent;
+    ctx.fillRect(boardX - 3, judgeY - 4, 4, 8);
+    ctx.fillStyle = this.lineSkin.gear.frameAccentAlt;
+    ctx.fillRect(boardX + laneMaxW - 1, judgeY - 4, 4, 8);
     ctx.restore();
 
     // Per-lane tactile receptor recoil flash on press / hit
@@ -1300,38 +1292,15 @@ export class RhythmEngine {
       }
     }
 
-    // Subtle key hints: visible during first 3.8s of song (then auto-fade for ultra-clean highway like Rhythm Plus V2)
-    if (this.started) {
-      const introAlpha =
-        timeMs < 2400 ? 0.62 : timeMs < 4000 ? Math.max(0, 0.62 * (1 - (timeMs - 2400) / 1600)) : 0;
-      for (let i = 0; i < keyCount; i++) {
-        const pressed = this.keyPressed[i];
-        const glow = this.laneGlow[i];
-        const alpha = Math.max(introAlpha, glow * 0.78);
-        if (alpha <= 0.02) continue;
-
-        const lx = boardX + i * laneW;
-        const recoilY = (isUp ? -1 : 1) * this.receptorImpact[i] * 2.5;
-        const ry = (isUp ? judgeY - 26 : judgeY + 18) + recoilY;
-        const laneColor = this.resolveLaneColor(i, keyCount, false);
-
-        ctx.save();
-        ctx.globalAlpha = alpha;
-        if (pressed) {
-          ctx.fillStyle = `${laneColor}33`;
-          const padX = Math.max(4, laneW * 0.1);
-          this.drawRoundRect(ctx, lx + padX, ry - 11, laneW - padX * 2, 22, 6);
-          ctx.fill();
-        }
-        ctx.fillStyle = pressed ? '#FFFFFF' : 'rgba(245,245,250,0.82)';
-        ctx.font = '700 11px "Plus Jakarta Sans", "Inter", sans-serif';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        const label = formatKeyCode(this.cfg.keyBindings[i] || `K${i + 1}`);
-        ctx.fillText(label, lx + laneW / 2, ry);
-        ctx.restore();
-      }
-    }
+    // Illuminated Mechanical Keycap Deck (always visible in Pre-Start & Active Gameplay, reacts live to key presses!)
+    renderMechanicalKeyDeck(ctx, this.laneSkin, liveGeom, {
+      keyBindings: this.cfg.keyBindings,
+      keyPressed: this.keyPressed,
+      laneGlow: this.laneGlow,
+      receptorImpact: this.receptorImpact,
+      showHpBar: this.started && this.cfg.enableFail !== false,
+      compact: W < 500,
+    });
 
     // 6. Dual-Ring Shockwaves + Zero-GC Directional Hit Sparks & Hold Embers
     if (this.cfg.effectsEnabled) {
@@ -1594,11 +1563,11 @@ export class RhythmEngine {
           grad.addColorStop(0, '#FF7A3B');
           grad.addColorStop(1, '#FFE066');
         } else {
-          grad.addColorStop(0, '#9B6CFF');
-          grad.addColorStop(0.5, '#00D9FF');
-          grad.addColorStop(1, '#2DE0A0');
+          grad.addColorStop(0, this.uiSkin.gear.frameAccent);
+          grad.addColorStop(0.55, this.uiSkin.colors.judgeLine);
+          grad.addColorStop(1, this.uiSkin.gear.frameAccentAlt);
         }
-        ctx.shadowColor = isDanger ? '#FF2A5F' : isWarn ? '#FFBE3B' : '#00D9FF';
+        ctx.shadowColor = isDanger ? '#FF2A5F' : isWarn ? '#FFBE3B' : this.uiSkin.colors.judgeLine;
         ctx.shadowBlur = isDanger ? 14 * pulse : 8;
         ctx.fillStyle = grad;
         this.drawRoundRect(ctx, barX + 1, barY + 1, fillW, barH - 2, 2.5);
@@ -1610,20 +1579,7 @@ export class RhythmEngine {
   }
 
   private resolveLaneColor(lane: number, keyCount: number, isAccent: boolean): string {
-    if (this.noteSkin.id === 'default') {
-      if (keyCount % 2 === 1 && lane === Math.floor(keyCount / 2)) {
-        return '#FFE066';
-      }
-      if (lane === 0) return '#FF6B9E';
-      if (lane === keyCount - 1) return '#22D3EE';
-      if (lane < keyCount / 2) return '#C084FC';
-      return '#7DD3FC';
-    }
-    const isOuter = lane === 0 || lane === keyCount - 1;
-    const isCenter = keyCount % 2 === 1 && lane === Math.floor(keyCount / 2);
-    if (isAccent || isCenter) return this.noteSkin.colors.noteAccent;
-    if (isOuter) return this.noteSkin.colors.notePrimary;
-    return this.noteSkin.colors.noteSecondary;
+    return resolveLaneNoteColor(this.noteSkin, lane, keyCount, isAccent);
   }
 
   private drawNoteShape(
@@ -1634,36 +1590,7 @@ export class RhythmEngine {
     h: number,
     shape: SkinPalette['noteShape']
   ) {
-    if (shape === 'bar') {
-      ctx.beginPath();
-      ctx.rect(x, y + h * 0.15, w, h * 0.7);
-      return;
-    }
-    if (shape === 'pill') {
-      this.drawRoundRect(ctx, x, y, w, h, h / 2);
-      return;
-    }
-    if (shape === 'sharp') {
-      ctx.beginPath();
-      ctx.moveTo(x + 8, y);
-      ctx.lineTo(x + w, y);
-      ctx.lineTo(x + w - 8, y + h);
-      ctx.lineTo(x, y + h);
-      ctx.closePath();
-      return;
-    }
-    if (shape === 'diamond') {
-      ctx.beginPath();
-      ctx.moveTo(x + w * 0.1, y);
-      ctx.lineTo(x + w * 0.9, y);
-      ctx.lineTo(x + w, y + h * 0.5);
-      ctx.lineTo(x + w * 0.9, y + h);
-      ctx.lineTo(x + w * 0.1, y + h);
-      ctx.lineTo(x, y + h * 0.5);
-      ctx.closePath();
-      return;
-    }
-    this.drawRoundRect(ctx, x, y, w, h, 7);
+    drawNoteShapePath(ctx, x, y, w, h, shape);
   }
 
   private drawRoundRect(
@@ -1674,13 +1601,6 @@ export class RhythmEngine {
     h: number,
     r: number
   ) {
-    const rad = Math.min(r, w / 2, h / 2);
-    ctx.beginPath();
-    ctx.moveTo(x + rad, y);
-    ctx.arcTo(x + w, y, x + w, y + h, rad);
-    ctx.arcTo(x + w, y + h, x, y + h, rad);
-    ctx.arcTo(x, y + h, x, y, rad);
-    ctx.arcTo(x, y, x + w, y, rad);
-    ctx.closePath();
+    drawRoundRectPath(ctx, x, y, w, h, r);
   }
 }
