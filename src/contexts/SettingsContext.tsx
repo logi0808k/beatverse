@@ -23,6 +23,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     document.documentElement.setAttribute('data-theme', settings.theme);
     document.documentElement.style.fontSize = `${Math.round(16 * settings.uiScale)}px`;
     sharedAudioEngine.setVolumes(settings.musicVolume, settings.sfxVolume);
+    sharedAudioEngine.setUiSfxEnabled(settings.uiSfxEnabled !== false);
     saveLocalSettings(settings);
   }, [settings]);
 

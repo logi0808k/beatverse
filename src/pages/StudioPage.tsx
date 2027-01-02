@@ -1353,6 +1353,7 @@ export function StudioPage({
     const nextList = saveDraftChart(updated);
     setDrafts(nextList);
     setChart(updated);
+    onCatalogChanged?.();
     const activeMedia = customMediaRef.current;
     if (activeMedia && !activeMedia.isRemote && activeMedia.file) {
       void saveCachedMedia([updated.id, updated.songId], activeMedia.file, {
@@ -1386,6 +1387,7 @@ export function StudioPage({
       stopPreview();
       const savedList = saveDraftChart(imported);
       setDrafts(savedList);
+      onCatalogChanged?.();
       loadChartIntoEditor(imported, null);
       pushToast(
         'success',
@@ -1393,7 +1395,7 @@ export function StudioPage({
         `${imported.title} · ${imported.keyCount}K · 노트 ${imported.notes.length}개`
       );
     },
-    [loadChartIntoEditor, pushToast, stopPreview]
+    [loadChartIntoEditor, onCatalogChanged, pushToast, stopPreview]
   );
 
   const handleAutoRepair = () => {
@@ -1953,6 +1955,7 @@ export function StudioPage({
             const draftChart = buildChartFromAiPayload(payload);
             const nextList = saveDraftChart(draftChart);
             setDrafts(nextList);
+            onCatalogChanged?.();
             if (payload.localMedia && !payload.localMedia.isRemote && payload.localMedia.file) {
               void saveCachedMedia(
                 [draftChart.id, draftChart.songId],
@@ -2087,6 +2090,7 @@ export function StudioPage({
                             title: `${d.title} (복사본)`,
                           };
                           setDrafts(saveDraftChart(dup));
+                          onCatalogChanged?.();
                           pushToast('success', '맵을 복제했습니다');
                         }}
                       >
@@ -2096,7 +2100,10 @@ export function StudioPage({
                         size="icon"
                         variant="danger"
                         aria-label="삭제"
-                        onClick={() => setDrafts(deleteDraftChart(d.id))}
+                        onClick={() => {
+                          setDrafts(deleteDraftChart(d.id));
+                          onCatalogChanged?.();
+                        }}
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </Button>

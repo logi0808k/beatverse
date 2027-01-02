@@ -412,6 +412,26 @@ export function SettingsPage() {
               />
             </label>
 
+            <div className="flex items-center justify-between rounded-xl bg-[var(--bv-bg-elevated)] px-3.5 py-2.5">
+              <div>
+                <div className="font-semibold text-[var(--bv-text)]">UI 조작 효과음</div>
+                <div className="text-[11px] text-[var(--bv-text-subtle)]">
+                  메뉴 전환·버튼 클릭 시 가벼운 피드백 사운드 재생
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => updateSettings({ uiSfxEnabled: settings.uiSfxEnabled === false })}
+                className={`rounded-lg px-3 py-1 font-display text-xs font-bold transition ${
+                  settings.uiSfxEnabled !== false
+                    ? 'bg-[var(--bv-primary)] text-[#050912]'
+                    : 'bg-white/10 text-[var(--bv-text-muted)]'
+                }`}
+              >
+                {settings.uiSfxEnabled !== false ? 'ON' : 'OFF'}
+              </button>
+            </div>
+
             <div className="grid gap-4 sm:grid-cols-2">
               <label className="space-y-1.5">
                 <div className="flex justify-between">

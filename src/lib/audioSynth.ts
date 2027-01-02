@@ -119,6 +119,7 @@ export class BeatverseAudioEngine {
 
   private musicVolume = 0.72;
   private sfxVolume = 0.55;
+  private uiSfxEnabled = true;
 
   private schedulerTimer: number | null = null;
   private isPlaying = false;
@@ -165,6 +166,10 @@ export class BeatverseAudioEngine {
     if (this.sfxGain && this.ctx) {
       this.sfxGain.gain.setTargetAtTime(this.sfxVolume, this.ctx.currentTime, 0.02);
     }
+  }
+
+  setUiSfxEnabled(enabled: boolean) {
+    this.uiSfxEnabled = enabled;
   }
 
   getCurrentTimeSec(): number {
@@ -310,7 +315,7 @@ export class BeatverseAudioEngine {
       osc.type = 'sawtooth';
       osc.frequency.setValueAtTime(140, t);
       osc.frequency.exponentialRampToValueAtTime(65, t + 0.08);
-      gain.gain.setValueAtTime(0.14, t);
+      gain.gain.setValueAtTime(0.13, t);
       gain.gain.exponentialRampToValueAtTime(0.001, t + 0.09);
       osc.connect(gain);
       gain.connect(this.sfxGain);
@@ -319,18 +324,115 @@ export class BeatverseAudioEngine {
       return;
     }
 
-    const freq = judgement === 'PERFECT' ? 1046 : judgement === 'GOOD' ? 830 : 560;
+    // 1. Crisp 12ms filtered percussion attack transient (makes taps feel physical & snappy)
+    if (this.noiseBuffer) {
+      const click = ctx.createBufferSource();
+      click.buffer = this.noiseBuffer;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(judgement === 'PERFECT' ? 4200 : 2800, t);
+      bp.Q.value = 1.6;
+      const cg = ctx.createGain();
+      cg.gain.setValueAtTime(judgement === 'PERFECT' ? 0.13 : 0.09, t);
+      cg.gain.exponentialRampToValueAtTime(0.001, t + 0.016);
+      click.connect(bp);
+      bp.connect(cg);
+      cg.connect(this.sfxGain);
+      click.start(t);
+      click.stop(t + 0.02);
+    }
+
+    // 2. Warm tuned body tone
+    const freq = judgement === 'PERFECT' ? 1046.5 : judgement === 'GOOD' ? 830.6 : 554.4;
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.type = 'triangle';
     osc.frequency.setValueAtTime(freq, t);
-    osc.frequency.exponentialRampToValueAtTime(freq * 0.55, t + 0.045);
-    gain.gain.setValueAtTime(judgement === 'PERFECT' ? 0.24 : 0.18, t);
-    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.055);
+    osc.frequency.exponentialRampToValueAtTime(freq * 0.54, t + 0.048);
+    gain.gain.setValueAtTime(judgement === 'PERFECT' ? 0.22 : 0.17, t);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.056);
     osc.connect(gain);
     gain.connect(this.sfxGain);
     osc.start(t);
     osc.stop(t + 0.06);
+
+    // 3. Subtle crystalline octave harmonic sparkle on PERFECT
+    if (judgement === 'PERFECT') {
+      const shimmer = ctx.createOscillator();
+      const sg = ctx.createGain();
+      shimmer.type = 'sine';
+      shimmer.frequency.setValueAtTime(2093, t);
+      shimmer.frequency.exponentialRampToValueAtTime(1568, t + 0.036);
+      sg.gain.setValueAtTime(0.075, t);
+      sg.gain.exponentialRampToValueAtTime(0.001, t + 0.042);
+      shimmer.connect(sg);
+      sg.connect(this.sfxGain);
+      shimmer.start(t);
+      shimmer.stop(t + 0.045);
+    }
+  }
+
+  playMilestoneSfx(combo: number) {
+    if (this.sfxVolume <= 0.001) return;
+    const ctx = this.ensureContext();
+    if (!this.sfxGain) return;
+    const t = ctx.currentTime;
+    const freqs = combo >= 300 ? [880, 1318.5, 1760] : [783.99, 1174.66];
+    freqs.forEach((f, idx) => {
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'sine';
+      const start = t + idx * 0.042;
+      osc.frequency.setValueAtTime(f, start);
+      g.gain.setValueAtTime(0.085, start);
+      g.gain.exponentialRampToValueAtTime(0.001, start + 0.16);
+      osc.connect(g);
+      g.connect(this.sfxGain!);
+      osc.start(start);
+      osc.stop(start + 0.18);
+    });
+  }
+
+  playStageFinishSfx(tier: 'all_perfect' | 'full_combo' | 'clear') {
+    if (this.sfxVolume <= 0.001) return;
+    const ctx = this.ensureContext();
+    if (!this.sfxGain) return;
+    const t = ctx.currentTime;
+    const chord =
+      tier === 'all_perfect'
+        ? [523.25, 659.25, 783.99, 1046.5, 1567.98]
+        : tier === 'full_combo'
+          ? [523.25, 659.25, 783.99, 1174.66]
+          : [440, 554.37, 659.25, 880];
+    chord.forEach((freq, i) => {
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = i === chord.length - 1 ? 'sine' : 'triangle';
+      const start = t + i * 0.055;
+      osc.frequency.setValueAtTime(freq, start);
+      g.gain.setValueAtTime(0.14, start);
+      g.gain.exponentialRampToValueAtTime(0.001, start + 0.36);
+      osc.connect(g);
+      g.connect(this.sfxGain!);
+      osc.start(start);
+      osc.stop(start + 0.38);
+    });
+  }
+
+  playResultTickSfx() {
+    if (!this.uiSfxEnabled || this.sfxVolume <= 0.001) return;
+    if (!this.ctx || this.ctx.state !== 'running' || !this.sfxGain) return;
+    const t = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(1180, t);
+    g.gain.setValueAtTime(0.032, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.018);
+    osc.connect(g);
+    g.connect(this.sfxGain);
+    osc.start(t);
+    osc.stop(t + 0.02);
   }
 
   playFailSfx() {
@@ -357,7 +459,7 @@ export class BeatverseAudioEngine {
   }
 
   playClickSfx(accent = false) {
-    if (this.sfxVolume <= 0.001) return;
+    if (!this.uiSfxEnabled || this.sfxVolume <= 0.001) return;
     const ctx = this.ensureContext();
     if (!this.sfxGain) return;
     const t = ctx.currentTime;
@@ -375,7 +477,13 @@ export class BeatverseAudioEngine {
   }
 
   playUiNavSfx() {
-    if (this.sfxVolume <= 0.001 || !this.ctx || this.ctx.state !== 'running' || !this.sfxGain) {
+    if (
+      !this.uiSfxEnabled ||
+      this.sfxVolume <= 0.001 ||
+      !this.ctx ||
+      this.ctx.state !== 'running' ||
+      !this.sfxGain
+    ) {
       return;
     }
     const t = this.ctx.currentTime;

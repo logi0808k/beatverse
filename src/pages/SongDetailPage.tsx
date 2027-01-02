@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
 import {
   ArrowLeft,
   Bookmark,
@@ -22,6 +23,9 @@ import {
 import { useAuth } from '../contexts/AuthContext';
 import { usePreviewPlayer } from '../contexts/PreviewPlayerContext';
 import { useToast } from '../contexts/ToastContext';
+import { sharedAudioEngine } from '../lib/audioSynth';
+import { useDeviceMode } from '../lib/device';
+import { SPRING_CHEWY, SPRING_FLUID, SPRING_SNAPPY } from '../lib/motion';
 import {
   getRecommendedSiblingChartId,
   getSimilarSongsForDetail,
@@ -81,6 +85,7 @@ export function SongDetailPage({
   const { currentChart: previewingChart, isPlaying: previewPlaying, togglePreviewChart, stopPreview } =
     usePreviewPlayer();
   const { pushToast } = useToast();
+  const { isMobileUi } = useDeviceMode();
 
   const [comments, setComments] = useState<CommentItem[]>([]);
   const [versions, setVersions] = useState<ChartVersionItem[]>([]);
@@ -110,6 +115,33 @@ export function SongDetailPage({
     fetchComments(chart.id).then(setComments);
     fetchChartVersions(chart.id).then(setVersions);
   }, [chart.id]);
+
+  // Desktop Enter shortcut to launch play right from Song Detail (ignored while typing in inputs/modals)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Enter' || e.ctrlKey || e.metaKey || e.altKey || reportOpen || reportingComment) {
+        return;
+      }
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName;
+      if (
+        tag === 'INPUT' ||
+        tag === 'TEXTAREA' ||
+        tag === 'SELECT' ||
+        tag === 'BUTTON' ||
+        target?.isContentEditable
+      ) {
+        return;
+      }
+      if (document.querySelector('[role="dialog"][aria-modal="true"]')) return;
+      e.preventDefault();
+      sharedAudioEngine.playClickSfx(true);
+      stopPreview();
+      onPlay(chart);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [chart, onPlay, reportOpen, reportingComment, stopPreview]);
 
   const handleCommentSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -219,14 +251,25 @@ export function SongDetailPage({
       {/* Main Hero Detail */}
       <Card className="overflow-hidden p-0">
         <div className="grid lg:grid-cols-5">
-          <div className="relative min-h-[240px] bg-black/40 lg:col-span-2">
-            <ChartArtwork
-              chart={chart}
-              fallbackCharts={siblingCharts}
-              alt={resolveSongMainTitle(chart)}
-              className="h-full w-full"
-            />
-            <div className="absolute inset-0 bg-gradient-to-t from-[#090A0D] via-transparent to-transparent" />
+          <div className="relative min-h-[240px] overflow-hidden bg-black/40 lg:col-span-2">
+            <AnimatePresence mode="wait">
+              <motion.div
+                key={chart.id}
+                initial={{ opacity: 0, scale: 1.04 }}
+                animate={{ opacity: 1, scale: 1 }}
+                exit={{ opacity: 0, scale: 0.985 }}
+                transition={SPRING_FLUID}
+                className="h-full w-full"
+              >
+                <ChartArtwork
+                  chart={chart}
+                  fallbackCharts={siblingCharts}
+                  alt={resolveSongMainTitle(chart)}
+                  className="h-full w-full"
+                />
+              </motion.div>
+            </AnimatePresence>
+            <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#090A0D] via-transparent to-transparent" />
           </div>
 
           <div className="flex flex-col justify-between p-6 sm:p-8 lg:col-span-3">
@@ -317,11 +360,17 @@ export function SongDetailPage({
                 variant="play"
                 icon={<Play className="h-4 w-4 fill-current" />}
                 onClick={() => {
+                  sharedAudioEngine.playClickSfx(true);
                   stopPreview();
                   onPlay(chart);
                 }}
               >
-                플레이
+                <span>플레이</span>
+                {!isMobileUi && (
+                  <span className="ml-1 rounded bg-black/25 px-1.5 py-0.5 font-mono text-[10px] font-bold text-white/90">
+                    Enter
+                  </span>
+                )}
               </Button>
               <Button
                 size="md"
@@ -333,23 +382,52 @@ export function SongDetailPage({
                     <Volume2 className="h-4 w-4 text-[var(--bv-primary)]" />
                   )
                 }
-                onClick={() => togglePreviewChart(chart)}
+                onClick={() => {
+                  sharedAudioEngine.playClickSfx(false);
+                  togglePreviewChart(chart);
+                }}
               >
                 {isThisPreviewing ? '미리듣기 정지' : '미리듣기'}
               </Button>
               <Button
                 size="md"
                 variant={liked ? 'danger' : 'secondary'}
-                icon={<Heart className={`h-4 w-4 ${liked ? 'fill-current' : ''}`} />}
-                onClick={() => onToggleLike(chart.id)}
+                icon={
+                  <motion.span
+                    key={liked ? 'liked' : 'unliked'}
+                    initial={{ scale: 0.7 }}
+                    animate={{ scale: 1 }}
+                    transition={SPRING_SNAPPY}
+                    className="inline-flex"
+                  >
+                    <Heart className={`h-4 w-4 ${liked ? 'fill-current' : ''}`} />
+                  </motion.span>
+                }
+                onClick={() => {
+                  sharedAudioEngine.playClickSfx(false);
+                  onToggleLike(chart.id);
+                }}
               >
                 좋아요
               </Button>
               <Button
                 size="md"
                 variant={favorited ? 'outline' : 'secondary'}
-                icon={<Bookmark className={`h-4 w-4 ${favorited ? 'fill-current' : ''}`} />}
-                onClick={() => onToggleFavorite(chart.id)}
+                icon={
+                  <motion.span
+                    key={favorited ? 'fav' : 'unfav'}
+                    initial={{ scale: 0.7 }}
+                    animate={{ scale: 1 }}
+                    transition={SPRING_SNAPPY}
+                    className="inline-flex"
+                  >
+                    <Bookmark className={`h-4 w-4 ${favorited ? 'fill-current' : ''}`} />
+                  </motion.span>
+                }
+                onClick={() => {
+                  sharedAudioEngine.playClickSfx(false);
+                  onToggleFavorite(chart.id);
+                }}
               >
                 즐겨찾기
               </Button>
@@ -429,11 +507,17 @@ export function SongDetailPage({
             {siblingCharts.map((s) => {
               const active = s.id === chart.id;
               return (
-                <button
+                <motion.button
                   key={s.id}
                   type="button"
-                  onClick={() => onSelectChart(s)}
-                  className={`flex min-w-0 flex-col gap-1.5 rounded-xl border px-3.5 py-2.5 text-left text-xs transition ${
+                  whileHover={{ y: -2 }}
+                  whileTap={{ scale: 0.985 }}
+                  transition={SPRING_CHEWY}
+                  onClick={() => {
+                    sharedAudioEngine.playClickSfx(false);
+                    onSelectChart(s);
+                  }}
+                  className={`relative flex min-w-0 flex-col gap-1.5 rounded-xl border px-3.5 py-2.5 text-left text-xs transition ${
                     active
                       ? 'border-[var(--bv-primary)] bg-[var(--bv-primary-soft)] shadow-md'
                       : 'border-[var(--bv-border)] bg-[var(--bv-panel)] hover:border-white/25'
@@ -465,7 +549,7 @@ export function SongDetailPage({
                   >
                     {s.title}
                   </div>
-                </button>
+                </motion.button>
               );
             })}
           </div>

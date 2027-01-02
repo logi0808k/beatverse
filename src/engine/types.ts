@@ -1,4 +1,11 @@
-import type { Chart, ChartNote, ChartValidationReport, JudgementCounts, JudgementType } from '../types/game';
+import type {
+  Chart,
+  ChartNote,
+  ChartValidationReport,
+  HitSamplePoint,
+  JudgementCounts,
+  JudgementType,
+} from '../types/game';
 
 export interface HudSnapshot {
   timeMs: number;
@@ -22,6 +29,8 @@ export interface HudSnapshot {
   lastDeltaMs: number | null;
   avgAbsErrorMs: number;
   meanSignedErrorMs: number;
+  unstableRate: number;
+  hitTimeline?: HitSamplePoint[];
   fastCount: number;
   lateCount: number;
   visibleNotes: number;
@@ -64,6 +73,7 @@ export interface EngineRunConfig {
   getExternalTimeMs: () => number;
   onHudUpdate: (snap: HudSnapshot) => void;
   onJudgementSfx: (j: JudgementType) => void;
+  onMilestoneSfx?: (combo: number) => void;
   onFailSfx?: () => void;
   onFinish: (finalSnap: HudSnapshot, playedNotes: ChartNote[], report?: ChartValidationReport) => void;
 }

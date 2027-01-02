@@ -245,6 +245,14 @@ export interface GameSettings {
   equippedSkins: EquippedSkins;
 }
 
+export interface HitSamplePoint {
+  /** Normalized song timeline position (0..1) */
+  ratio: number;
+  /** Signed timing error in ms (negative = FAST, positive = LATE; 0 for auto-miss without tap) */
+  deltaMs: number;
+  judgement: JudgementType;
+}
+
 export interface PlayResult {
   id: string;
   chartId: string;
@@ -279,6 +287,8 @@ export interface PlayResult {
   isTestPlay?: boolean;
   avgAbsErrorMs?: number;
   meanSignedErrorMs?: number;
+  unstableRate?: number;
+  hitTimeline?: HitSamplePoint[];
   fastCount?: number;
   lateCount?: number;
   playedAt: string;

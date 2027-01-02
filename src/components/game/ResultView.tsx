@@ -18,6 +18,7 @@ import { useAuth } from '../../contexts/AuthContext';
 import { useSettings } from '../../contexts/SettingsContext';
 import { useToast } from '../../contexts/ToastContext';
 import { ACHIEVEMENTS } from '../../lib/achievements';
+import { sharedAudioEngine } from '../../lib/audioSynth';
 import { computePostPlayOffsetSuggestion } from '../../lib/calibration';
 import { useDeviceMode } from '../../lib/device';
 import { loadDismissedChartIds } from '../../lib/localStore';
@@ -32,9 +33,11 @@ import { DifficultyBadge } from '../ui/Badge';
 import { ProgressBar } from '../ui/ProgressBar';
 import { PostPlayFeedbackCard } from '../beta/PostPlayFeedbackCard';
 import { AutoCalibrationModal } from './AutoCalibrationModal';
+import { HitTimingGraph } from './HitTimingGraph';
 
 export function ResultView({
   result,
+  chart = null,
   totalXpAfter,
   allCharts = [],
   onPlayRecommended,
@@ -42,6 +45,7 @@ export function ResultView({
   onBackHome,
 }: {
   result: PlayResult;
+  chart?: Chart | null;
   totalXpAfter: number;
   allCharts?: Chart[];
   onPlayRecommended?: (chart: Chart) => void;
@@ -93,22 +97,52 @@ export function ResultView({
     );
   };
 
-  // Smooth counting animation for final score, accuracy & max combo
+  // Smooth counting animation for final score, accuracy & max combo (+ crisp digital roll-up ticks)
   useEffect(() => {
     const start = performance.now();
-    const duration = 950;
+    const duration = 920;
     let raf = 0;
+    let lastTickAt = 0;
     const step = (now: number) => {
       const p = Math.min(1, (now - start) / duration);
       const ease = 1 - Math.pow(1 - p, 3);
       setDisplayScore(Math.round(result.score * ease));
       setDisplayAcc(Math.round(result.accuracy * ease * 100) / 100);
       setDisplayCombo(Math.round(result.maxCombo * ease));
+      if (p < 0.96 && result.score > 0 && now - lastTickAt >= 78) {
+        lastTickAt = now;
+        sharedAudioEngine.playResultTickSfx();
+      }
       if (p < 1) raf = requestAnimationFrame(step);
     };
     raf = requestAnimationFrame(step);
     return () => cancelAnimationFrame(raf);
   }, [result.score, result.accuracy, result.maxCombo]);
+
+  // Desktop keyboard shortcuts on Result Screen: R = Retry, Esc = Back to Hub
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (calibModalOpen || e.ctrlKey || e.metaKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) {
+        return;
+      }
+      if (document.querySelector('[role="dialog"][aria-modal="true"]')) return;
+
+      if (e.key === 'r' || e.key === 'R') {
+        e.preventDefault();
+        sharedAudioEngine.playClickSfx(true);
+        onRetry();
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        sharedAudioEngine.playUiNavSfx();
+        onBackHome();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [calibModalOpen, onBackHome, onRetry]);
 
   const lvlState = getLevelStateFromTotalXp(totalXpAfter);
   const isTestPlay = Boolean(result.isTestPlay);
@@ -149,6 +183,7 @@ export function ResultView({
 
   return (
     <div
+      data-smooth-scroll-lock="true"
       className={
         isMobileUi
           ? 'fixed inset-0 z-50 h-[100dvh] overflow-y-auto px-3 py-5 pb-[max(2rem,env(safe-area-inset-bottom))] backdrop-blur-xl'
@@ -156,11 +191,30 @@ export function ResultView({
       }
       style={{
         background: isStageOut
-          ? 'radial-gradient(ellipse at top, rgba(255, 24, 68, 0.24) 0%, rgba(11, 11, 18, 0.97) 58%)'
-          : 'rgba(11, 11, 18, 0.96)',
+          ? 'radial-gradient(ellipse at top, rgba(255, 24, 68, 0.24) 0%, rgba(9, 10, 16, 0.97) 58%)'
+          : 'rgba(9, 11, 18, 0.94)',
       }}
     >
-      <div className="mx-auto max-w-3xl space-y-6">
+      {/* Atmospheric Blurred Song Jacket Backdrop */}
+      {chart && (
+        <div className="pointer-events-none fixed inset-0 -z-10 overflow-hidden">
+          <ChartArtwork
+            chart={chart}
+            alt=""
+            className="h-full w-full scale-110 opacity-30 blur-2xl"
+          />
+          <div
+            className="absolute inset-0"
+            style={{
+              background: isStageOut
+                ? 'radial-gradient(ellipse at top, rgba(255, 24, 68, 0.22) 0%, rgba(8, 10, 16, 0.92) 62%)'
+                : 'linear-gradient(180deg, rgba(8, 10, 16, 0.72) 0%, rgba(8, 10, 16, 0.88) 55%, rgba(8, 10, 16, 0.96) 100%)',
+            }}
+          />
+        </div>
+      )}
+
+      <div className="relative z-10 mx-auto max-w-3xl space-y-6">
         {/* Dedicated STAGE OUT / FAILED Hero Banner (Rhythm Plus V2 inspired) */}
         {isStageOut && (
           <motion.div
@@ -228,46 +282,55 @@ export function ResultView({
           }`}
         >
           {/* Header */}
-          <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[var(--bv-border)] pb-5">
-            <div>
-              <div className="flex flex-wrap items-center gap-2">
-                {isTestPlay && (
-                  <span className="inline-flex items-center gap-1 rounded-full border border-white/20 bg-white/10 px-3 py-1 text-xs font-bold text-white">
-                    TEST PLAY · 점수 미반영
+          <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[var(--bv-border)] pb-5">
+            <div className="flex min-w-0 flex-1 items-center gap-4">
+              {chart && (
+                <ChartArtwork
+                  chart={chart}
+                  alt={result.chartTitle}
+                  className="hidden h-18 w-18 shrink-0 rounded-2xl border border-white/15 shadow-lg sm:block"
+                />
+              )}
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  {isTestPlay && (
+                    <span className="inline-flex items-center gap-1 rounded-full border border-white/20 bg-white/10 px-3 py-1 text-xs font-bold text-white">
+                      TEST PLAY · 점수 미반영
+                    </span>
+                  )}
+                  {isStageOut ? (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-[#FF1E56]/20 px-3 py-1 text-xs font-extrabold text-[#FF6B8B]">
+                      <AlertOctagon className="h-3.5 w-3.5" /> STAGE OUT (체력 소진)
+                    </span>
+                  ) : result.cleared ? (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-[#2DE0A0]/15 px-3 py-1 text-xs font-bold text-[#2DE0A0]">
+                      <CheckCircle2 className="h-3.5 w-3.5" /> CLEAR
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-[#FF4F7D]/15 px-3 py-1 text-xs font-bold text-[#FF4F7D]">
+                      <XCircle className="h-3.5 w-3.5" /> FAILED
+                    </span>
+                  )}
+                  {result.allPerfect && (
+                    <span className="rounded-full bg-[#FFE066]/20 px-3 py-1 font-display text-xs font-extrabold text-[#FFE066]">
+                      ALL PERFECT
+                    </span>
+                  )}
+                  {result.fullCombo && !result.allPerfect && (
+                    <span className="rounded-full bg-[#00D9FF]/20 px-3 py-1 font-display text-xs font-extrabold text-[#00D9FF]">
+                      FULL COMBO
+                    </span>
+                  )}
+                  <DifficultyBadge difficulty={result.difficulty} />
+                  <span className="font-display text-xs font-bold text-[var(--bv-text-muted)]">
+                    {result.keyCount}K
                   </span>
-                )}
-                {isStageOut ? (
-                  <span className="inline-flex items-center gap-1 rounded-full bg-[#FF1E56]/20 px-3 py-1 text-xs font-extrabold text-[#FF6B8B]">
-                    <AlertOctagon className="h-3.5 w-3.5" /> STAGE OUT (체력 소진)
-                  </span>
-                ) : result.cleared ? (
-                  <span className="inline-flex items-center gap-1 rounded-full bg-[#2DE0A0]/15 px-3 py-1 text-xs font-bold text-[#2DE0A0]">
-                    <CheckCircle2 className="h-3.5 w-3.5" /> CLEAR
-                  </span>
-                ) : (
-                  <span className="inline-flex items-center gap-1 rounded-full bg-[#FF4F7D]/15 px-3 py-1 text-xs font-bold text-[#FF4F7D]">
-                    <XCircle className="h-3.5 w-3.5" /> FAILED
-                  </span>
-                )}
-                {result.allPerfect && (
-                  <span className="rounded-full bg-[#FFE066]/20 px-3 py-1 font-display text-xs font-extrabold text-[#FFE066]">
-                    ALL PERFECT
-                  </span>
-                )}
-                {result.fullCombo && !result.allPerfect && (
-                  <span className="rounded-full bg-[#00D9FF]/20 px-3 py-1 font-display text-xs font-extrabold text-[#00D9FF]">
-                    FULL COMBO
-                  </span>
-                )}
-                <DifficultyBadge difficulty={result.difficulty} />
-                <span className="font-display text-xs font-bold text-[var(--bv-text-muted)]">
-                  {result.keyCount}K
-                </span>
+                </div>
+                <h1 className="mt-2 truncate text-2xl font-extrabold text-[var(--bv-text)]">
+                  {result.chartTitle}
+                </h1>
+                <p className="truncate text-sm text-[var(--bv-text-muted)]">{result.artist}</p>
               </div>
-              <h1 className="mt-2.5 text-2xl font-extrabold text-[var(--bv-text)]">
-                {result.chartTitle}
-              </h1>
-              <p className="text-sm text-[var(--bv-text-muted)]">{result.artist}</p>
             </div>
 
             <motion.div
@@ -360,74 +423,81 @@ export function ResultView({
             </motion.div>
           </div>
 
-          {(typeof result.fastCount === 'number' || typeof result.lateCount === 'number') && (() => {
-            const fastC = result.fastCount ?? 0;
-            const lateC = result.lateCount ?? 0;
-            const onTimeC = Math.max(0, hitSamples - fastC - lateC);
-            const totalTimed = Math.max(1, fastC + onTimeC + lateC);
-            const fastPct = (fastC / totalTimed) * 100;
-            const onTimePct = (onTimeC / totalTimed) * 100;
-            const latePct = (lateC / totalTimed) * 100;
-            const meanSigned = result.meanSignedErrorMs ?? 0;
-            const markerPct = Math.max(6, Math.min(94, 50 + (meanSigned / 120) * 44));
-            return (
-              <div className="mt-4 space-y-2 rounded-2xl border border-white/[0.06] bg-black/25 px-4 py-3">
-                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--bv-text-muted)]">
-                  <div className="flex items-center gap-3 bv-tabular">
-                    <span>
-                      FAST <strong className="font-display text-[#38BDF8]">{fastC}</strong>
-                    </span>
-                    <span className="h-3 w-px bg-white/15" />
-                    <span>
-                      ON-TIME <strong className="font-display text-[#34D399]">{onTimeC}</strong>
-                    </span>
-                    <span className="h-3 w-px bg-white/15" />
-                    <span>
-                      LATE <strong className="font-display text-[#FBBF24]">{lateC}</strong>
-                    </span>
+          {result.hitTimeline && result.hitTimeline.length > 0 ? (
+            <HitTimingGraph
+              points={result.hitTimeline}
+              windows={settings.judgementWindows}
+              unstableRate={result.unstableRate}
+              avgAbsErrorMs={result.avgAbsErrorMs}
+              meanSignedErrorMs={result.meanSignedErrorMs}
+              fastCount={result.fastCount}
+              lateCount={result.lateCount}
+              totalHits={hitSamples}
+            />
+          ) : (
+            (typeof result.fastCount === 'number' || typeof result.lateCount === 'number') && (() => {
+              const fastC = result.fastCount ?? 0;
+              const lateC = result.lateCount ?? 0;
+              const onTimeC = Math.max(0, hitSamples - fastC - lateC);
+              const totalTimed = Math.max(1, fastC + onTimeC + lateC);
+              const fastPct = (fastC / totalTimed) * 100;
+              const onTimePct = (onTimeC / totalTimed) * 100;
+              const latePct = (lateC / totalTimed) * 100;
+              const meanSigned = result.meanSignedErrorMs ?? 0;
+              const markerPct = Math.max(6, Math.min(94, 50 + (meanSigned / 120) * 44));
+              return (
+                <div className="mt-4 space-y-2 rounded-2xl border border-white/[0.06] bg-black/25 px-4 py-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--bv-text-muted)]">
+                    <div className="flex items-center gap-3 bv-tabular">
+                      <span>
+                        FAST <strong className="font-display text-[#38BDF8]">{fastC}</strong>
+                      </span>
+                      <span className="h-3 w-px bg-white/15" />
+                      <span>
+                        ON-TIME <strong className="font-display text-[#34D399]">{onTimeC}</strong>
+                      </span>
+                      <span className="h-3 w-px bg-white/15" />
+                      <span>
+                        LATE <strong className="font-display text-[#FBBF24]">{lateC}</strong>
+                      </span>
+                    </div>
+                    {typeof result.avgAbsErrorMs === 'number' && (
+                      <span className="bv-tabular">
+                        평균 타이밍 오차{' '}
+                        <strong className="font-display text-[var(--bv-text)]">
+                          {result.avgAbsErrorMs.toFixed(1)}ms
+                        </strong>
+                      </span>
+                    )}
                   </div>
-                  {typeof result.avgAbsErrorMs === 'number' && (
-                    <span className="bv-tabular">
-                      평균 타이밍 오차{' '}
-                      <strong className="font-display text-[var(--bv-text)]">
-                        {result.avgAbsErrorMs.toFixed(1)}ms
-                      </strong>
-                      {Math.abs(meanSigned) >= 1 && (
-                        <span className="ml-1 text-[var(--bv-text-subtle)]">
-                          ({meanSigned > 0 ? `+${meanSigned}` : meanSigned}ms{' '}
-                          {meanSigned > 0 ? 'LATE' : 'FAST'})
-                        </span>
-                      )}
-                    </span>
-                  )}
+                  <div className="relative flex h-2 w-full overflow-hidden rounded-full bg-white/[0.06]">
+                    <motion.div
+                      initial={{ width: 0 }}
+                      animate={{ width: `${fastPct}%` }}
+                      transition={{ duration: 0.65, delay: 0.18, ease: [0.22, 1, 0.36, 1] }}
+                      className="h-full bg-[#38BDF8]/80"
+                    />
+                    <motion.div
+                      initial={{ width: 0 }}
+                      animate={{ width: `${onTimePct}%` }}
+                      transition={{ duration: 0.65, delay: 0.24, ease: [0.22, 1, 0.36, 1] }}
+                      className="h-full bg-[#34D399]/80"
+                    />
+                    <motion.div
+                      initial={{ width: 0 }}
+                      animate={{ width: `${latePct}%` }}
+                      transition={{ duration: 0.65, delay: 0.3, ease: [0.22, 1, 0.36, 1] }}
+                      className="h-full bg-[#FBBF24]/80"
+                    />
+                    <span
+                      className="pointer-events-none absolute top-0 bottom-0 w-[2px] -translate-x-1/2 bg-white shadow"
+                      style={{ left: `${markerPct}%` }}
+                    />
+                  </div>
                 </div>
-                <div className="relative flex h-2 w-full overflow-hidden rounded-full bg-white/[0.06]">
-                  <motion.div
-                    initial={{ width: 0 }}
-                    animate={{ width: `${fastPct}%` }}
-                    transition={{ duration: 0.65, delay: 0.18, ease: [0.22, 1, 0.36, 1] }}
-                    className="h-full bg-[#38BDF8]/80"
-                  />
-                  <motion.div
-                    initial={{ width: 0 }}
-                    animate={{ width: `${onTimePct}%` }}
-                    transition={{ duration: 0.65, delay: 0.24, ease: [0.22, 1, 0.36, 1] }}
-                    className="h-full bg-[#34D399]/80"
-                  />
-                  <motion.div
-                    initial={{ width: 0 }}
-                    animate={{ width: `${latePct}%` }}
-                    transition={{ duration: 0.65, delay: 0.3, ease: [0.22, 1, 0.36, 1] }}
-                    className="h-full bg-[#FBBF24]/80"
-                  />
-                  <span
-                    className="pointer-events-none absolute top-0 bottom-0 w-[2px] -translate-x-1/2 bg-white shadow"
-                    style={{ left: `${markerPct}%` }}
-                  />
-                </div>
-              </div>
-            );
-          })()}
+              );
+            })()
+          )}
 
           {/* Post-Play Automatic Keyboard Offset Recommendation */}
           {offsetSuggestion.shouldSuggest && !offsetApplied && (
@@ -648,7 +718,12 @@ export function ResultView({
               icon={<RotateCcw className="h-4 w-4" />}
               onClick={onRetry}
             >
-              {isStageOut ? '다시 도전하기' : isTestPlay ? '다시 테스트' : '다시 플레이'}
+              <span>{isStageOut ? '다시 도전하기' : isTestPlay ? '다시 테스트' : '다시 플레이'}</span>
+              {!isMobileUi && (
+                <span className="ml-1 rounded bg-black/15 px-1.5 py-0.5 font-display text-[10px] font-bold opacity-75">
+                  R
+                </span>
+              )}
             </Button>
             <Button
               size="lg"
@@ -657,7 +732,8 @@ export function ResultView({
               icon={<Home className="h-4 w-4" />}
               onClick={onBackHome}
             >
-              {isTestPlay ? '스튜디오로 돌아가기' : '허브로 돌아가기'}
+              <span>{isTestPlay ? '스튜디오로 돌아가기' : '허브로 돌아가기'}</span>
+              {!isMobileUi && <span className="bv-keycap ml-1">Esc</span>}
             </Button>
           </div>
         </motion.div>

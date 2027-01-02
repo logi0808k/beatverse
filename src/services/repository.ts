@@ -620,6 +620,8 @@ export function buildTestPlayResult(params: {
   timingStats?: {
     avgAbsErrorMs: number;
     meanSignedErrorMs?: number;
+    unstableRate?: number;
+    hitTimeline?: PlayResult['hitTimeline'];
     fastCount: number;
     lateCount: number;
   };
@@ -674,10 +676,25 @@ export function buildTestPlayResult(params: {
     isTestPlay: true,
     avgAbsErrorMs: timingStats?.avgAbsErrorMs,
     meanSignedErrorMs: timingStats?.meanSignedErrorMs,
+    unstableRate: timingStats?.unstableRate,
+    hitTimeline: timingStats?.hitTimeline,
     fastCount: timingStats?.fastCount,
     lateCount: timingStats?.lateCount,
     playedAt: new Date().toISOString(),
   };
+}
+
+function compactTimelineForStorage(
+  points?: PlayResult['hitTimeline']
+): PlayResult['hitTimeline'] | undefined {
+  if (!points || points.length === 0) return undefined;
+  if (points.length <= 96) return points;
+  const step = points.length / 96;
+  const out: NonNullable<PlayResult['hitTimeline']> = [];
+  for (let i = 0; i < 96; i++) {
+    out.push(points[Math.min(points.length - 1, Math.floor(i * step))]);
+  }
+  return out;
 }
 
 export async function recordPlayResult(params: {
@@ -692,6 +709,8 @@ export async function recordPlayResult(params: {
   timingStats?: {
     avgAbsErrorMs: number;
     meanSignedErrorMs?: number;
+    unstableRate?: number;
+    hitTimeline?: PlayResult['hitTimeline'];
     fastCount: number;
     lateCount: number;
   };
@@ -766,7 +785,7 @@ export async function recordPlayResult(params: {
         xpEarned: Number(server.xpEarned ?? 0),
         xpBreakdown: [{ label: failed ? '도전 경험치 (아웃)' : '서버 검증 경험치 합계', amount: Number(server.xpEarned ?? 0) }],
         previousBestScore: prevBest,
-        isNewBest: !failed && (prevBest === null || serverScore > prevBest),
+        isNewBest: !failed && serverScore > 0 && (prevBest === null || serverScore > prevBest),
         levelBefore: Number(server.levelBefore ?? 1),
         levelAfter: Number(server.levelAfter ?? 1),
         unlockedSkins: Array.isArray(server.unlockedSkins) ? (server.unlockedSkins as string[]) : [],
@@ -776,11 +795,16 @@ export async function recordPlayResult(params: {
         verifiedByServer: true,
         avgAbsErrorMs: timingStats?.avgAbsErrorMs,
         meanSignedErrorMs: timingStats?.meanSignedErrorMs,
+        unstableRate: timingStats?.unstableRate,
+        hitTimeline: timingStats?.hitTimeline,
         fastCount: timingStats?.fastCount,
         lateCount: timingStats?.lateCount,
         playedAt: new Date().toISOString(),
       };
-      appendLocalRecord(result);
+      appendLocalRecord({
+        ...result,
+        hitTimeline: compactTimelineForStorage(result.hitTimeline),
+      });
       return { result };
     }
   }
@@ -851,7 +875,7 @@ export async function recordPlayResult(params: {
     xpEarned: xpCalc.totalXp,
     xpBreakdown: xpCalc.breakdown,
     previousBestScore: prevBest,
-    isNewBest: prevBest === null || score > prevBest,
+    isNewBest: !failed && score > 0 && (prevBest === null || score > prevBest),
     levelBefore: beforeLvl,
     levelAfter: beforeLvl,
     unlockedSkins: [],
@@ -859,6 +883,8 @@ export async function recordPlayResult(params: {
     verifiedByServer: false,
     avgAbsErrorMs: timingStats?.avgAbsErrorMs,
     meanSignedErrorMs: timingStats?.meanSignedErrorMs,
+    unstableRate: timingStats?.unstableRate,
+    hitTimeline: timingStats?.hitTimeline,
     fastCount: timingStats?.fastCount,
     lateCount: timingStats?.lateCount,
     playedAt: new Date().toISOString(),
@@ -889,7 +915,10 @@ export async function recordPlayResult(params: {
 
   saveLocalTotalXp(afterXp);
   saveLocalAchievements(mergedAch);
-  appendLocalRecord(provisional);
+  appendLocalRecord({
+    ...provisional,
+    hitTimeline: compactTimelineForStorage(provisional.hitTimeline),
+  });
 
   return { result: provisional, newLocalXp: afterXp, newLocalAchievements: mergedAch };
 }

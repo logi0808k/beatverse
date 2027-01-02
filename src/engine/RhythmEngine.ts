@@ -1,5 +1,11 @@
 import { getSkinById } from '../lib/skins';
-import type { ChartNote, JudgementCounts, JudgementType, SkinPalette } from '../types/game';
+import type {
+  ChartNote,
+  HitSamplePoint,
+  JudgementCounts,
+  JudgementType,
+  SkinPalette,
+} from '../types/game';
 import {
   computeEffectiveRailWidth,
   drawNoteShapePath,
@@ -25,6 +31,9 @@ import { VisualClockSmoother } from './visualClock';
 interface RuntimeNote extends ChartNote {
   state: 'pending' | 'holding' | 'hit' | 'missed';
   wasPausedWhileHolding?: boolean;
+  /** Precomputed simultaneous chord connector span (only set on the leader note of a 2+ note chord) */
+  chordMinLane?: number;
+  chordMaxLane?: number;
 }
 
 interface HitBurst {
@@ -133,11 +142,14 @@ export class RhythmEngine {
   private activeMilestone: number | null = null;
   private milestoneStartAt = -9999;
 
-  // Timing telemetry (Phase 2)
+  // Timing telemetry & Welford online Unstable Rate (UR = 10 * stdDev(deltaMs))
   private lastDeltaMs: number | null = null;
   private errorSumAbs = 0;
   private errorSumSigned = 0;
   private errorSamples = 0;
+  private welfordMean = 0;
+  private welfordM2 = 0;
+  private hitTimeline: HitSamplePoint[] = [];
   private fastCount = 0;
   private lateCount = 0;
   private errorTicks: ErrorTick[] = [];
@@ -218,6 +230,26 @@ export class RhythmEngine {
       .slice()
       .sort((a, b) => a.timeMs - b.timeMs || a.lane - b.lane)
       .map((n) => ({ ...n, state: 'pending' }));
+
+    // Precompute simultaneous multi-lane chord spans once (O(N), zero per-frame work!)
+    for (let i = 0; i < this.notes.length; ) {
+      let j = i + 1;
+      let minLane = this.notes[i].lane;
+      let maxLane = this.notes[i].lane;
+      while (
+        j < this.notes.length &&
+        Math.abs(this.notes[j].timeMs - this.notes[i].timeMs) <= 5
+      ) {
+        if (this.notes[j].lane < minLane) minLane = this.notes[j].lane;
+        if (this.notes[j].lane > maxLane) maxLane = this.notes[j].lane;
+        j += 1;
+      }
+      if (j - i >= 2 && maxLane > minLane) {
+        this.notes[i].chordMinLane = minLane;
+        this.notes[i].chordMaxLane = maxLane;
+      }
+      i = j;
+    }
 
     this.totalJudgements = Math.max(1, countTotalJudgements(cfg.chart.notes));
     this.keyPressed = new Array(cfg.chart.keyCount).fill(false);
@@ -583,6 +615,10 @@ export class RhythmEngine {
     }
 
     const now = performance.now();
+    const chartTimeNow = Math.max(0, this.getChartTimeMs());
+    const durNow = Math.max(1, this.getDurationMs());
+    const ratioNow = Math.round(Math.max(0, Math.min(1, chartTimeNow / durNow)) * 1000) / 1000;
+
     if (typeof deltaMs === 'number' && Number.isFinite(deltaMs)) {
       this.lastDeltaMs = Math.round(deltaMs);
       const clampedDelta = Math.max(-180, Math.min(180, deltaMs));
@@ -590,6 +626,12 @@ export class RhythmEngine {
         this.errorSumAbs += Math.abs(deltaMs);
         this.errorSumSigned += deltaMs;
         this.errorSamples += 1;
+        // Welford's online algorithm for exact numerical stability of UR
+        const wDelta = deltaMs - this.welfordMean;
+        this.welfordMean += wDelta / this.errorSamples;
+        const wDelta2 = deltaMs - this.welfordMean;
+        this.welfordM2 += wDelta * wDelta2;
+
         this.smoothedErrorMs =
           this.errorSamples === 1
             ? clampedDelta
@@ -597,17 +639,31 @@ export class RhythmEngine {
         if (deltaMs < -8) this.fastCount += 1;
         else if (deltaMs > 8) this.lateCount += 1;
       }
+      if (this.hitTimeline.length < 520) {
+        this.hitTimeline.push({
+          ratio: ratioNow,
+          deltaMs: Math.round(clampedDelta * 10) / 10,
+          judgement: j,
+        });
+      }
       const tickSlot = this.errorTicks[this.errorTickCursor];
       this.errorTickCursor = (this.errorTickCursor + 1) % MAX_ERROR_TICKS;
       tickSlot.active = true;
       tickSlot.deltaMs = clampedDelta;
       tickSlot.color = this.getJudgementColor(j);
       tickSlot.at = now;
+    } else if (j === 'MISS' && !isHoldTailMiss && this.hitTimeline.length < 520) {
+      this.hitTimeline.push({
+        ratio: ratioNow,
+        deltaMs: 180,
+        judgement: 'MISS',
+      });
     }
 
     if (next.milestone !== null) {
       this.activeMilestone = next.milestone;
       this.milestoneStartAt = now;
+      this.cfg.onMilestoneSfx?.(next.milestone);
     }
 
     const color = this.getJudgementColor(j);
@@ -935,6 +991,11 @@ export class RhythmEngine {
         this.errorSamples > 0
           ? Math.round((this.errorSumSigned / this.errorSamples) * 10) / 10
           : 0,
+      unstableRate:
+        this.errorSamples >= 2
+          ? Math.round(Math.sqrt(this.welfordM2 / (this.errorSamples - 1)) * 10 * 10) / 10
+          : 0,
+      hitTimeline: this.ended ? this.hitTimeline.slice() : undefined,
       fastCount: this.fastCount,
       lateCount: this.lateCount,
       visibleNotes: this.visibleNoteCount,
@@ -1128,6 +1189,25 @@ export class RhythmEngine {
         const nw = laneW - padX * 2;
         const nx = lx + padX;
         const primaryColor = this.resolveLaneColor(note.lane, keyCount, Boolean(note.accent));
+
+        // Simultaneous Multi-Key Chord Connector Bar (improves sight-reading on Hard/Expert!)
+        if (
+          note.state === 'pending' &&
+          note.chordMinLane !== undefined &&
+          note.chordMaxLane !== undefined
+        ) {
+          const xStart = boardX + note.chordMinLane * laneW + laneW * 0.5;
+          const xEnd = boardX + note.chordMaxLane * laneW + laneW * 0.5;
+          const barW = Math.max(4, xEnd - xStart);
+          ctx.save();
+          ctx.fillStyle = 'rgba(6, 8, 16, 0.72)';
+          this.drawRoundRect(ctx, xStart, headY - 2.5, barW, 5, 2.5);
+          ctx.fill();
+          ctx.fillStyle = 'rgba(255, 255, 255, 0.62)';
+          this.drawRoundRect(ctx, xStart + 1, headY - 1.25, Math.max(2, barW - 2), 2.5, 1.25);
+          ctx.fill();
+          ctx.restore();
+        }
 
         if (note.type === 'hold' && note.durationMs > 0) {
           const bodyTop = Math.min(headY, tailY);

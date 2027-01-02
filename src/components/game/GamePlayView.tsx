@@ -278,6 +278,25 @@ export function GamePlayView({
   const [posterFallbackUsed, setPosterFallbackUsed] = useState(false);
   const [liveSpeedPill, setLiveSpeedPill] = useState<number | null>(null);
   const speedPillTimerRef = useRef<number | null>(null);
+  const [finishBanner, setFinishBanner] = useState<{
+    tier: 'all_perfect' | 'full_combo' | 'clear' | 'track_end';
+    title: string;
+    subtitle: string;
+    accent: string;
+  } | null>(null);
+  const pendingFinishRef = useRef<(() => void) | null>(null);
+  const finishBannerTimerRef = useRef<number | null>(null);
+
+  const flushPendingFinish = useCallback(() => {
+    if (finishBannerTimerRef.current !== null) {
+      window.clearTimeout(finishBannerTimerRef.current);
+      finishBannerTimerRef.current = null;
+    }
+    const fn = pendingFinishRef.current;
+    pendingFinishRef.current = null;
+    setFinishBanner(null);
+    if (fn) fn();
+  }, []);
 
   const nudgeNoteSpeed = useCallback(
     (delta: number) => {
@@ -376,6 +395,7 @@ export function GamePlayView({
     lastDeltaMs: null,
     avgAbsErrorMs: 0,
     meanSignedErrorMs: 0,
+    unstableRate: 0,
     fastCount: 0,
     lateCount: 0,
     visibleNotes: 0,
@@ -528,6 +548,12 @@ export function GamePlayView({
       window.clearTimeout(audioWatchdogTimerRef.current);
       audioWatchdogTimerRef.current = null;
     }
+    if (finishBannerTimerRef.current !== null) {
+      window.clearTimeout(finishBannerTimerRef.current);
+      finishBannerTimerRef.current = null;
+    }
+    pendingFinishRef.current = null;
+    setFinishBanner(null);
   }, []);
 
   const releaseAllTouchLanes = useCallback(() => {
@@ -722,6 +748,7 @@ export function GamePlayView({
           }
         },
         onJudgementSfx: (j) => sharedAudioEngine.playHitSfx(j),
+        onMilestoneSfx: (combo) => sharedAudioEngine.playMilestoneSfx(combo),
         onFailSfx: () => sharedAudioEngine.playFailSfx(),
         onFinish: (finalSnap) => {
           sessionActiveRef.current = false;
@@ -748,7 +775,61 @@ export function GamePlayView({
             onExit();
             return;
           }
-          onComplete(finalSnap, Math.max(1, finalSnap.timeMs / 1000));
+
+          const durationSec = Math.max(1, finalSnap.timeMs / 1000);
+          // PvP & STAGE OUT transition immediately; solo/mission clears celebrate on-stage!
+          if (pvpConfig || finalSnap.failed) {
+            onComplete(finalSnap, durationSec);
+            return;
+          }
+
+          const hitTotal =
+            finalSnap.counts.PERFECT + finalSnap.counts.GOOD + finalSnap.counts.OFFBEAT;
+          const isFc = finalSnap.counts.MISS === 0 && hitTotal > 0;
+          const isAp = isFc && finalSnap.counts.GOOD === 0 && finalSnap.counts.OFFBEAT === 0;
+          const isCleared = finalSnap.accuracy >= 60;
+
+          const bannerMeta = isAp
+            ? {
+                tier: 'all_perfect' as const,
+                title: 'ALL PERFECT',
+                subtitle: 'PERFECT PLAY · 100.00%',
+                accent: '#FDE047',
+              }
+            : isFc
+              ? {
+                  tier: 'full_combo' as const,
+                  title: 'FULL COMBO',
+                  subtitle: `MAX COMBO ${finalSnap.maxCombo} · ${finalSnap.accuracy.toFixed(2)}%`,
+                  accent: '#38BDF8',
+                }
+              : isCleared
+                ? {
+                    tier: 'clear' as const,
+                    title: 'STAGE CLEAR',
+                    subtitle: `ACCURACY ${finalSnap.accuracy.toFixed(2)}%`,
+                    accent: '#34D399',
+                  }
+                : {
+                    tier: 'track_end' as const,
+                    title: 'TRACK COMPLETE',
+                    subtitle: `ACCURACY ${finalSnap.accuracy.toFixed(2)}%`,
+                    accent: '#CBD5E1',
+                  };
+
+          if (bannerMeta.tier !== 'track_end') {
+            sharedAudioEngine.playStageFinishSfx(bannerMeta.tier);
+          }
+
+          pendingFinishRef.current = () => onComplete(finalSnap, durationSec);
+          setFinishBanner(bannerMeta);
+          finishBannerTimerRef.current = window.setTimeout(() => {
+            finishBannerTimerRef.current = null;
+            const fn = pendingFinishRef.current;
+            pendingFinishRef.current = null;
+            setFinishBanner(null);
+            if (fn) fn();
+          }, 1120);
         },
       });
 
@@ -2588,6 +2669,53 @@ export function GamePlayView({
                 </motion.div>
               )}
             </AnimatePresence>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* ===================================================================== */}
+      {/* CLIMACTIC ON-STAGE FINISH BANNER (ALL PERFECT / FULL COMBO / CLEAR)   */}
+      {/* ===================================================================== */}
+      <AnimatePresence>
+        {finishBanner && (
+          <motion.div
+            key="stage-finish-banner"
+            data-testid="stage-finish-banner"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.18 }}
+            onClick={flushPendingFinish}
+            onKeyDown={(e) => {
+              if (e.key === ' ' || e.key === 'Enter') {
+                e.preventDefault();
+                flushPendingFinish();
+              }
+            }}
+            tabIndex={0}
+            className="pointer-events-auto absolute inset-0 z-45 flex cursor-pointer items-center justify-center bg-black/45 backdrop-blur-sm focus:outline-none"
+          >
+            <motion.div
+              initial={{ opacity: 0, scale: 0.84, y: 12 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 1.04 }}
+              transition={{ type: 'spring', stiffness: 380, damping: 24 }}
+              className="relative w-full max-w-xl overflow-hidden border-y border-white/18 bg-[#090D16]/90 px-8 py-7 text-center shadow-[0_24px_80px_rgba(0,0,0,0.75)] backdrop-blur-xl sm:rounded-3xl sm:border"
+            >
+              <span className="bv-grade-sheen pointer-events-none absolute inset-0" />
+              <div
+                className="font-display text-3xl font-black tracking-widest drop-shadow sm:text-5xl"
+                style={{
+                  color: finishBanner.accent,
+                  textShadow: `0 0 28px ${finishBanner.accent}55`,
+                }}
+              >
+                {finishBanner.title}
+              </div>
+              <div className="mt-2 font-display text-xs font-bold tracking-widest text-white/80 bv-tabular">
+                {finishBanner.subtitle}
+              </div>
+            </motion.div>
           </motion.div>
         )}
       </AnimatePresence>

@@ -661,6 +661,8 @@ export default function App() {
           timingStats: {
             avgAbsErrorMs: snap.avgAbsErrorMs,
             meanSignedErrorMs: snap.meanSignedErrorMs,
+            unstableRate: snap.unstableRate,
+            hitTimeline: snap.hitTimeline,
             fastCount: snap.fastCount,
             lateCount: snap.lateCount,
           },
@@ -1120,6 +1122,7 @@ export default function App() {
         {playingChart && playResult && (
           <ResultView
             result={playResult}
+            chart={playingChart}
             totalXpAfter={profile.totalXp}
             allCharts={charts}
             onPlayRecommended={(nextChart) => {
