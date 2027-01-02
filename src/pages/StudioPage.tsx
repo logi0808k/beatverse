@@ -1646,7 +1646,7 @@ export function StudioPage({
               [
                 { id: 'manage', label: '내 작품', icon: Layers },
                 { id: 'ai', label: '자동 생성', icon: Cpu },
-                { id: 'editor', label: '채보 에디터', icon: Music2 },
+                { id: 'editor', label: '맵 제작', icon: Music2 },
                 { id: 'drafts', label: `임시 저장 (${drafts.length})`, icon: FolderOpen },
               ] as const
             ).map((t) => {
