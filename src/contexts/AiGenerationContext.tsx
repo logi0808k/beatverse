@@ -10,7 +10,7 @@ import {
 import { DIFFICULTY_META } from '../data/keyLayouts';
 import { analyzeAudioFile } from '../lib/audioAnalyzer';
 import { generateChartFromAnalysis } from '../lib/chartGenerator';
-import { probeLocalMediaElement, type LocalMediaAsset } from '../lib/localMedia';
+import { captureVideoPoster, probeLocalMediaElement, type LocalMediaAsset } from '../lib/localMedia';
 import { stripAudioExtension } from '../lib/songTitle';
 import { extractYouTubeId, fetchYouTubeMetadata, getYouTubeThumbnailUrl } from '../lib/youtube';
 import { fetchBackendHealth, requestGeminiChartGeneration } from '../services/apiClient';
@@ -424,13 +424,19 @@ export function AiGenerationProvider({ children }: { children: ReactNode }) {
           }),
         ]);
         if (analyzeIdRef.current !== reqId) return;
+        const poster = probed.hasVideo ? await captureVideoPoster(objectUrl) : null;
+        if (analyzeIdRef.current !== reqId) return;
         setAudioBuffer(buffer);
         setLocalMedia({
           objectUrl,
+          file,
+          posterBlob: poster?.blob ?? null,
+          posterDataUrl: poster?.dataUrl ?? null,
           fileName: file.name,
           mimeType: file.type,
           hasVideo: probed.hasVideo,
           durationSec: summary.durationSec || probed.durationSec,
+          isRemote: false,
         });
         setAnalysis(summary);
         pushToast(
@@ -443,12 +449,18 @@ export function AiGenerationProvider({ children }: { children: ReactNode }) {
         const probed = await probePromise;
         if (analyzeIdRef.current !== reqId) return;
         if (probed.durationSec > 0) {
+          const poster = probed.hasVideo ? await captureVideoPoster(objectUrl) : null;
+          if (analyzeIdRef.current !== reqId) return;
           setLocalMedia({
             objectUrl,
+            file,
+            posterBlob: poster?.blob ?? null,
+            posterDataUrl: poster?.dataUrl ?? null,
             fileName: file.name,
             mimeType: file.type,
             hasVideo: probed.hasVideo,
             durationSec: probed.durationSec,
+            isRemote: false,
           });
         }
         setGenError(

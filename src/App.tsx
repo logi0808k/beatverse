@@ -5,7 +5,8 @@ import { PreviewPlayerProvider } from './contexts/PreviewPlayerContext';
 import { useSettings } from './contexts/SettingsContext';
 import { useToast } from './contexts/ToastContext';
 import { sharedAudioEngine } from './lib/audioSynth';
-import type { LocalMediaAsset } from './lib/localMedia';
+import { resolveChartMediaAsset, type LocalMediaAsset } from './lib/localMedia';
+import { loadCachedMedia } from './lib/mediaCache';
 import { SPRING_FLUID } from './lib/motion';
 import {
   appendPvpHistory,
@@ -166,6 +167,8 @@ function buildFallbackChartFromPvpSummary(summary: PvpChartSummary): Chart | nul
     thumbnailUrl: summary.thumbnailUrl || '',
     youtubeId: summary.youtubeId,
     youtubeUrl: summary.youtubeUrl,
+    mediaUrl: summary.mediaUrl,
+    mediaHasVideo: summary.mediaHasVideo,
     tags: ['pvp'],
     notes: summary.notesSnapshot,
     noteCount: summary.notesSnapshot.length,
@@ -215,6 +218,7 @@ export default function App() {
   const [playingChart, setPlayingChart] = useState<Chart | null>(null);
   const [playingAudioBuffer, setPlayingAudioBuffer] = useState<AudioBuffer | null>(null);
   const [playingLocalMedia, setPlayingLocalMedia] = useState<LocalMediaAsset | null>(null);
+  const ownedPlayingMediaUrlRef = useRef<string | null>(null);
   const [playingTestMode, setPlayingTestMode] = useState<boolean>(false);
   const [activeMission, setActiveMission] = useState<ArcadeMissionDef | null>(null);
   const [playResult, setPlayResult] = useState<PlayResult | null>(null);
@@ -584,6 +588,13 @@ export default function App() {
     [navigate]
   );
 
+  const releaseOwnedPlayingMedia = useCallback(() => {
+    if (ownedPlayingMediaUrlRef.current) {
+      URL.revokeObjectURL(ownedPlayingMediaUrlRef.current);
+      ownedPlayingMediaUrlRef.current = null;
+    }
+  }, []);
+
   const handleStartPlay = useCallback(
     async (
       chart: Chart,
@@ -600,14 +611,26 @@ export default function App() {
         pushToast('warning', '노트가 없는 맵입니다', '스튜디오에서 노트를 추가한 뒤 플레이하세요.');
         return;
       }
+      releaseOwnedPlayingMedia();
+
+      let resolvedMedia: LocalMediaAsset | null =
+        options?.localMedia ?? resolveChartMediaAsset(runnable);
+      if (!resolvedMedia) {
+        const cached = await loadCachedMedia([runnable.id, runnable.songId]);
+        if (cached) {
+          ownedPlayingMediaUrlRef.current = cached.objectUrl;
+          resolvedMedia = cached;
+        }
+      }
+
       setPlayResult(null);
       setPlayingTestMode(Boolean(options?.isTestPlay));
       setActiveMission(options?.isTestPlay ? null : (mission ?? null));
       setPlayingAudioBuffer(customBuffer ?? null);
-      setPlayingLocalMedia(options?.localMedia ?? null);
+      setPlayingLocalMedia(resolvedMedia);
       setPlayingChart(runnable);
     },
-    [pushToast]
+    [pushToast, releaseOwnedPlayingMedia]
   );
 
   const handleClaimQuest = useCallback(
@@ -1049,6 +1072,7 @@ export default function App() {
                 : null
             }
             onExit={() => {
+              releaseOwnedPlayingMedia();
               setPlayingChart(null);
               setPlayingAudioBuffer(null);
               setPlayingLocalMedia(null);
@@ -1106,6 +1130,7 @@ export default function App() {
             }}
             onBackHome={() => {
               const wasTestPlay = playingTestMode;
+              releaseOwnedPlayingMedia();
               setPlayResult(null);
               setPlayingChart(null);
               setPlayingAudioBuffer(null);

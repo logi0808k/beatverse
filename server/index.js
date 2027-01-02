@@ -24,7 +24,11 @@ import {
   uploadAuthenticatedAvatar,
   verifySupabaseUserFromRequest,
 } from './profileService.js';
-import { deleteChartAuthorized, updateChartAuthorized } from './chartService.js';
+import {
+  deleteChartAuthorized,
+  updateChartAuthorized,
+  uploadChartMediaAuthorized,
+} from './chartService.js';
 import {
   acknowledgeOwnWarning,
   adminForceDeleteComment,
@@ -349,6 +353,32 @@ app.post('/api/profile/avatar', async (req, res, next) => {
     next(err);
   }
 });
+
+const mediaUploadLimiter = rateLimit({
+  windowMs: 10 * 60 * 1000,
+  max: 25,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    error: '단시간에 너무 많은 미디어 업로드가 요청되었습니다. 잠시 후 다시 시도해 주세요.',
+    code: 'RATE_LIMITED',
+  },
+});
+
+// Authenticated audio / MP4 / poster upload for published community charts
+app.post(
+  '/api/charts/media',
+  mediaUploadLimiter,
+  express.raw({ type: () => true, limit: '48mb' }),
+  async (req, res, next) => {
+    try {
+      const result = await uploadChartMediaAuthorized(req);
+      return res.status(201).json(result);
+    } catch (err) {
+      next(err);
+    }
+  }
+);
 
 // Server-verified chart update (ONLY chart owner OR verified admin may edit; avoids PostgREST RLS recursion)
 app.patch('/api/charts/:id', async (req, res, next) => {

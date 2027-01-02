@@ -1,6 +1,219 @@
+import crypto from 'node:crypto';
 import { resolveSupabaseServerUrl, verifySupabaseUserFromRequest } from './profileService.js';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const CHART_MEDIA_BUCKET = 'chart-media';
+const MAX_CHART_MEDIA_BYTES = 45 * 1024 * 1024; // 45MB (safely below Supabase 50MB per-object limit)
+const MAX_CHART_IMAGE_BYTES = 4 * 1024 * 1024;
+
+const ALLOWED_MEDIA_MIMES = new Map([
+  ['audio/mpeg', { ext: 'mp3', hasVideo: false, isImage: false }],
+  ['audio/mp3', { ext: 'mp3', hasVideo: false, isImage: false }],
+  ['audio/wav', { ext: 'wav', hasVideo: false, isImage: false }],
+  ['audio/x-wav', { ext: 'wav', hasVideo: false, isImage: false }],
+  ['audio/wave', { ext: 'wav', hasVideo: false, isImage: false }],
+  ['audio/ogg', { ext: 'ogg', hasVideo: false, isImage: false }],
+  ['audio/mp4', { ext: 'm4a', hasVideo: false, isImage: false }],
+  ['audio/x-m4a', { ext: 'm4a', hasVideo: false, isImage: false }],
+  ['audio/m4a', { ext: 'm4a', hasVideo: false, isImage: false }],
+  ['audio/aac', { ext: 'aac', hasVideo: false, isImage: false }],
+  ['audio/flac', { ext: 'flac', hasVideo: false, isImage: false }],
+  ['audio/x-flac', { ext: 'flac', hasVideo: false, isImage: false }],
+  ['audio/webm', { ext: 'webm', hasVideo: false, isImage: false }],
+  ['audio/opus', { ext: 'opus', hasVideo: false, isImage: false }],
+  ['video/mp4', { ext: 'mp4', hasVideo: true, isImage: false }],
+  ['video/webm', { ext: 'webm', hasVideo: true, isImage: false }],
+  ['video/quicktime', { ext: 'mov', hasVideo: true, isImage: false }],
+  ['video/ogg', { ext: 'ogv', hasVideo: true, isImage: false }],
+  ['image/jpeg', { ext: 'jpg', hasVideo: false, isImage: true }],
+  ['image/jpg', { ext: 'jpg', hasVideo: false, isImage: true }],
+  ['image/png', { ext: 'png', hasVideo: false, isImage: true }],
+  ['image/webp', { ext: 'webp', hasVideo: false, isImage: true }],
+]);
+
+const EXT_TO_FALLBACK_MIME = new Map([
+  ['mp3', 'audio/mpeg'],
+  ['wav', 'audio/wav'],
+  ['ogg', 'audio/ogg'],
+  ['m4a', 'audio/mp4'],
+  ['aac', 'audio/aac'],
+  ['flac', 'audio/flac'],
+  ['opus', 'audio/opus'],
+  ['mp4', 'video/mp4'],
+  ['m4v', 'video/mp4'],
+  ['webm', 'video/webm'],
+  ['mov', 'video/quicktime'],
+  ['ogv', 'video/ogg'],
+  ['jpg', 'image/jpeg'],
+  ['jpeg', 'image/jpeg'],
+  ['png', 'image/png'],
+  ['webp', 'image/webp'],
+]);
+
+export function validateChartMediaPayload({ buffer, contentType, fileName, hasVideoHint }) {
+  if (!Buffer.isBuffer(buffer) || buffer.length === 0) {
+    const err = new Error('업로드할 오디오/영상 파일 데이터가 비어 있습니다.');
+    err.status = 400;
+    err.code = 'EMPTY_MEDIA';
+    throw err;
+  }
+
+  let cleanMime = String(contentType || '').split(';')[0].trim().toLowerCase();
+  const extFromName = String(fileName || '')
+    .trim()
+    .toLowerCase()
+    .match(/\.([a-z0-9]{2,5})$/)?.[1];
+
+  if (!ALLOWED_MEDIA_MIMES.has(cleanMime) && extFromName && EXT_TO_FALLBACK_MIME.has(extFromName)) {
+    cleanMime = EXT_TO_FALLBACK_MIME.get(extFromName);
+  }
+
+  const meta = ALLOWED_MEDIA_MIMES.get(cleanMime);
+  if (!meta) {
+    const err = new Error(
+      '지원되는 오디오/영상 형식(MP3, WAV, OGG, M4A, FLAC, MP4, WebM) 또는 썸네일 이미지(JPG, PNG, WEBP)만 업로드할 수 있습니다.'
+    );
+    err.status = 400;
+    err.code = 'INVALID_MEDIA_TYPE';
+    throw err;
+  }
+
+  const limit = meta.isImage ? MAX_CHART_IMAGE_BYTES : MAX_CHART_MEDIA_BYTES;
+  if (buffer.length > limit) {
+    const err = new Error(
+      meta.isImage
+        ? '썸네일 이미지는 4MB 이하만 업로드할 수 있습니다.'
+        : '오디오/영상 파일은 45MB 이하만 클라우드에 게시할 수 있습니다.'
+    );
+    err.status = 413;
+    err.code = 'MEDIA_TOO_LARGE';
+    throw err;
+  }
+
+  const hasVideo = meta.isImage
+    ? false
+    : hasVideoHint === '1' || hasVideoHint === true
+      ? true
+      : hasVideoHint === '0' || hasVideoHint === false
+        ? false
+        : meta.hasVideo;
+
+  return {
+    buffer,
+    mimeType: cleanMime === 'audio/mp3' ? 'audio/mpeg' : cleanMime === 'image/jpg' ? 'image/jpeg' : cleanMime,
+    ext: meta.ext,
+    hasVideo,
+    isImage: meta.isImage,
+  };
+}
+
+/**
+ * Authenticated raw binary upload of audio / MP4 video / poster image to Supabase Storage
+ * (`chart-media` public bucket) so published charts play music & video background on every device.
+ */
+export async function uploadChartMediaAuthorized(req, fetchImpl = fetch) {
+  const cfg = getSupabaseServerConfig();
+  if (!cfg.configured) {
+    const err = new Error('서버 Supabase 환경변수가 설정되지 않아 음원/영상 파일을 저장할 수 없습니다.');
+    err.status = 503;
+    err.code = 'SUPABASE_SERVER_UNCONFIGURED';
+    throw err;
+  }
+
+  const authUser = await verifySupabaseUserFromRequest(req, fetchImpl);
+
+  // Reject banned users from uploading files
+  const profileRows = await serviceRest(
+    `profiles?id=eq.${encodeURIComponent(authUser.userId)}&select=id,is_banned,banned_until&limit=1`,
+    {},
+    fetchImpl
+  ).catch(() => []);
+  const profile = Array.isArray(profileRows) ? profileRows[0] : null;
+  if (profile?.is_banned) {
+    const until = profile.banned_until ? new Date(profile.banned_until).getTime() : null;
+    if (!until || until > Date.now()) {
+      const err = new Error('계정이 정지 상태여서 미디어를 업로드할 수 없습니다.');
+      err.status = 403;
+      err.code = 'USER_BANNED';
+      throw err;
+    }
+  }
+
+  let rawFileName = '';
+  try {
+    rawFileName = decodeURIComponent(String(req.headers['x-file-name'] || ''));
+  } catch {
+    rawFileName = String(req.headers['x-file-name'] || '');
+  }
+  const hasVideoHint = req.headers['x-has-video'];
+
+  const validated = validateChartMediaPayload({
+    buffer: req.body,
+    contentType: req.headers['content-type'],
+    fileName: rawFileName,
+    hasVideoHint: typeof hasVideoHint === 'string' ? hasVideoHint : undefined,
+  });
+
+  // Ensure public chart-media bucket exists (safe no-op if already present)
+  await fetchImpl(`${cfg.url}/storage/v1/bucket`, {
+    method: 'POST',
+    headers: {
+      apikey: cfg.serviceKey,
+      Authorization: `Bearer ${cfg.serviceKey}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      id: CHART_MEDIA_BUCKET,
+      name: CHART_MEDIA_BUCKET,
+      public: true,
+      file_size_limit: 52428800,
+    }),
+  }).catch(() => {});
+
+  const prefix = validated.isImage ? 'poster' : validated.hasVideo ? 'video' : 'audio';
+  const rand = crypto.randomBytes(4).toString('hex');
+  const objectPath = `${authUser.userId}/${prefix}_${Date.now()}_${rand}.${validated.ext}`;
+
+  const upRes = await fetchImpl(
+    `${cfg.url}/storage/v1/object/${CHART_MEDIA_BUCKET}/${objectPath}`,
+    {
+      method: 'POST',
+      headers: {
+        apikey: cfg.serviceKey,
+        Authorization: `Bearer ${cfg.serviceKey}`,
+        'Content-Type': validated.mimeType,
+        'cache-control': '31536000',
+        'x-upsert': 'true',
+      },
+      body: validated.buffer,
+    }
+  );
+
+  if (!upRes.ok) {
+    const errText = await upRes.text().catch(() => '');
+    const err = new Error(
+      `오디오/영상 클라우드 업로드 실패 (HTTP ${upRes.status}): ${errText.slice(0, 160)}`
+    );
+    err.status = upRes.status === 413 ? 413 : 502;
+    err.code = 'STORAGE_UPLOAD_FAILED';
+    throw err;
+  }
+
+  const publicUrl = `${cfg.url}/storage/v1/object/public/${CHART_MEDIA_BUCKET}/${objectPath}`;
+  const mediaUrl = validated.isImage
+    ? publicUrl
+    : `${publicUrl}#${validated.hasVideo ? 'bv_video=1' : 'bv_audio=1'}`;
+
+  return {
+    mediaUrl,
+    publicUrl,
+    hasVideo: validated.hasVideo,
+    isImage: validated.isImage,
+    mimeType: validated.mimeType,
+    sizeBytes: validated.buffer.length,
+    ext: validated.ext,
+  };
+}
 
 function getSupabaseServerConfig() {
   const url = resolveSupabaseServerUrl();
@@ -72,7 +285,7 @@ export async function updateChartAuthorized(req, chartId, rawPayload = {}, fetch
 
   const [chartRows, profileRows] = await Promise.all([
     serviceRest(
-      `charts?id=eq.${encodeURIComponent(cleanId)}&select=id,creator_id,version,key_count,bpm,start_time_sec,end_time_sec,note_count&limit=1`,
+      `charts?id=eq.${encodeURIComponent(cleanId)}&select=id,song_id,creator_id,version,key_count,bpm,start_time_sec,end_time_sec,note_count&limit=1`,
       {},
       fetchImpl
     ),
@@ -227,6 +440,28 @@ export async function updateChartAuthorized(req, chartId, rawPayload = {}, fetch
     },
     fetchImpl
   );
+
+  // Sync updated audio/MP4 media URL or cover onto parent song when provided so sibling sheets stay in sync
+  if (existing.song_id && (updateBody.youtube_url !== undefined || updateBody.thumbnail_url !== undefined)) {
+    const songPatch = {};
+    if (typeof updateBody.youtube_url === 'string' && updateBody.youtube_url.includes('/chart-media/')) {
+      songPatch.youtube_url = updateBody.youtube_url;
+    }
+    if (typeof updateBody.thumbnail_url === 'string' && updateBody.thumbnail_url.includes('/chart-media/')) {
+      songPatch.cover_url = updateBody.thumbnail_url;
+    }
+    if (Object.keys(songPatch).length > 0) {
+      await serviceRest(
+        `songs?id=eq.${encodeURIComponent(String(existing.song_id))}`,
+        {
+          method: 'PATCH',
+          headers: { Prefer: 'return=minimal' },
+          body: JSON.stringify(songPatch),
+        },
+        fetchImpl
+      ).catch(() => {});
+    }
+  }
 
   // 2. Replace chart_notes and record version snapshot if notes were edited
   if (hasNotesUpdate && sanitizedNotes) {

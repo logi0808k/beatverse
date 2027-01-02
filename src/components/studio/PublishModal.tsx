@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
-import { CheckCircle2, Globe, Layers, Lock, ShieldAlert, Upload } from 'lucide-react';
+import { CheckCircle2, FileAudio, Film, Globe, Layers, Lock, ShieldAlert, Upload } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { validateAndRepairChart } from '../../lib/chartValidator';
+import type { LocalMediaAsset } from '../../lib/localMedia';
 import { resolveSongMainTitle } from '../../lib/songTitle';
 import { resolveThumbnailUrl } from '../../lib/youtube';
 import type { Chart, Visibility } from '../../types/game';
@@ -15,12 +16,14 @@ export function PublishModal({
   open,
   onClose,
   chart,
+  localMedia,
   hasTestPlayed,
   onPublish,
 }: {
   open: boolean;
   onClose: () => void;
   chart: Chart;
+  localMedia?: LocalMediaAsset | null;
   hasTestPlayed: boolean;
   onPublish: (updatedMeta: {
     songTitle?: string;
@@ -65,14 +68,27 @@ export function PublishModal({
     const resolved =
       resolveThumbnailUrl(chart.thumbnailUrl, chart.youtubeId || chart.youtubeUrl) ||
       chart.thumbnailUrl;
-    setThumbnailUrl(resolved?.startsWith('data:image/svg+xml') ? '' : resolved);
+    setThumbnailUrl(
+      resolved?.startsWith('data:image/svg+xml') || resolved?.startsWith('data:image/jpeg')
+        ? ''
+        : resolved
+    );
     setVersionSummary(UUID_RE.test(chart.id) ? '패턴 및 싱크 개선' : '최초 게시');
     setError(null);
   }, [open, chart]);
 
   const resolvedPreviewUrl =
     resolveThumbnailUrl(thumbnailUrl, chart.youtubeId || chart.youtubeUrl) ||
+    localMedia?.posterDataUrl ||
     resolveThumbnailUrl(chart.thumbnailUrl || chart.song?.coverUrl, chart.youtubeId || chart.youtubeUrl);
+
+  const hasCloudOrLocalMedia = Boolean(
+    localMedia?.objectUrl || chart.mediaUrl || chart.song?.mediaUrl
+  );
+  const willUploadLocalMedia = Boolean(localMedia?.objectUrl && !localMedia.isRemote);
+  const hasAnyAudioSource = Boolean(
+    hasCloudOrLocalMedia || chart.youtubeId || chart.song?.youtubeId
+  );
 
   const check = validateAndRepairChart(
     chart.notes,
@@ -233,6 +249,40 @@ export function PublishModal({
             </div>
           )}
 
+          {/* Audio / Video Source Status Banner */}
+          {willUploadLocalMedia && localMedia ? (
+            <div className="flex items-start gap-2.5 rounded-xl border border-[#38BDF8]/35 bg-[#38BDF8]/10 px-3 py-2.5 text-[#BAE6FD]">
+              {localMedia.hasVideo ? (
+                <Film className="mt-0.5 h-4 w-4 shrink-0 text-[#38BDF8]" />
+              ) : (
+                <FileAudio className="mt-0.5 h-4 w-4 shrink-0 text-[#38BDF8]" />
+              )}
+              <div className="min-w-0 space-y-0.5">
+                <div className="truncate font-semibold text-white">
+                  {localMedia.hasVideo ? '로컬 MP4 영상 · 음원 첨부됨' : '로컬 오디오 파일 첨부됨'} ·{' '}
+                  {localMedia.fileName}
+                </div>
+                <p className="text-[11px] text-[#BAE6FD]/90">
+                  게시 시 클라우드 스토리지에 함께 업로드되어 게시 후 플레이 및 다른 기기에서도 노래와
+                  {localMedia.hasVideo ? ' 배경 영상이' : ' 배경 화면이'} 정상 재생됩니다.
+                  {localMedia.file && localMedia.file.size > 0
+                    ? ` (${(localMedia.file.size / 1024 / 1024).toFixed(1)} MB)`
+                    : ''}
+                </p>
+              </div>
+            </div>
+          ) : !hasAnyAudioSource ? (
+            <div className="flex items-start gap-2.5 rounded-xl border border-[#FFBE3B]/40 bg-[#FFBE3B]/10 px-3 py-2.5 text-[#FDE68A]">
+              <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-[#FFBE3B]" />
+              <div className="space-y-0.5">
+                <div className="font-semibold text-[#FDE68A]">연결된 음악/영상 소스가 없습니다</div>
+                <p className="text-[11px] text-[#FDE68A]/85">
+                  에디터 좌측에서 YouTube 링크 또는 오디오/MP4 파일을 연결한 뒤 게시하면 노래와 배경이 함께 재생됩니다.
+                </p>
+              </div>
+            </div>
+          ) : null}
+
           {/* Checklist */}
           <div className="grid gap-2 rounded-xl bg-black/30 p-3 sm:grid-cols-2">
             <div className="flex items-center gap-2">
@@ -375,11 +425,13 @@ export function PublishModal({
               취소
             </Button>
             <Button loading={submitting} icon={<Upload className="h-4 w-4" />} onClick={handleConfirm}>
-              {isExistingPublished && publishMode === 'update_version'
-                ? `v${chart.version + 1} 업데이트 게시`
-                : isAddingDifficultyToSong || (isExistingPublished && publishMode === 'new_difficulty')
-                  ? '새 난이도 게시'
-                  : '게시하기'}
+              {submitting && willUploadLocalMedia
+                ? '음원/영상 업로드 및 게시 중...'
+                : isExistingPublished && publishMode === 'update_version'
+                  ? `v${chart.version + 1} 업데이트 게시`
+                  : isAddingDifficultyToSong || (isExistingPublished && publishMode === 'new_difficulty')
+                    ? '새 난이도 게시'
+                    : '게시하기'}
             </Button>
           </div>
         </div>

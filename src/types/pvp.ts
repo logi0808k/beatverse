@@ -16,6 +16,8 @@ export interface PvpChartSummary {
   thumbnailUrl?: string;
   youtubeId?: string;
   youtubeUrl?: string;
+  mediaUrl?: string;
+  mediaHasVideo?: boolean;
   startTimeSec?: number;
   endTimeSec?: number;
   notesSnapshot?: ChartNote[];

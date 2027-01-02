@@ -26,7 +26,12 @@ import {
   validateAvatarPayload,
   validateProfilePatch,
 } from '../server/profileService.js';
-import { deleteChartAuthorized, updateChartAuthorized } from '../server/chartService.js';
+import {
+  deleteChartAuthorized,
+  updateChartAuthorized,
+  uploadChartMediaAuthorized,
+  validateChartMediaPayload,
+} from '../server/chartService.js';
 import {
   isBanActive,
   resolveCommentReportAction,
@@ -1508,5 +1513,105 @@ describe('server shared modules', () => {
       if (count > maxIn1s) maxIn1s = count;
     }
     expect(maxIn1s).toBeLessThanOrEqual(8);
+  });
+
+  it('validates and uploads authenticated audio/MP4/poster chart media to Supabase Storage', async () => {
+    // Reject unsafe or empty payloads
+    expect(() =>
+      validateChartMediaPayload({
+        buffer: Buffer.from('<script>alert(1)</script>'),
+        contentType: 'text/html',
+        fileName: 'evil.html',
+      })
+    ).toThrow(/지원되는 오디오\/영상 형식/);
+
+    expect(() =>
+      validateChartMediaPayload({
+        buffer: Buffer.alloc(0),
+        contentType: 'audio/mpeg',
+        fileName: 'empty.mp3',
+      })
+    ).toThrow(/비어 있습니다/);
+
+    // Extension fallback when browser sends application/octet-stream for .flac or .mp4
+    const flacMeta = validateChartMediaPayload({
+      buffer: Buffer.from([1, 2, 3, 4]),
+      contentType: 'application/octet-stream',
+      fileName: 'lossless.flac',
+    });
+    expect(flacMeta.ext).toBe('flac');
+    expect(flacMeta.hasVideo).toBe(false);
+
+    const prevUrl = process.env.SUPABASE_URL;
+    const prevKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+    process.env.SUPABASE_URL = 'https://demo.supabase.co';
+    process.env.SUPABASE_SERVICE_ROLE_KEY = 'service-role-test-key';
+
+    const storageCalls: Array<{ url: string; method: string; contentType: string | null }> = [];
+    const mockFetch = async (url: string, init?: RequestInit) => {
+      const u = String(url);
+      const method = String(init?.method || 'GET');
+      const headers = (init?.headers || {}) as Record<string, string>;
+      if (u.endsWith('/auth/v1/user')) {
+        return new Response(JSON.stringify({ id: '11111111-1111-4111-8111-111111111111', email: 'a@b.c' }), {
+          status: 200,
+        });
+      }
+      if (u.includes('/rest/v1/profiles')) {
+        return new Response(JSON.stringify([{ id: '11111111-1111-4111-8111-111111111111', is_banned: false }]), {
+          status: 200,
+        });
+      }
+      if (u.includes('/storage/v1/')) {
+        storageCalls.push({ url: u, method, contentType: headers['Content-Type'] || null });
+        return new Response(JSON.stringify({ Key: 'ok' }), { status: 200 });
+      }
+      return new Response('{}', { status: 200 });
+    };
+
+    try {
+      const mp4Res = await uploadChartMediaAuthorized(
+        {
+          headers: {
+            authorization: 'Bearer valid-token',
+            'content-type': 'video/mp4',
+            'x-file-name': encodeURIComponent('music_video.mp4'),
+            'x-has-video': '1',
+          },
+          body: Buffer.from([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70]),
+        },
+        mockFetch as unknown as typeof fetch
+      );
+
+      expect(mp4Res.hasVideo).toBe(true);
+      expect(mp4Res.isImage).toBe(false);
+      expect(mp4Res.publicUrl).toMatch(
+        /^https:\/\/demo\.supabase\.co\/storage\/v1\/object\/public\/chart-media\/11111111-1111-4111-8111-111111111111\/video_.*\.mp4$/
+      );
+      expect(mp4Res.mediaUrl).toBe(`${mp4Res.publicUrl}#bv_video=1`);
+
+      const mp3Res = await uploadChartMediaAuthorized(
+        {
+          headers: {
+            authorization: 'Bearer valid-token',
+            'content-type': 'audio/mpeg',
+            'x-file-name': encodeURIComponent('track.mp3'),
+            'x-has-video': '0',
+          },
+          body: Buffer.from([0x49, 0x44, 0x33, 0x03]),
+        },
+        mockFetch as unknown as typeof fetch
+      );
+
+      expect(mp3Res.hasVideo).toBe(false);
+      expect(mp3Res.mediaUrl).toBe(`${mp3Res.publicUrl}#bv_audio=1`);
+      expect(storageCalls.some((c) => c.url.includes('/storage/v1/bucket'))).toBe(true);
+      expect(storageCalls.some((c) => c.url.includes('/storage/v1/object/chart-media/'))).toBe(true);
+    } finally {
+      if (prevUrl === undefined) delete process.env.SUPABASE_URL;
+      else process.env.SUPABASE_URL = prevUrl;
+      if (prevKey === undefined) delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+      else process.env.SUPABASE_SERVICE_ROLE_KEY = prevKey;
+    }
   });
 });

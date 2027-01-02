@@ -56,10 +56,14 @@ import { useDeviceMode } from '../lib/device';
 import { validateAndRepairChart } from '../lib/chartValidator';
 import { deleteDraftChart, loadDraftCharts, saveDraftChart } from '../lib/localStore';
 import {
+  captureVideoPoster,
   LOCAL_MEDIA_ACCEPT,
   probeLocalMediaElement,
+  resolveChartMediaAsset,
   type LocalMediaAsset,
 } from '../lib/localMedia';
+import { loadCachedMedia, saveCachedMedia } from '../lib/mediaCache';
+import { uploadChartMediaApi } from '../services/apiClient';
 import { SPRING_SNAPPY } from '../lib/motion';
 import {
   buildPlaytestChartFromPosition,
@@ -155,7 +159,7 @@ export function StudioPage({
   onCatalogChanged?: () => void;
   onPublished: (chart: Chart) => void;
 }) {
-  const { user, profile } = useAuth();
+  const { user, session, profile } = useAuth();
   const { settings } = useSettings();
   const { pushToast } = useToast();
   const { isMobileUi } = useDeviceMode();
@@ -225,6 +229,7 @@ export function StudioPage({
   const ytPlayerRef = useRef<YouTubePlayerHandle | null>(null);
   const localMediaElRef = useRef<HTMLVideoElement | null>(null);
   const ownedObjectUrlRef = useRef<string | null>(null);
+  const mediaLoadSeqRef = useRef(0);
   const customBufferRef = useRef<AudioBuffer | null>(null);
   customBufferRef.current = customBuffer;
   const customMediaRef = useRef<LocalMediaAsset | null>(null);
@@ -269,12 +274,14 @@ export function StudioPage({
       audioBuf: AudioBuffer | null = null,
       localMedia: LocalMediaAsset | null = null
     ) => {
-      revokeOwnedObjectUrl(localMedia?.objectUrl);
+      const loadSeq = ++mediaLoadSeqRef.current;
+      const resolvedMedia = localMedia ?? resolveChartMediaAsset(nextChart);
+      revokeOwnedObjectUrl(resolvedMedia?.isRemote ? null : resolvedMedia?.objectUrl);
       setChart(structuredClone(nextChart));
       setCustomBuffer(audioBuf);
       customBufferRef.current = audioBuf;
-      setCustomMedia(localMedia);
-      customMediaRef.current = localMedia;
+      setCustomMedia(resolvedMedia);
+      customMediaRef.current = resolvedMedia;
       setTagsInput((nextChart.tags ?? []).join(', '));
       setUndoStack([]);
       setRedoStack([]);
@@ -284,6 +291,21 @@ export function StudioPage({
       setRecordMode(false);
       setHasTestPlayed(false);
       setTab('editor');
+
+      // If no explicit or cloud media is present yet, restore any locally cached draft media from IndexedDB
+      if (!resolvedMedia) {
+        void loadCachedMedia([nextChart.id, nextChart.songId]).then((cached) => {
+          if (!cached) return;
+          if (mediaLoadSeqRef.current !== loadSeq) {
+            if (!cached.isRemote) URL.revokeObjectURL(cached.objectUrl);
+            return;
+          }
+          revokeOwnedObjectUrl(cached.objectUrl);
+          ownedObjectUrlRef.current = cached.objectUrl;
+          setCustomMedia(cached);
+          customMediaRef.current = cached;
+        });
+      }
     },
     [revokeOwnedObjectUrl]
   );
@@ -1097,6 +1119,14 @@ export function StudioPage({
     setCustomMedia(null);
     customMediaRef.current = null;
     revokeOwnedObjectUrl();
+    setChart((prev) => ({
+      ...prev,
+      mediaUrl: undefined,
+      mediaHasVideo: undefined,
+      song: prev.song
+        ? { ...prev.song, mediaUrl: undefined, mediaHasVideo: undefined }
+        : prev.song,
+    }));
     pushToast('info', '로컬 오디오/영상 연결을 해제했습니다');
   }, [pushToast, revokeOwnedObjectUrl, stopPreview]);
 
@@ -1116,12 +1146,18 @@ export function StudioPage({
     try {
       // 1. Immediately probe native <video> metadata (works for ALL MP3/WAV/OGG/M4A/FLAC/MP4/WebM)
       const probed = await probeLocalMediaElement(objectUrl, file.name, file.type);
+      const poster = probed.hasVideo ? await captureVideoPoster(objectUrl) : null;
+      if (ownedObjectUrlRef.current !== objectUrl) return;
       const initialMedia: LocalMediaAsset = {
         objectUrl,
+        file,
+        posterBlob: poster?.blob ?? null,
+        posterDataUrl: poster?.dataUrl ?? null,
         fileName: file.name,
         mimeType: file.type,
         hasVideo: probed.hasVideo,
         durationSec: probed.durationSec,
+        isRemote: false,
       };
       setCustomMedia(initialMedia);
       customMediaRef.current = initialMedia;
@@ -1144,9 +1180,15 @@ export function StudioPage({
           probed.durationSec >= 5 && prev.startTimeSec >= probed.durationSec - 2
             ? 0
             : prev.startTimeSec;
+        const shouldUsePosterThumb =
+          Boolean(poster?.dataUrl) &&
+          (!prev.thumbnailUrl || prev.thumbnailUrl.startsWith('data:image/svg+xml'));
         return {
           ...prev,
           title: isPlaceholderSongTitle(prev.title) ? fileBaseName : prev.title,
+          thumbnailUrl: shouldUsePosterThumb ? poster!.dataUrl : prev.thumbnailUrl,
+          mediaUrl: undefined,
+          mediaHasVideo: probed.hasVideo,
           startTimeSec: nextStart,
           endTimeSec: Math.max(nextStart + 5, resolvedDur),
           song: {
@@ -1154,7 +1196,7 @@ export function StudioPage({
               id: prev.songId,
               title: nextSongTitle,
               artist: profile.username || 'Unknown Artist',
-              coverUrl: prev.thumbnailUrl,
+              coverUrl: shouldUsePosterThumb ? poster!.dataUrl : prev.thumbnailUrl,
               youtubeUrl: prev.youtubeUrl,
               youtubeId: prev.youtubeId,
               durationSec: Math.max(10, resolvedDur),
@@ -1163,6 +1205,9 @@ export function StudioPage({
               createdAt: prev.createdAt,
             }),
             title: nextSongTitle,
+            coverUrl: shouldUsePosterThumb ? poster!.dataUrl : (prev.song?.coverUrl || prev.thumbnailUrl),
+            mediaUrl: undefined,
+            mediaHasVideo: probed.hasVideo,
             durationSec: Math.max(10, resolvedDur),
           },
         };
@@ -1308,6 +1353,15 @@ export function StudioPage({
     const nextList = saveDraftChart(updated);
     setDrafts(nextList);
     setChart(updated);
+    const activeMedia = customMediaRef.current;
+    if (activeMedia && !activeMedia.isRemote && activeMedia.file) {
+      void saveCachedMedia([updated.id, updated.songId], activeMedia.file, {
+        fileName: activeMedia.fileName,
+        mimeType: activeMedia.mimeType,
+        hasVideo: activeMedia.hasVideo,
+        durationSec: activeMedia.durationSec,
+      });
+    }
     pushToast(
       'success',
       isLinkedNewDifficultyDraft(updated) ? '임시 저장 완료 (기존 곡 새 난이도)' : '임시 저장 완료',
@@ -1380,10 +1434,66 @@ export function StudioPage({
     publishAsNewDifficulty?: boolean;
   }) => {
     if (!user) throw new Error('로그인이 필요합니다.');
+
     const resolvedSongTitle =
       meta.songTitle?.trim() ||
       resolveSongMainTitle(chart) ||
       meta.title;
+
+    let resolvedMediaUrl = chart.mediaUrl || chart.song?.mediaUrl;
+    let resolvedMediaHasVideo = Boolean(chart.mediaHasVideo ?? chart.song?.mediaHasVideo);
+    let resolvedThumbnailUrl = meta.thumbnailUrl;
+    let uploadedLocalBlob: Blob | null = null;
+
+    // Upload attached local audio / MP4 file to Supabase Storage so published maps play music & video everywhere!
+    const attachedMedia = customMediaRef.current;
+    if (attachedMedia && !attachedMedia.isRemote && attachedMedia.objectUrl) {
+      const token = session?.access_token;
+      if (!token) {
+        throw new Error('로그인 세션이 만료되었습니다. 다시 로그인한 뒤 게시해 주세요.');
+      }
+      const mediaBlob: Blob = attachedMedia.file
+        ? attachedMedia.file
+        : await fetch(attachedMedia.objectUrl).then((r) => {
+            if (!r.ok) throw new Error('로컬 오디오/영상 파일을 읽을 수 없습니다.');
+            return r.blob();
+          });
+      uploadedLocalBlob = mediaBlob;
+
+      const uploaded = await uploadChartMediaApi(mediaBlob, {
+        fileName: attachedMedia.fileName || 'track.mp3',
+        mimeType: attachedMedia.mimeType || mediaBlob.type,
+        hasVideo: attachedMedia.hasVideo,
+        accessToken: token,
+      });
+      resolvedMediaUrl = uploaded.publicUrl;
+      resolvedMediaHasVideo = uploaded.hasVideo;
+
+      // Auto-upload captured MP4 video poster frame when user didn't supply an external thumbnail URL
+      const needsUploadedPoster =
+        attachedMedia.hasVideo &&
+        (!resolvedThumbnailUrl || resolvedThumbnailUrl.startsWith('data:image/'));
+      if (needsUploadedPoster) {
+        const posterBlob =
+          attachedMedia.posterBlob ??
+          (await captureVideoPoster(attachedMedia.objectUrl))?.blob ??
+          null;
+        if (posterBlob && posterBlob.size > 0) {
+          try {
+            const posterUp = await uploadChartMediaApi(posterBlob, {
+              fileName: 'poster.jpg',
+              mimeType: 'image/jpeg',
+              hasVideo: false,
+              accessToken: token,
+            });
+            resolvedThumbnailUrl = posterUp.publicUrl;
+          } catch {
+            // Non-fatal: keep chart publish proceeding even if optional poster upload fails
+          }
+        }
+      }
+    }
+
     const prepared: Chart = {
       ...chart,
       id: meta.publishAsNewDifficulty ? uid('draft') : chart.id,
@@ -1392,21 +1502,28 @@ export function StudioPage({
       description: meta.description,
       visibility: meta.visibility,
       levelRating: meta.levelRating,
-      thumbnailUrl: meta.thumbnailUrl,
+      thumbnailUrl: resolvedThumbnailUrl,
+      mediaUrl: resolvedMediaUrl,
+      mediaHasVideo: resolvedMediaUrl ? resolvedMediaHasVideo : undefined,
       song: {
         ...(chart.song ?? {
           id: chart.songId,
           title: resolvedSongTitle,
           artist: profile.username || 'Unknown Artist',
-          coverUrl: meta.thumbnailUrl,
+          coverUrl: resolvedThumbnailUrl,
           youtubeUrl: chart.youtubeUrl,
           youtubeId: chart.youtubeId,
+          mediaUrl: resolvedMediaUrl,
+          mediaHasVideo: resolvedMediaUrl ? resolvedMediaHasVideo : undefined,
           durationSec: Math.max(5, chart.endTimeSec - chart.startTimeSec),
           bpm: chart.bpm,
           tags: chart.tags,
           createdAt: chart.createdAt,
         }),
         title: resolvedSongTitle,
+        coverUrl: resolvedThumbnailUrl || chart.song?.coverUrl || '',
+        mediaUrl: resolvedMediaUrl || chart.song?.mediaUrl,
+        mediaHasVideo: resolvedMediaUrl ? resolvedMediaHasVideo : chart.song?.mediaHasVideo,
       },
       tags: tagsInput
         .split(',')
@@ -1416,12 +1533,37 @@ export function StudioPage({
     };
     const prevDraftId = chart.id;
     const published = await publishChartToSupabase(prepared, user.id, meta.versionSummary);
-    setChart(published);
+    const enrichedPublished: Chart =
+      resolvedMediaUrl && !published.mediaUrl
+        ? {
+            ...published,
+            mediaUrl: resolvedMediaUrl,
+            mediaHasVideo: resolvedMediaHasVideo,
+            song: published.song
+              ? {
+                  ...published.song,
+                  mediaUrl: resolvedMediaUrl,
+                  mediaHasVideo: resolvedMediaHasVideo,
+                }
+              : published.song,
+          }
+        : published;
+
+    if (uploadedLocalBlob && attachedMedia) {
+      void saveCachedMedia([enrichedPublished.id, enrichedPublished.songId], uploadedLocalBlob, {
+        fileName: attachedMedia.fileName,
+        mimeType: attachedMedia.mimeType,
+        hasVideo: resolvedMediaHasVideo,
+        durationSec: attachedMedia.durationSec,
+      });
+    }
+
+    setChart(enrichedPublished);
     // Clean up temporary draft once published to community so no stale duplicate remains
     if (!UUID_RE.test(prevDraftId)) {
       setDrafts(deleteDraftChart(prevDraftId));
     }
-    if (aiTargetSongContext?.songId === published.songId) {
+    if (aiTargetSongContext?.songId === enrichedPublished.songId) {
       clearAiTargetSongContext();
     }
     setManageRefreshSignal((n) => n + 1);
@@ -1430,11 +1572,11 @@ export function StudioPage({
       meta.publishAsNewDifficulty
         ? '새 난이도 시트를 게시했습니다'
         : isEditingPublished
-          ? `v${published.version} 업데이트가 게시되었습니다`
+          ? `v${enrichedPublished.version} 업데이트가 게시되었습니다`
           : '커뮤니티에 게시되었습니다',
-      published.title
+      enrichedPublished.title
     );
-    onPublished(published);
+    onPublished(enrichedPublished);
   };
 
   const validationIssues = useMemo(
@@ -1805,6 +1947,18 @@ export function StudioPage({
             const draftChart = buildChartFromAiPayload(payload);
             const nextList = saveDraftChart(draftChart);
             setDrafts(nextList);
+            if (payload.localMedia && !payload.localMedia.isRemote && payload.localMedia.file) {
+              void saveCachedMedia(
+                [draftChart.id, draftChart.songId],
+                payload.localMedia.file,
+                {
+                  fileName: payload.localMedia.fileName,
+                  mimeType: payload.localMedia.mimeType,
+                  hasVideo: payload.localMedia.hasVideo,
+                  durationSec: payload.localMedia.durationSec,
+                }
+              );
+            }
             pushToast(
               'success',
               isLinkedNewDifficultyDraft(draftChart)
@@ -3008,6 +3162,7 @@ export function StudioPage({
         open={publishOpen}
         onClose={() => setPublishOpen(false)}
         chart={chart}
+        localMedia={customMedia}
         hasTestPlayed={hasTestPlayed}
         onPublish={handlePublish}
       />

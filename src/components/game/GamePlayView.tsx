@@ -58,7 +58,7 @@ import {
 } from '../../engine/scoring';
 import type { HudSnapshot } from '../../engine/types';
 import { formatNumber, formatTime } from '../../lib/utils';
-import type { LocalMediaAsset } from '../../lib/localMedia';
+import { resolveChartMediaAsset, type LocalMediaAsset } from '../../lib/localMedia';
 import { extractYouTubeId } from '../../lib/youtube';
 import { isOfficialChart, type Chart, type GaugeMode, type LaneEffector } from '../../types/game';
 import type {
@@ -188,30 +188,41 @@ export function GamePlayView({
   const pausedRef = useRef(false);
   const bufferingRef = useRef(false);
 
+  const resolvedMedia = useMemo(
+    () => localMedia ?? resolveChartMediaAsset(chart),
+    [chart, localMedia]
+  );
+
   const resolvedYoutubeId =
     chart.youtubeId ||
     chart.song?.youtubeId ||
     (chart.youtubeUrl ? extractYouTubeId(chart.youtubeUrl) : null) ||
     (chart.song?.youtubeUrl ? extractYouTubeId(chart.song.youtubeUrl) : null) ||
     undefined;
-  const hasLocalMedia = Boolean(localMedia?.objectUrl);
-  const hasLocalVideo = Boolean(localMedia?.objectUrl && localMedia.hasVideo);
+  const hasLocalMedia = Boolean(resolvedMedia?.objectUrl);
+  const hasLocalVideo = Boolean(resolvedMedia?.objectUrl && resolvedMedia.hasVideo);
   const hasBuffer = Boolean(customAudioBuffer);
   const useLocalMediaAudio = hasLocalMedia && !hasBuffer;
   const muteLocalVideoForVisualOnly = hasLocalVideo && hasBuffer;
-  const hasYouTube = Boolean(resolvedYoutubeId) && !hasLocalVideo && !useLocalMediaAudio;
+  const hasYouTube = Boolean(resolvedYoutubeId) && !hasLocalVideo;
   const hasSynth = Boolean(chart.song?.synthSpec && !hasBuffer && !hasLocalMedia && !hasYouTube);
-  const muteYouTubeForVisualOnly = hasBuffer && hasYouTube;
+  const muteYouTubeForVisualOnly = (hasBuffer || useLocalMediaAudio) && hasYouTube;
   const activeSourceLabel = hasBuffer
     ? hasLocalVideo
-      ? 'Web Audio + 로컬 MP4 영상 배경'
+      ? 'Web Audio + MP4 영상 배경'
       : hasYouTube
         ? 'Web Audio + YouTube MV(음소거 배경)'
         : 'Web Audio (AudioBuffer)'
     : useLocalMediaAudio
       ? hasLocalVideo
-        ? '로컬 MP4 영상 · 네이티브 오디오'
-        : '로컬 오디오 (네이티브 재생)'
+        ? resolvedMedia?.isRemote
+          ? '클라우드 MP4 영상 · 음원'
+          : '로컬 MP4 영상 · 네이티브 오디오'
+        : hasYouTube
+          ? '업로드 오디오 + YouTube MV(음소거 배경)'
+          : resolvedMedia?.isRemote
+            ? '클라우드 오디오 (스트리밍)'
+            : '로컬 오디오 (네이티브 재생)'
       : hasSynth
         ? 'Web Audio (Synth)'
         : hasYouTube
@@ -813,6 +824,12 @@ export function GamePlayView({
                   setAudioBlockedRescue(true);
                 }
               });
+            if (muteYouTubeForVisualOnly && ytRef.current?.isReady()) {
+              ytRef.current.setMuted(true);
+              ytRef.current.setPlaybackRate(rate);
+              ytRef.current.seekTo(chart.startTimeSec);
+              ytRef.current.play();
+            }
           } else if (hasSynth && chart.song?.synthSpec) {
             audio.startSynth(chart.song.synthSpec, chart.startTimeSec, rate);
           } else if (hasYouTube && ytRef.current?.isReady()) {
@@ -1470,25 +1487,7 @@ export function GamePlayView({
       }`}
     >
       {/* Layer 0: Background Video / Cover Backdrop */}
-      {hasLocalMedia && localMedia ? (
-        <LocalVideoBackground
-          ref={localVideoRef}
-          src={localMedia.objectUrl}
-          hasVideo={hasLocalVideo}
-          startSec={chart.startTimeSec}
-          volume={muteLocalVideoForVisualOnly ? 0 : settings.musicVolume * 100}
-          muted={muteLocalVideoForVisualOnly || settings.musicVolume === 0}
-          visible={settings.showVideo}
-          dim={settings.videoDim}
-          scale={settings.videoScale}
-          offsetY={settings.videoOffsetY}
-          onEnded={() => {
-            if (useLocalMediaAudio && sessionActiveRef.current) {
-              engineRef.current?.finishNow();
-            }
-          }}
-        />
-      ) : hasYouTube && resolvedYoutubeId ? (
+      {hasYouTube && resolvedYoutubeId ? (
         <YouTubeBackground
           ref={ytRef}
           videoId={resolvedYoutubeId}
@@ -1505,6 +1504,61 @@ export function GamePlayView({
           onError={(msg) => {
             setYtError(msg);
             setYtReady(true);
+            if (bufferingRef.current) {
+              bufferingRef.current = false;
+              setYtBuffering(false);
+              monoClockRef.current.anchorPerfMs = performance.now();
+              monoClockRef.current.running = true;
+              engineRef.current?.setPaused(false);
+            }
+          }}
+        />
+      ) : null}
+
+      {hasLocalMedia && resolvedMedia ? (
+        <LocalVideoBackground
+          ref={localVideoRef}
+          src={resolvedMedia.objectUrl}
+          hasVideo={hasLocalVideo}
+          startSec={chart.startTimeSec}
+          volume={muteLocalVideoForVisualOnly ? 0 : settings.musicVolume * 100}
+          muted={muteLocalVideoForVisualOnly || settings.musicVolume === 0}
+          visible={settings.showVideo}
+          dim={settings.videoDim}
+          scale={settings.videoScale}
+          offsetY={settings.videoOffsetY}
+          onWaiting={() => {
+            if (useLocalMediaAudio && sessionActiveRef.current && !pausedRef.current) {
+              monoClockRef.current.anchorTrackMs = getActiveTimeMs();
+              monoClockRef.current.running = false;
+              bufferingRef.current = true;
+              setYtBuffering(true);
+              engineRef.current?.setPaused(true);
+            }
+          }}
+          onPlaying={() => {
+            if (useLocalMediaAudio && sessionActiveRef.current && !pausedRef.current) {
+              setAudioBlockedRescue(false);
+              const mediaTrackMs = localVideoRef.current
+                ? Math.max(0, (localVideoRef.current.getCurrentTime() - chart.startTimeSec) * 1000)
+                : monoClockRef.current.anchorTrackMs;
+              monoClockRef.current.anchorTrackMs = mediaTrackMs;
+              monoClockRef.current.anchorPerfMs = performance.now();
+              monoClockRef.current.lastYtTrackMs = mediaTrackMs;
+              monoClockRef.current.lastDriftMs = 0;
+              monoClockRef.current.running = true;
+              bufferingRef.current = false;
+              setYtBuffering(false);
+              engineRef.current?.setPaused(false);
+            }
+          }}
+          onEnded={() => {
+            if (useLocalMediaAudio && sessionActiveRef.current) {
+              engineRef.current?.finishNow();
+            }
+          }}
+          onError={(msg) => {
+            setYtError(msg);
             if (bufferingRef.current) {
               bufferingRef.current = false;
               setYtBuffering(false);

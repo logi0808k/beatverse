@@ -9,6 +9,7 @@ import {
 } from 'react';
 import { useSettings } from './SettingsContext';
 import { BeatverseAudioEngine } from '../lib/audioSynth';
+import { resolveChartMediaAsset } from '../lib/localMedia';
 import { extractYouTubeId } from '../lib/youtube';
 import type { Chart } from '../types/game';
 import type { YouTubePlayerHandle } from '../components/game/YouTubeBackground';
@@ -45,18 +46,32 @@ export function PreviewPlayerProvider({
   const [youtubeVideoId, setYoutubeVideoId] = useState<string | null>(null);
 
   const synthRef = useRef<BeatverseAudioEngine | null>(null);
+  const mediaAudioRef = useRef<HTMLAudioElement | null>(null);
   const ytHandleRef = useRef<YouTubePlayerHandle | null>(null);
   const currentChartRef = useRef<Chart | null>(null);
   currentChartRef.current = currentChart;
 
+  const stopMediaAudio = useCallback(() => {
+    const el = mediaAudioRef.current;
+    if (!el) return;
+    try {
+      el.pause();
+      el.removeAttribute('src');
+      el.load();
+    } catch {
+      // ignore
+    }
+  }, []);
+
   const stopPreview = useCallback(() => {
     synthRef.current?.stop();
+    stopMediaAudio();
     ytHandleRef.current?.pause();
     setIsPlaying(false);
     setElapsedSec(0);
     setCurrentChart(null);
     setYoutubeVideoId(null);
-  }, []);
+  }, [stopMediaAudio]);
 
   // Automatically stop & release preview audio whenever gameplay or studio opens
   useEffect(() => {
@@ -69,26 +84,36 @@ export function PreviewPlayerProvider({
   useEffect(() => {
     synthRef.current?.setVolumes(settings.musicVolume, settings.sfxVolume);
     ytHandleRef.current?.setVolume(settings.musicVolume * 100);
+    if (mediaAudioRef.current) {
+      mediaAudioRef.current.volume = Math.max(0, Math.min(1, settings.musicVolume));
+    }
   }, [settings.musicVolume, settings.sfxVolume]);
 
   useEffect(() => {
     return () => {
       synthRef.current?.dispose();
       synthRef.current = null;
+      stopMediaAudio();
+      mediaAudioRef.current = null;
     };
-  }, []);
+  }, [stopMediaAudio]);
 
   const pausePreview = useCallback(() => {
     synthRef.current?.pause();
+    mediaAudioRef.current?.pause();
     ytHandleRef.current?.pause();
     setIsPlaying(false);
   }, []);
 
   const resumePreview = useCallback(() => {
     if (!currentChartRef.current) return;
+    const directMedia = resolveChartMediaAsset(currentChartRef.current);
     if (currentChartRef.current.song?.synthSpec) {
       synthRef.current?.resume();
       setIsPlaying(true);
+    } else if (directMedia && mediaAudioRef.current) {
+      mediaAudioRef.current.volume = Math.max(0, Math.min(1, settings.musicVolume));
+      mediaAudioRef.current.play().then(() => setIsPlaying(true)).catch(() => {});
     } else if (youtubeVideoId && ytHandleRef.current?.isReady()) {
       ytHandleRef.current.setVolume(settings.musicVolume * 100);
       ytHandleRef.current.play();
@@ -104,11 +129,21 @@ export function PreviewPlayerProvider({
       const absSec = (chart.startTimeSec || 0) + clamped;
       setElapsedSec(clamped);
 
+      const directMedia = resolveChartMediaAsset(chart);
       if (chart.song?.synthSpec) {
         if (!synthRef.current) synthRef.current = new BeatverseAudioEngine();
         synthRef.current.setVolumes(settings.musicVolume, settings.sfxVolume);
         synthRef.current.startSynth(chart.song.synthSpec, absSec);
         setIsPlaying(true);
+      } else if (directMedia && mediaAudioRef.current) {
+        try {
+          mediaAudioRef.current.currentTime = absSec;
+        } catch {
+          // ignore
+        }
+        if (isPlaying) {
+          mediaAudioRef.current.play().catch(() => {});
+        }
       } else if (youtubeVideoId && ytHandleRef.current?.isReady()) {
         ytHandleRef.current.seekTo(absSec);
         if (isPlaying) ytHandleRef.current.play();
@@ -127,6 +162,7 @@ export function PreviewPlayerProvider({
       }
 
       synthRef.current?.stop();
+      stopMediaAudio();
       ytHandleRef.current?.pause();
       setElapsedSec(0);
       setCurrentChart(chart);
@@ -137,6 +173,30 @@ export function PreviewPlayerProvider({
         synthRef.current.setVolumes(settings.musicVolume, settings.sfxVolume);
         synthRef.current.startSynth(chart.song.synthSpec, chart.startTimeSec || 0);
         setIsPlaying(true);
+        return;
+      }
+
+      const directMedia = resolveChartMediaAsset(chart);
+      if (directMedia) {
+        setYoutubeVideoId(null);
+        const audio = mediaAudioRef.current ?? new Audio();
+        mediaAudioRef.current = audio;
+        audio.src = directMedia.objectUrl;
+        audio.volume = Math.max(0, Math.min(1, settings.musicVolume));
+        audio.onended = () => stopPreview();
+        const startAt = Math.max(0, chart.startTimeSec || 0);
+        if (startAt > 0) {
+          audio.onloadedmetadata = () => {
+            try {
+              audio.currentTime = startAt;
+            } catch {
+              // ignore
+            }
+          };
+        } else {
+          audio.onloadedmetadata = null;
+        }
+        audio.play().then(() => setIsPlaying(true)).catch(() => setIsPlaying(false));
         return;
       }
 
@@ -154,7 +214,7 @@ export function PreviewPlayerProvider({
         setIsPlaying(false);
       }
     },
-    [isPlaying, pausePreview, resumePreview, settings.musicVolume, settings.sfxVolume, suspended]
+    [isPlaying, pausePreview, resumePreview, settings.musicVolume, settings.sfxVolume, stopMediaAudio, stopPreview, suspended]
   );
 
   const notifyYtReady = useCallback(() => {
@@ -188,6 +248,8 @@ export function PreviewPlayerProvider({
       let cur = 0;
       if (currentChart.song?.synthSpec && synthRef.current) {
         cur = Math.max(0, synthRef.current.getCurrentTimeSec() - (currentChart.startTimeSec || 0));
+      } else if (mediaAudioRef.current && mediaAudioRef.current.src && !mediaAudioRef.current.paused) {
+        cur = Math.max(0, mediaAudioRef.current.currentTime - (currentChart.startTimeSec || 0));
       } else if (youtubeVideoId && ytHandleRef.current?.isReady()) {
         cur = Math.max(0, ytHandleRef.current.getCurrentTime() - (currentChart.startTimeSec || 0));
       }

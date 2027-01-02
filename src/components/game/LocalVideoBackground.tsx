@@ -35,6 +35,8 @@ export const LocalVideoBackground = forwardRef<
     scale?: number;
     offsetY?: number;
     onReady?: (durationSec: number) => void;
+    onWaiting?: () => void;
+    onPlaying?: () => void;
     onEnded?: () => void;
     onError?: (message: string) => void;
   }
@@ -50,24 +52,26 @@ export const LocalVideoBackground = forwardRef<
     scale = 1,
     offsetY = 0,
     onReady,
+    onWaiting,
+    onPlaying,
     onEnded,
     onError,
   },
   ref
 ) {
-  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const mediaRef = useRef<HTMLMediaElement | null>(null);
   const readyRef = useRef(false);
   const primingRef = useRef(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  const cbRef = useRef({ onReady, onEnded, onError });
-  cbRef.current = { onReady, onEnded, onError };
+  const cbRef = useRef({ onReady, onWaiting, onPlaying, onEnded, onError });
+  cbRef.current = { onReady, onWaiting, onPlaying, onEnded, onError };
 
   useEffect(() => {
     readyRef.current = false;
     primingRef.current = false;
     setErrorMsg(null);
-    const el = videoRef.current;
+    const el = mediaRef.current;
     if (!el) return;
     el.muted = muted;
     el.volume = Math.max(0, Math.min(1, volume / 100));
@@ -83,7 +87,7 @@ export const LocalVideoBackground = forwardRef<
   }, [src]);
 
   useEffect(() => {
-    const el = videoRef.current;
+    const el = mediaRef.current;
     if (!el) return;
     el.muted = muted;
     el.volume = Math.max(0, Math.min(1, volume / 100));
@@ -92,7 +96,7 @@ export const LocalVideoBackground = forwardRef<
   useImperativeHandle(ref, () => ({
     play: async () => {
       primingRef.current = false;
-      const el = videoRef.current;
+      const el = mediaRef.current;
       if (!el) return false;
       try {
         await el.play();
@@ -103,7 +107,7 @@ export const LocalVideoBackground = forwardRef<
     },
     pause: () => {
       primingRef.current = false;
-      const el = videoRef.current;
+      const el = mediaRef.current;
       if (!el) return;
       try {
         el.pause();
@@ -112,7 +116,7 @@ export const LocalVideoBackground = forwardRef<
       }
     },
     seekTo: (sec: number) => {
-      const el = videoRef.current;
+      const el = mediaRef.current;
       if (!el) return;
       const safeSec = Math.max(0, Number.isFinite(sec) ? sec : 0);
       try {
@@ -126,33 +130,33 @@ export const LocalVideoBackground = forwardRef<
       }
     },
     getCurrentTime: () => {
-      const el = videoRef.current;
+      const el = mediaRef.current;
       return el && Number.isFinite(el.currentTime) ? el.currentTime : 0;
     },
     getDuration: () => {
-      const el = videoRef.current;
+      const el = mediaRef.current;
       return el && Number.isFinite(el.duration) ? el.duration : 0;
     },
     isPlaying: () => {
-      const el = videoRef.current;
+      const el = mediaRef.current;
       return Boolean(el && !el.paused && !el.ended && el.readyState >= 2);
     },
     isEnded: () => {
-      const el = videoRef.current;
+      const el = mediaRef.current;
       return Boolean(el && el.ended);
     },
     setVolume: (vol0to100: number) => {
-      const el = videoRef.current;
+      const el = mediaRef.current;
       if (!el) return;
       el.volume = Math.max(0, Math.min(1, vol0to100 / 100));
     },
     setMuted: (m: boolean) => {
-      const el = videoRef.current;
+      const el = mediaRef.current;
       if (!el) return;
       el.muted = m;
     },
     setPlaybackRate: (rate: number) => {
-      const el = videoRef.current;
+      const el = mediaRef.current;
       if (!el) return;
       const safe = Math.max(0.25, Math.min(2, Number(rate) || 1));
       try {
@@ -162,7 +166,7 @@ export const LocalVideoBackground = forwardRef<
       }
     },
     primeForMobilePlayback: (sec?: number) => {
-      const el = videoRef.current;
+      const el = mediaRef.current;
       if (!el) return;
       primingRef.current = true;
       try {
@@ -189,7 +193,7 @@ export const LocalVideoBackground = forwardRef<
     },
     unmuteAndPlay: async (sec?: number, vol0to100?: number) => {
       primingRef.current = false;
-      const el = videoRef.current;
+      const el = mediaRef.current;
       if (!el) return false;
       try {
         if (typeof sec === 'number' && Number.isFinite(sec)) {
@@ -209,13 +213,14 @@ export const LocalVideoBackground = forwardRef<
   }));
 
   if (!hasVideo) {
-    // Hidden native audio-capable element for local MP3/WAV/audio-only MP4 playback fallback
+    // Native <audio> element for uploaded MP3/WAV/OGG/M4A/FLAC (reliable on Desktop, iOS Safari & Android Chrome)
     return (
-      <video
-        ref={videoRef}
+      <audio
+        ref={(node) => {
+          mediaRef.current = node;
+        }}
         src={src}
         preload="auto"
-        playsInline
         muted={muted}
         onLoadedMetadata={(e) => {
           const el = e.currentTarget;
@@ -231,9 +236,15 @@ export const LocalVideoBackground = forwardRef<
           }
           cbRef.current.onReady?.(Number.isFinite(el.duration) ? el.duration : 0);
         }}
+        onWaiting={() => {
+          if (!primingRef.current) cbRef.current.onWaiting?.();
+        }}
+        onPlaying={() => {
+          if (!primingRef.current) cbRef.current.onPlaying?.();
+        }}
         onEnded={() => cbRef.current.onEnded?.()}
         onError={() => {
-          const msg = '로컬 오디오 파일을 재생하지 못했습니다. 지원되는 오디오/MP4 형식인지 확인해 주세요.';
+          const msg = '오디오 파일을 재생하지 못했습니다. 네트워크 상태 또는 오디오 형식을 확인해 주세요.';
           setErrorMsg(msg);
           cbRef.current.onError?.(msg);
         }}
@@ -253,7 +264,9 @@ export const LocalVideoBackground = forwardRef<
         }}
       >
         <video
-          ref={videoRef}
+          ref={(node) => {
+            mediaRef.current = node;
+          }}
           src={src}
           preload="auto"
           playsInline
@@ -274,9 +287,15 @@ export const LocalVideoBackground = forwardRef<
             }
             cbRef.current.onReady?.(Number.isFinite(el.duration) ? el.duration : 0);
           }}
+          onWaiting={() => {
+            if (!primingRef.current) cbRef.current.onWaiting?.();
+          }}
+          onPlaying={() => {
+            if (!primingRef.current) cbRef.current.onPlaying?.();
+          }}
           onEnded={() => cbRef.current.onEnded?.()}
           onError={() => {
-            const msg = '로컬 MP4 영상을 재생하지 못했습니다. 코덱(H.264/AAC) 또는 파일을 확인해 주세요.';
+            const msg = 'MP4 배경 영상을 재생하지 못했습니다. 코덱(H.264/AAC) 또는 네트워크 상태를 확인해 주세요.';
             setErrorMsg(msg);
             cbRef.current.onError?.(msg);
           }}

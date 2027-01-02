@@ -27,7 +27,8 @@ import {
   isChartCleared,
 } from '../engine/scoring';
 import { generateCoverDataUrl, uid } from '../lib/utils';
-import { resolveThumbnailUrl } from '../lib/youtube';
+import { encodeDirectMediaUrl, parseDirectMediaUrl } from '../lib/localMedia';
+import { buildYouTubeWatchUrl, extractYouTubeId, resolveThumbnailUrl } from '../lib/youtube';
 import type { Chart, ChartNote, DifficultyKey, JudgementCounts, KeyCount, PlayResult } from '../types/game';
 import type { ChartVersionItem, CommentItem, RankingEntry, UserProfile } from '../types/database';
 
@@ -40,8 +41,27 @@ function mapDbChartRow(row: Record<string, unknown>, notes: ChartNote[] = []): C
   const creatorRow = ((rawCreator ?? {}) as Record<string, unknown>);
   const title = String(row.title ?? songRow.title ?? 'Untitled');
   const songTitle = String(songRow.title ?? title);
-  const youtubeUrl = (row.youtube_url ?? songRow.youtube_url) as string | undefined;
-  const youtubeId = (row.youtube_id ?? songRow.youtube_id) as string | undefined;
+
+  // Separate direct cloud audio/MP4 media URLs from real YouTube links cleanly
+  const rawChartUrl = (row.youtube_url as string | undefined) ?? undefined;
+  const rawSongUrl = (songRow.youtube_url as string | undefined) ?? undefined;
+  const rawDirectMedia =
+    (row.media_url as string | undefined) ||
+    (songRow.media_url as string | undefined) ||
+    (parseDirectMediaUrl(rawChartUrl) ? rawChartUrl : undefined) ||
+    (parseDirectMediaUrl(rawSongUrl) ? rawSongUrl : undefined);
+  const parsedMedia = parseDirectMediaUrl(rawDirectMedia);
+
+  const youtubeId =
+    ((row.youtube_id ?? songRow.youtube_id) as string | undefined) ||
+    (rawChartUrl ? extractYouTubeId(rawChartUrl) ?? undefined : undefined) ||
+    (rawSongUrl ? extractYouTubeId(rawSongUrl) ?? undefined : undefined);
+  const youtubeUrl = youtubeId
+    ? (!parseDirectMediaUrl(rawChartUrl) && rawChartUrl) ||
+      (!parseDirectMediaUrl(rawSongUrl) && rawSongUrl) ||
+      buildYouTubeWatchUrl(youtubeId)
+    : undefined;
+
   const songCover =
     resolveThumbnailUrl(songRow.cover_url as string | undefined, youtubeId || youtubeUrl) ||
     generateCoverDataUrl(songTitle, '#9B6CFF', '#00D9FF');
@@ -62,6 +82,8 @@ function mapDbChartRow(row: Record<string, unknown>, notes: ChartNote[] = []): C
       coverUrl: songCover,
       youtubeUrl,
       youtubeId,
+      mediaUrl: parsedMedia?.url,
+      mediaHasVideo: parsedMedia?.hasVideo,
       durationSec: Number(songRow.duration_sec ?? Number(row.end_time_sec ?? 60) - Number(row.start_time_sec ?? 0)),
       bpm: Number(songRow.bpm ?? row.bpm ?? 120),
       tags: Array.isArray(songRow.tags) ? (songRow.tags as string[]) : [],
@@ -85,6 +107,8 @@ function mapDbChartRow(row: Record<string, unknown>, notes: ChartNote[] = []): C
     thumbnailUrl: resolvedThumb,
     youtubeUrl,
     youtubeId,
+    mediaUrl: parsedMedia?.url,
+    mediaHasVideo: parsedMedia?.hasVideo,
     tags: Array.isArray(row.tags) ? (row.tags as string[]) : [],
     notes,
     noteCount: Number(row.note_count ?? notes.length),
@@ -293,6 +317,16 @@ export async function publishChartToSupabase(
 
   const normalizedThumbnail =
     resolveThumbnailUrl(chart.thumbnailUrl, chart.youtubeId || chart.youtubeUrl) || null;
+  const resolvedMediaUrl = chart.mediaUrl || chart.song?.mediaUrl;
+  const resolvedMediaHasVideo = Boolean(chart.mediaHasVideo ?? chart.song?.mediaHasVideo);
+  const persistedMediaOrYoutubeUrl = resolvedMediaUrl
+    ? encodeDirectMediaUrl(resolvedMediaUrl, resolvedMediaHasVideo)
+    : chart.youtubeUrl || null;
+  const persistedYoutubeId =
+    chart.youtubeId ||
+    (chart.youtubeUrl ? extractYouTubeId(chart.youtubeUrl) ?? null : null) ||
+    chart.song?.youtubeId ||
+    null;
 
   // Update existing published UUID chart with version snapshot
   if (UUID_RE.test(chart.id)) {
@@ -315,8 +349,8 @@ export async function publishChartToSupabase(
             endTimeSec: chart.endTimeSec,
             visibility: chart.visibility,
             thumbnailUrl: normalizedThumbnail,
-            youtubeUrl: chart.youtubeUrl ?? null,
-            youtubeId: chart.youtubeId ?? null,
+            youtubeUrl: persistedMediaOrYoutubeUrl,
+            youtubeId: persistedYoutubeId,
             tags: chart.tags,
             notes: chart.notes,
             versionSummary,
@@ -348,8 +382,8 @@ export async function publishChartToSupabase(
           end_time_sec: chart.endTimeSec,
           visibility: chart.visibility,
           thumbnail_url: normalizedThumbnail,
-          youtube_url: chart.youtubeUrl ?? null,
-          youtube_id: chart.youtubeId ?? null,
+          youtube_url: persistedMediaOrYoutubeUrl,
+          youtube_id: persistedYoutubeId,
           tags: chart.tags,
           note_count: chart.notes.length,
           version: nextVersion,
@@ -413,8 +447,8 @@ export async function publishChartToSupabase(
         title: resolvedSongTitle,
         artist: chart.song?.artist || 'Unknown Artist',
         cover_url: songCover,
-        youtube_url: chart.youtubeUrl || null,
-        youtube_id: chart.youtubeId || null,
+        youtube_url: persistedMediaOrYoutubeUrl,
+        youtube_id: persistedYoutubeId,
         duration_sec: Math.max(5, chart.endTimeSec - chart.startTimeSec),
         bpm: chart.bpm,
         tags: chart.tags,
@@ -454,8 +488,8 @@ export async function publishChartToSupabase(
       visibility: chart.visibility,
       version: 1,
       thumbnail_url: inheritedThumbnail,
-      youtube_url: chart.youtubeUrl || (songRow.youtube_url as string | null) || null,
-      youtube_id: chart.youtubeId || (songRow.youtube_id as string | null) || null,
+      youtube_url: persistedMediaOrYoutubeUrl || (songRow.youtube_url as string | null) || null,
+      youtube_id: persistedYoutubeId || (songRow.youtube_id as string | null) || null,
       tags: chart.tags,
       note_count: chart.notes.length,
     })

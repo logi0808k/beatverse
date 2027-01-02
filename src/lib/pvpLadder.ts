@@ -346,6 +346,8 @@ export function toPvpChartSummary(c: Chart, includeNotes = false): PvpChartSumma
     thumbnailUrl: c.thumbnailUrl,
     youtubeId: c.youtubeId || c.song?.youtubeId,
     youtubeUrl: c.youtubeUrl || c.song?.youtubeUrl,
+    mediaUrl: c.mediaUrl || c.song?.mediaUrl,
+    mediaHasVideo: c.mediaHasVideo ?? c.song?.mediaHasVideo,
     startTimeSec: c.startTimeSec,
     endTimeSec: c.endTimeSec,
     notesSnapshot: includeNotes && c.notes.length > 0 && c.notes.length <= 4000 ? c.notes : undefined,

@@ -42,6 +42,8 @@ export interface Song {
   coverUrl: string;
   youtubeUrl?: string;
   youtubeId?: string;
+  mediaUrl?: string;
+  mediaHasVideo?: boolean;
   durationSec: number;
   bpm: number;
   tags: string[];
@@ -72,6 +74,8 @@ export interface Chart {
   thumbnailUrl: string;
   youtubeUrl?: string;
   youtubeId?: string;
+  mediaUrl?: string;
+  mediaHasVideo?: boolean;
   tags: string[];
   notes: ChartNote[];
   noteCount: number;

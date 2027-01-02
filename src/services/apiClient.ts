@@ -738,6 +738,61 @@ export async function adminWarnUserApi(
   return data as { warningCount: number; username: string };
 }
 
+export async function uploadChartMediaApi(
+  file: Blob,
+  opts: {
+    fileName: string;
+    mimeType?: string;
+    hasVideo?: boolean;
+    accessToken: string;
+  }
+): Promise<{
+  mediaUrl: string;
+  publicUrl: string;
+  hasVideo: boolean;
+  isImage: boolean;
+  mimeType: string;
+  sizeBytes: number;
+  ext: string;
+}> {
+  const headers: Record<string, string> = {
+    Authorization: `Bearer ${opts.accessToken}`,
+    'Content-Type': opts.mimeType || file.type || 'application/octet-stream',
+    'X-File-Name': encodeURIComponent(opts.fileName || 'media.mp3'),
+  };
+  if (typeof opts.hasVideo === 'boolean') {
+    headers['X-Has-Video'] = opts.hasVideo ? '1' : '0';
+  }
+
+  const res = await fetchWithTimeout(
+    `${API_BASE}/api/charts/media`,
+    {
+      method: 'POST',
+      headers,
+      body: file,
+    },
+    120000
+  );
+
+  const data = await res.json().catch(() => null);
+  if (!res.ok) {
+    throw buildFriendlyApiError(
+      res.status,
+      data,
+      '오디오/영상 파일 클라우드 업로드에 실패했습니다.'
+    );
+  }
+  return data as {
+    mediaUrl: string;
+    publicUrl: string;
+    hasVideo: boolean;
+    isImage: boolean;
+    mimeType: string;
+    sizeBytes: number;
+    ext: string;
+  };
+}
+
 export async function adminSetUserBanApi(
   userId: string,
   body: { banned: boolean; reason?: string; banDays?: number | null },

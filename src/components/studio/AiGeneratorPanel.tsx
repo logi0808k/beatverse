@@ -470,6 +470,7 @@ export function AiGeneratorPanel({
       youtubeId: ytId,
       thumbnailUrl:
         ytThumb ||
+        (inputMode === 'audio' ? localMedia?.posterDataUrl || undefined : undefined) ||
         targetSongContext?.thumbnailUrl ||
         (ytId ? getYouTubeThumbnailUrl(ytId, 'hq') : undefined),
       notes: adjustedNotes,
@@ -510,6 +511,7 @@ export function AiGeneratorPanel({
       youtubeId: ytId,
       thumbnailUrl:
         ytThumb ||
+        (inputMode === 'audio' ? localMedia?.posterDataUrl || undefined : undefined) ||
         targetSongContext.thumbnailUrl ||
         (ytId ? getYouTubeThumbnailUrl(ytId, 'hq') : undefined),
       notes: result ? adjustedNotes : [],
