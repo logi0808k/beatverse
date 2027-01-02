@@ -53,9 +53,7 @@ npm start         # 프로덕션 서버 실행 (dist/ + /api/*)
 | `VITE_SUPABASE_ANON_KEY` | 공개 | Supabase public anon key |
 | `VITE_API_BASE_URL` | 공개 (선택) | 백엔드 서버 분리 배포 시 URL |
 | `GEMINI_API_KEY` | **서버 전용** | Google AI Studio에서 발급한 Gemini API 키 (`VITE_` 접두사 금지) |
-| `GEMINI_MODEL` | 서버 전용 | 1단계 곡 청취·분석 모델 (기본 `gemini-helium`) |
-| `GEMINI_CHART_MODEL` | 서버 전용 (선택) | 2단계 고속 채보 생성 모델 (하이브리드 기본 `gemini-3.5-flash-lite`) |
-| `GEMINI_THINKING_LEVEL` | 서버 전용 (선택) | `gemini-helium` 사고 강도 (기본 `MINIMAL`, `LOW`/`MEDIUM`/`HIGH` 조정 가능) |
+| `GEMINI_MODEL` | 서버 전용 | 기본 `gemini-3.5-flash-lite` |
 | `PORT` | 서버 전용 | 기본 `8787` |
 | `CORS_ORIGIN` | 서버 전용 | 기본 `http://localhost:5173` |
 

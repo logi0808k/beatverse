@@ -10,11 +10,7 @@ services:
       - key: NODE_VERSION
         value: "22"
       - key: GEMINI_MODEL
-        value: gemini-helium
-      - key: GEMINI_CHART_MODEL
         value: gemini-3.5-flash-lite
-      - key: GEMINI_THINKING_LEVEL
-        value: MINIMAL
       - key: GEMINI_API_KEY
         sync: false
       - key: VITE_SUPABASE_URL

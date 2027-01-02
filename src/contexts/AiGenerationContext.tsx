@@ -234,9 +234,6 @@ export function AiGenerationProvider({ children }: { children: ReactNode }) {
             ...h,
             geminiConfigured: aiStatus.geminiConfigured,
             geminiModel: aiStatus.geminiModel,
-            geminiChartModel: aiStatus.geminiChartModel,
-            hybridMode: aiStatus.hybridMode,
-            thinkingLevel: aiStatus.thinkingLevel,
           };
         }
       }

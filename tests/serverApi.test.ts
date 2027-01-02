@@ -3,7 +3,6 @@ import { validateAndRepairChart } from '../server/chartValidator.js';
 import { extractYouTubeId } from '../server/youtubeService.js';
 import {
   buildSyntheticAnalysisFromBlueprint,
-  DEFAULT_GEMINI_CHART_MODEL,
   DEFAULT_GEMINI_MODEL,
   densifySparseHighDifficultyChart,
   diversifyRepetitivePatterns,
@@ -12,14 +11,11 @@ import {
   FALLBACK_GEMINI_MODELS,
   generateChartFromYouTubeWithGemini,
   generateChartWithGemini,
-  getGeminiPipelineStatus,
   normalizeAudioMimeType,
   normalizeYouTubeWatchUri,
   planSongChunks,
   relieveHardClimaxClumps,
   resetCachedGeminiModel,
-  resolveEffectiveChartModel,
-  resolveGeminiThinkingConfig,
   verifyGeminiKeyAndModel,
 } from '../server/geminiChartService.js';
 import {
@@ -72,211 +68,10 @@ describe('server shared modules', () => {
     expect(extractYouTubeId('invalid')).toBeNull();
   });
 
-  it('runs Hybrid Mode (gemini-helium MINIMAL analysis + gemini-3.5-flash-lite fast chart synthesis) and auto-fails over on Helium timeout', async () => {
-    expect(DEFAULT_GEMINI_MODEL).toBe('gemini-helium');
-    expect(DEFAULT_GEMINI_CHART_MODEL).toBe('gemini-3.5-flash-lite');
-    expect(FALLBACK_GEMINI_MODELS[0]).toBe('gemini-helium');
-    expect(resolveEffectiveChartModel({ geminiModel: 'gemini-helium' })).toBe('gemini-3.5-flash-lite');
-    expect(
-      resolveEffectiveChartModel({
-        geminiModel: 'gemini-helium',
-        geminiChartModel: 'gemini-3.8-flash',
-      })
-    ).toBe('gemini-3.8-flash');
-    expect(resolveEffectiveChartModel({ geminiModel: 'gemini-2.5-flash' })).toBe('gemini-2.5-flash');
-
-    expect(resolveGeminiThinkingConfig('gemini-helium', { mode: 'probe' })).toEqual({
-      thinkingLevel: 'MINIMAL',
-      includeThoughts: false,
-    });
-    expect(resolveGeminiThinkingConfig('gemini-helium', { mode: 'blueprint' })).toEqual({
-      thinkingLevel: 'MINIMAL',
-      includeThoughts: false,
-    });
-    expect(resolveGeminiThinkingConfig('gemini-helium', { mode: 'chart' })).toEqual({
-      thinkingLevel: 'MINIMAL',
-      includeThoughts: false,
-    });
-    expect(
-      resolveGeminiThinkingConfig('gemini-helium', {
-        mode: 'blueprint',
-        configuredThinkingLevel: 'high',
-      })
-    ).toEqual({
-      thinkingLevel: 'HIGH',
-      includeThoughts: false,
-    });
-    expect(resolveGeminiThinkingConfig('gemini-2.5-flash', { mode: 'chart' })).toBeUndefined();
-
-    expect(getGeminiPipelineStatus({ geminiModel: 'gemini-helium' })).toEqual({
-      geminiModel: 'gemini-helium',
-      geminiChartModel: 'gemini-3.5-flash-lite',
-      hybridMode: true,
-      thinkingLevel: 'MINIMAL',
-    });
-
-    const captured: { url: string; body: Record<string, unknown> }[] = [];
-    const mockFetch = async (url: string, init?: RequestInit) => {
-      const body = init?.body ? JSON.parse(String(init.body)) : {};
-      captured.push({ url, body });
-      const parts = body?.contents?.[0]?.parts ?? [];
-      const firstText = parts.find((p: { text?: string }) => typeof p?.text === 'string')?.text || '';
-      if (firstText === 'Reply with ok.') {
-        return new Response(
-          JSON.stringify({ candidates: [{ content: { parts: [{ text: 'ok' }] } }] }),
-          { status: 200 }
-        );
-      }
-      // Stage 1 YouTube blueprint response
-      if (parts.some((p: { fileData?: unknown }) => Boolean(p?.fileData))) {
-        return new Response(
-          JSON.stringify({
-            candidates: [
-              {
-                content: {
-                  parts: [
-                    {
-                      text: JSON.stringify({
-                        bpm: 132,
-                        bpmConfidence: 0.92,
-                        detectedDurationSec: 20,
-                        firstBeatSec: 0.8,
-                        musicEndSec: 19.2,
-                        timeSignature: '4/4',
-                        mood: 'energetic',
-                        drumCharacter: 'punchy',
-                        melodyShiftSummary: 'bright climb',
-                        styleSummary: 'Helium listened blueprint',
-                        sections: [
-                          { name: 'intro', startSec: 0, endSec: 6, energy: 0.45, rhythmDensity: 'steady', mood: 'intro' },
-                          { name: 'climax', startSec: 6, endSec: 20, energy: 0.92, rhythmDensity: 'explosive', mood: 'climax' },
-                        ],
-                      }),
-                    },
-                  ],
-                },
-              },
-            ],
-          }),
-          { status: 200 }
-        );
-      }
-      // Stage 2 Fast chart note synthesis response
-      return new Response(
-        JSON.stringify({
-          candidates: [
-            {
-              content: {
-                parts: [
-                  {
-                    text: JSON.stringify({
-                      metadata: {
-                        title: 'Helium Hybrid Groove',
-                        artist: 'Tester',
-                        bpm: 132,
-                        durationSec: 20,
-                        difficulty: 'normal',
-                        timeSignature: '4/4',
-                        styleSummary: 'Hybrid 4K',
-                      },
-                      musicalAnalysis: {
-                        mood: 'bright',
-                        drumCharacter: 'crisp kick',
-                        melodyShiftSummary: 'dynamic climb',
-                        climaxRangeMs: [6000, 18000],
-                      },
-                      notes: [
-                        { lane: 0, timeMs: 1000, durationMs: 0, type: 'tap' },
-                        { lane: 1, timeMs: 1500, durationMs: 0, type: 'tap' },
-                        { lane: 2, timeMs: 2000, durationMs: 0, type: 'tap' },
-                        { lane: 3, timeMs: 2500, durationMs: 0, type: 'tap' },
-                        { lane: 1, timeMs: 3000, durationMs: 0, type: 'tap' },
-                        { lane: 2, timeMs: 3500, durationMs: 0, type: 'tap' },
-                        { lane: 0, timeMs: 4000, durationMs: 400, type: 'hold' },
-                        { lane: 3, timeMs: 4500, durationMs: 0, type: 'tap' },
-                      ],
-                    }),
-                  },
-                ],
-              },
-            },
-          ],
-        }),
-        { status: 200 }
-      );
-    };
-
-    const probe = await verifyGeminiKeyAndModel(
-      { geminiApiKey: 'test-key' },
-      mockFetch as unknown as typeof fetch
-    );
-    expect(probe.ok).toBe(true);
-    expect(probe.model).toBe('gemini-helium');
-    expect(captured[0].url).toContain('gemini-helium:generateContent');
-    expect(
-      (captured[0].body.generationConfig as { thinkingConfig?: { thinkingLevel?: string } })
-        ?.thinkingConfig?.thinkingLevel
-    ).toBe('MINIMAL');
-
-    // Full YouTube Hybrid run: Stage 1 hits gemini-helium (MINIMAL), Stage 2 hits gemini-3.5-flash-lite!
-    const ytRes = await generateChartFromYouTubeWithGemini(
-      {
-        title: 'Helium Hybrid Groove',
-        artist: 'Tester',
-        youtubeUrl: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
-        youtubeId: 'dQw4w9WgXcQ',
-        durationSec: 20,
-        durationKnown: true,
-        keyCount: 4,
-        difficulty: 'normal',
-      },
-      { geminiApiKey: 'test-key', geminiModel: 'gemini-helium' },
-      mockFetch as unknown as typeof fetch
-    );
-    expect(captured[1].url).toContain('gemini-helium:generateContent');
-    expect(
-      (captured[1].body.generationConfig as { thinkingConfig?: { thinkingLevel?: string } })
-        ?.thinkingConfig?.thinkingLevel
-    ).toBe('MINIMAL');
-    expect(captured[2].url).toContain('gemini-3.5-flash-lite:generateContent');
-    expect(ytRes.model).toBe('gemini-helium + gemini-3.5-flash-lite');
-
-    // Transient AbortError timeout on Helium automatically fails over to fast Flash-Lite instead of dying!
-    resetCachedGeminiModel();
-    const failoverUrls: string[] = [];
-    const timeoutFetch = async (url: string) => {
-      failoverUrls.push(url);
-      if (url.includes('gemini-helium:')) {
-        const abortErr = new Error('The operation was aborted.');
-        abortErr.name = 'AbortError';
-        throw abortErr;
-      }
-      return mockFetch(url, { body: JSON.stringify({ contents: [{ parts: [{ text: 'chart' }] }] }) });
-    };
-    const recovered = await generateChartWithGemini(
-      {
-        title: 'Timeout Recovery',
-        artist: 'Tester',
-        keyCount: 4,
-        difficulty: 'normal',
-        analysis: {
-          durationMs: 12000,
-          durationSec: 12,
-          estimatedBpm: 128,
-          musicStartMs: 0,
-          musicEndMs: 11500,
-          beatTimesMs: [1000, 1500, 2000, 2500, 3000, 3500, 4000, 4500],
-          onsets: [],
-          sections: [],
-          repeatRegions: [],
-        },
-      },
-      { geminiApiKey: 'test-key', geminiModel: 'gemini-helium', geminiChartModel: 'gemini-helium' },
-      timeoutFetch as unknown as typeof fetch
-    );
-    expect(failoverUrls[0]).toContain('gemini-helium:generateContent');
-    expect(failoverUrls[1]).toContain('gemini-3.5-flash-lite:generateContent');
-    expect(recovered.model).toBe('gemini-3.5-flash-lite');
+  it('uses gemini-3.5-flash-lite as the clean default model without gemini-helium', () => {
+    expect(DEFAULT_GEMINI_MODEL).toBe('gemini-3.5-flash-lite');
+    expect(FALLBACK_GEMINI_MODELS[0]).toBe('gemini-3.5-flash-lite');
+    expect(FALLBACK_GEMINI_MODELS).not.toContain('gemini-helium');
   });
 
   it('extracts suggested replacement model from Google 404 deprecation error', () => {

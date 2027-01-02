@@ -1,75 +1,15 @@
 import { validateAndRepairChart, DIFFICULTY_DENSITY_BOUNDS } from './chartValidator.js';
 import { extractYouTubeId } from './youtubeService.js';
 
-export const DEFAULT_GEMINI_MODEL = 'gemini-helium';
-export const DEFAULT_GEMINI_CHART_MODEL = 'gemini-3.5-flash-lite';
+export const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
 export const FALLBACK_GEMINI_MODELS = [
-  'gemini-helium',
   'gemini-3.5-flash-lite',
-  'gemini-3.8-flash',
   'gemini-3-flash-preview',
   'gemini-2.5-flash-lite',
   'gemini-2.5-flash',
 ];
-export const FALLBACK_GEMINI_CHART_MODELS = [
-  'gemini-3.5-flash-lite',
-  'gemini-3.8-flash',
-  'gemini-3-flash-preview',
-  'gemini-2.5-flash-lite',
-  'gemini-2.5-flash',
-];
-
-const VALID_THINKING_LEVELS = new Set(['MINIMAL', 'LOW', 'MEDIUM', 'HIGH', 'XHIGH']);
-
-export function supportsGeminiThinkingLevel(model) {
-  const clean = String(model || '').trim().toLowerCase().replace(/^models\//, '');
-  return clean === 'gemini-helium' || clean.startsWith('gemini-helium-') || clean.startsWith('gemini-4-');
-}
-
-/**
- * Resolves the Stage 2 fast chart-generation model in Hybrid Mode:
- * - When Stage 1 analysis uses a heavy reasoning model (e.g. `gemini-helium`), Stage 2
- *   automatically pairs it with `DEFAULT_GEMINI_CHART_MODEL` (`gemini-3.5-flash-lite`) so
- *   multi-chunk note JSON generation finishes quickly without API latency timeouts.
- * - Explicit `GEMINI_CHART_MODEL` always wins; non-heavy `GEMINI_MODEL` values (e.g. flash)
- *   stay single-model across both stages.
- */
-export function resolveEffectiveChartModel({ geminiModel, geminiChartModel } = {}) {
-  const explicitChart = String(geminiChartModel || '').trim().replace(/^models\//, '');
-  if (explicitChart) return explicitChart;
-
-  const analysisModel =
-    String(geminiModel || DEFAULT_GEMINI_MODEL).trim().replace(/^models\//, '') ||
-    DEFAULT_GEMINI_MODEL;
-
-  if (supportsGeminiThinkingLevel(analysisModel)) {
-    return DEFAULT_GEMINI_CHART_MODEL;
-  }
-  return analysisModel;
-}
-
-export function resolveGeminiThinkingConfig(
-  model,
-  { mode = 'chart', configuredThinkingLevel = '' } = {}
-) {
-  if (!supportsGeminiThinkingLevel(model)) return undefined;
-
-  if (mode === 'probe') {
-    return { thinkingLevel: 'MINIMAL', includeThoughts: false };
-  }
-
-  const normalizedOverride = String(configuredThinkingLevel || '').trim().toUpperCase();
-  if (VALID_THINKING_LEVELS.has(normalizedOverride)) {
-    return { thinkingLevel: normalizedOverride, includeThoughts: false };
-  }
-
-  // Default to MINIMAL on Helium to avoid long thinking pauses & HTTP timeouts while keeping
-  // Helium's multimodal musical understanding. Operators can raise via GEMINI_THINKING_LEVEL.
-  return { thinkingLevel: 'MINIMAL', includeThoughts: false };
-}
 
 let cachedWorkingModel = null;
-let cachedWorkingChartModel = null;
 
 const MIME_NORMALIZATION = {
   'audio/x-wav': 'audio/wav',
@@ -783,16 +723,12 @@ export function isModelUnavailableError(status, errText) {
   return false;
 }
 
-export function buildCandidateModels(configuredModel, { stage = 'analysis' } = {}) {
-  const isChartStage = stage === 'chart';
-  const fallbackList = isChartStage ? FALLBACK_GEMINI_CHART_MODELS : FALLBACK_GEMINI_MODELS;
-  const cached = isChartStage ? cachedWorkingChartModel : cachedWorkingModel;
-  const defaultModel = isChartStage ? DEFAULT_GEMINI_CHART_MODEL : DEFAULT_GEMINI_MODEL;
+export function buildCandidateModels(configuredModel) {
   const raw = [
-    cached,
+    cachedWorkingModel,
     configuredModel,
-    defaultModel,
-    ...fallbackList,
+    DEFAULT_GEMINI_MODEL,
+    ...FALLBACK_GEMINI_MODELS,
   ];
   const seen = new Set();
   const ordered = [];
@@ -810,38 +746,8 @@ export function getActiveGeminiModel(configuredModel) {
   return cachedWorkingModel || String(configuredModel || DEFAULT_GEMINI_MODEL).trim() || DEFAULT_GEMINI_MODEL;
 }
 
-export function getActiveGeminiChartModel(configuredModel, configuredChartModel) {
-  return (
-    cachedWorkingChartModel ||
-    resolveEffectiveChartModel({
-      geminiModel: configuredModel,
-      geminiChartModel: configuredChartModel,
-    })
-  );
-}
-
-export function getGeminiPipelineStatus({
-  geminiModel = DEFAULT_GEMINI_MODEL,
-  geminiChartModel = '',
-  geminiThinkingLevel = '',
-} = {}) {
-  const analysisModel = getActiveGeminiModel(geminiModel);
-  const chartModel = getActiveGeminiChartModel(geminiModel, geminiChartModel);
-  const thinkingCfg = resolveGeminiThinkingConfig(analysisModel, {
-    mode: 'blueprint',
-    configuredThinkingLevel: geminiThinkingLevel,
-  });
-  return {
-    geminiModel: analysisModel,
-    geminiChartModel: chartModel,
-    hybridMode: analysisModel !== chartModel,
-    thinkingLevel: thinkingCfg?.thinkingLevel || null,
-  };
-}
-
 export function resetCachedGeminiModel() {
   cachedWorkingModel = null;
-  cachedWorkingChartModel = null;
 }
 
 const NOTE_ITEM_SCHEMA = {
@@ -1390,9 +1296,6 @@ async function callSingleGeminiModel({
   youtubeFileUri,
   useSchema = true,
   temperature,
-  thinkingMode = 'chart',
-  configuredThinkingLevel = '',
-  omitThinkingConfig = false,
   fetchImpl = fetch,
 }) {
   const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
@@ -1424,34 +1327,17 @@ async function callSingleGeminiModel({
 
   const resolvedTemp =
     typeof temperature === 'number' ? temperature : youtubeFileUri ? 0.35 : 0.78;
-  const thinkingConfig = omitThinkingConfig
-    ? undefined
-    : resolveGeminiThinkingConfig(model, {
-        mode: thinkingMode,
-        configuredThinkingLevel,
-      });
   const generationConfig = {
     responseMimeType: 'application/json',
     temperature: resolvedTemp,
-    maxOutputTokens: supportsGeminiThinkingLevel(model) ? 24576 : 16384,
+    maxOutputTokens: 16384,
   };
-  if (thinkingConfig) {
-    generationConfig.thinkingConfig = thinkingConfig;
-  }
   if (useSchema && schema) {
     generationConfig.responseSchema = schema;
   }
 
   const controller = new AbortController();
-  const isHeavyModel = supportsGeminiThinkingLevel(model);
-  const timeoutMs = youtubeFileUri
-    ? isHeavyModel
-      ? 55000
-      : 75000
-    : isHeavyModel
-      ? 50000
-      : 55000;
-  const timeout = setTimeout(() => controller.abort(), timeoutMs);
+  const timeout = setTimeout(() => controller.abort(), youtubeFileUri ? 95000 : 75000);
 
   try {
     const res = await fetchImpl(endpoint, {
@@ -1469,30 +1355,6 @@ async function callSingleGeminiModel({
 
     if (!res.ok) {
       const errText = await res.text().catch(() => '');
-      // Graceful safeguard: if an endpoint variant rejects thinkingConfig with HTTP 400, retry once without it
-      if (
-        res.status === 400 &&
-        thinkingConfig &&
-        !omitThinkingConfig &&
-        /thinking/i.test(errText)
-      ) {
-        clearTimeout(timeout);
-        return callSingleGeminiModel({
-          apiKey,
-          model,
-          prompt,
-          schema,
-          audioBase64,
-          audioMimeType,
-          youtubeFileUri,
-          useSchema,
-          temperature,
-          thinkingMode,
-          configuredThinkingLevel,
-          omitThinkingConfig: true,
-          fetchImpl,
-        });
-      }
       const err = new Error(
         `Gemini API 요청 실패 (HTTP ${res.status}): ${errText.slice(0, 260) || res.statusText}`
       );
@@ -1536,7 +1398,6 @@ async function callSingleGeminiModel({
 async function callGeminiWithFallback({
   apiKey,
   configuredModel,
-  stage = 'analysis',
   prompt,
   schema = RESPONSE_SCHEMA,
   audioBase64,
@@ -1545,22 +1406,12 @@ async function callGeminiWithFallback({
   fallbackPromptWithoutYouTube,
   warnings,
   temperature,
-  thinkingMode = 'chart',
-  configuredThinkingLevel = '',
   fetchImpl = fetch,
 }) {
-  const queue = buildCandidateModels(configuredModel, { stage });
+  const queue = buildCandidateModels(configuredModel);
   const tried = new Set();
   let lastError = null;
   let youtubeModelRetries = 0;
-
-  const rememberWorkingModel = (modelName) => {
-    if (stage === 'chart') {
-      cachedWorkingChartModel = modelName;
-    } else {
-      cachedWorkingModel = modelName;
-    }
-  };
 
   while (queue.length > 0) {
     const candidate = queue.shift();
@@ -1578,14 +1429,12 @@ async function callGeminiWithFallback({
         youtubeFileUri,
         useSchema: true,
         temperature,
-        thinkingMode,
-        configuredThinkingLevel,
         fetchImpl,
       });
-      rememberWorkingModel(candidate);
+      cachedWorkingModel = candidate;
       if (configuredModel && candidate !== configuredModel) {
         warnings?.push(
-          `모델(${configuredModel}) 대신 빠른 응답 모델(${candidate})로 자동 전환했습니다.`
+          `설정된 모델(${configuredModel}) 대신 지원되는 최신 모델(${candidate})로 자동 전환했습니다.`
         );
       }
       return { ...result, usedYouTubeAudio: Boolean(youtubeFileUri) };
@@ -1606,7 +1455,7 @@ async function callGeminiWithFallback({
         throw err;
       }
 
-      // If a heavy model times out or hits transient 5xx overload, fail over immediately to the next fast model
+      // If a model times out or hits transient 5xx overload, fail over to the next candidate model
       const isTimeoutOrOverload =
         err?.name === 'AbortError' ||
         /aborted|timeout|timed out/i.test(rawBody) ||
@@ -1615,7 +1464,7 @@ async function callGeminiWithFallback({
         httpStatus === 504;
       if (isTimeoutOrOverload && queue.length > 0) {
         warnings?.push(
-          `${candidate} 응답 지연으로 고속 모델로 자동 전환해 생성을 이어갔습니다.`
+          `${candidate} 응답 지연으로 다른 지원 모델로 자동 전환해 생성을 이어갔습니다.`
         );
         continue;
       }
@@ -1632,7 +1481,7 @@ async function callGeminiWithFallback({
           lower.includes('unavailable') ||
           lower.includes('cannot access');
 
-        // Try one alternate multimodal model (e.g. gemini-3.5-flash-lite / gemini-3.8-flash) first
+        // Try one alternate multimodal model (e.g. gemini-2.5-flash / gemini-3-flash-preview) first
         // if this failure might be model-specific rather than video privacy
         if (!looksLikeVideoPrivacyRestriction && youtubeModelRetries < 1 && queue.length > 0) {
           youtubeModelRetries += 1;
@@ -1648,11 +1497,9 @@ async function callGeminiWithFallback({
             schema,
             youtubeFileUri: undefined,
             useSchema: true,
-            thinkingMode,
-            configuredThinkingLevel,
             fetchImpl,
           });
-          rememberWorkingModel(candidate);
+          cachedWorkingModel = candidate;
           warnings?.push(
             '해당 YouTube 영상은 비공개·일부공개·연령/국가 제한 또는 일일 영상 분석 한도로 인해 직접 오디오 청취가 제한되어 곡 정보·길이 기반 추정 모드로 전환해 생성했습니다.'
           );
@@ -1673,11 +1520,9 @@ async function callGeminiWithFallback({
             audioBase64: undefined,
             audioMimeType: undefined,
             useSchema: true,
-            thinkingMode,
-            configuredThinkingLevel,
             fetchImpl,
           });
-          rememberWorkingModel(candidate);
+          cachedWorkingModel = candidate;
           warnings?.push(
             '원본 오디오 인라인 전송이 지원되지 않아 정밀 오디오 분석 데이터(BPM/온셋/구간) 기반으로 생성했습니다.'
           );
@@ -1735,11 +1580,6 @@ export async function verifyGeminiKeyAndModel(config, fetchImpl = fetch) {
     tried.add(candidate);
 
     try {
-      const probeThinking = resolveGeminiThinkingConfig(candidate, { mode: 'probe' });
-      const probeGenConfig = { maxOutputTokens: 64 };
-      if (probeThinking) {
-        probeGenConfig.thinkingConfig = probeThinking;
-      }
       const res = await fetchImpl(
         `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
           candidate
@@ -1752,7 +1592,7 @@ export async function verifyGeminiKeyAndModel(config, fetchImpl = fetch) {
           },
           body: JSON.stringify({
             contents: [{ role: 'user', parts: [{ text: 'Reply with ok.' }] }],
-            generationConfig: probeGenConfig,
+            generationConfig: { maxOutputTokens: 32 },
           }),
         }
       );
@@ -1818,11 +1658,7 @@ export async function verifyGeminiKeyAndModel(config, fetchImpl = fetch) {
 
 export async function generateChartWithGemini(reqBody, config, fetchImpl = fetch) {
   const apiKey = config.geminiApiKey;
-  const configuredModel = resolveEffectiveChartModel({
-    geminiModel: config.geminiModel,
-    geminiChartModel: config.geminiChartModel,
-  });
-  const configuredThinkingLevel = config.geminiThinkingLevel || '';
+  const configuredModel = config.geminiModel || DEFAULT_GEMINI_MODEL;
 
   if (!apiKey) {
     const err = new Error(
@@ -1862,15 +1698,12 @@ export async function generateChartWithGemini(reqBody, config, fetchImpl = fetch
       const { parsed, modelUsed } = await callGeminiWithFallback({
         apiKey,
         configuredModel: activeModel,
-        stage: 'chart',
         prompt,
         schema: RESPONSE_SCHEMA,
         audioBase64: attempt === 0 ? audioBase64 : undefined,
         audioMimeType: attempt === 0 ? audioMimeType : undefined,
         warnings,
         temperature: chunkTemp(chunks[0]),
-        thinkingMode: 'chart',
-        configuredThinkingLevel,
         fetchImpl,
       });
       activeModel = modelUsed;
@@ -1924,13 +1757,13 @@ export async function generateChartWithGemini(reqBody, config, fetchImpl = fetch
     throw new Error('AI 채보 생성에 실패했습니다. 잠시 후 다시 시도하거나 수동 편집기를 이용해 주세요.');
   }
 
-  // Step 2: For full-length songs (>50s), generate remaining chunks in parallel (concurrency 4 on fast chart model)
+  // Step 2: For full-length songs (>50s), generate remaining chunks in parallel (concurrency 3)
   let combinedNotes = [...primaryNotes];
   if (chunks.length > 1) {
     const restChunks = chunks.slice(1);
     let failedChunkCount = 0;
 
-    const restResults = await runWithConcurrency(restChunks, 4, async (chunk) => {
+    const restResults = await runWithConcurrency(restChunks, 3, async (chunk) => {
       const prompt = buildChunkPrompt({
         title,
         artist,
@@ -1945,13 +1778,10 @@ export async function generateChartWithGemini(reqBody, config, fetchImpl = fetch
         const { parsed, modelUsed } = await callGeminiWithFallback({
           apiKey,
           configuredModel: activeModel,
-          stage: 'chart',
           prompt,
           schema: CHUNK_NOTES_SCHEMA,
           warnings,
           temperature: chunkTemp(chunk),
-          thinkingMode: 'chart',
-          configuredThinkingLevel,
           fetchImpl,
         });
         activeModel = modelUsed;
@@ -2447,12 +2277,7 @@ export function buildSyntheticAnalysisFromBlueprint({
  */
 export async function generateChartFromYouTubeWithGemini(reqBody, config, fetchImpl = fetch) {
   const apiKey = config.geminiApiKey;
-  const configuredAnalysisModel = config.geminiModel || DEFAULT_GEMINI_MODEL;
-  const configuredChartModel = resolveEffectiveChartModel({
-    geminiModel: configuredAnalysisModel,
-    geminiChartModel: config.geminiChartModel,
-  });
-  const configuredThinkingLevel = config.geminiThinkingLevel || '';
+  const configuredModel = config.geminiModel || DEFAULT_GEMINI_MODEL;
 
   if (!apiKey) {
     const err = new Error(
@@ -2478,7 +2303,7 @@ export async function generateChartFromYouTubeWithGemini(reqBody, config, fetchI
   const initialDurSec = Math.max(15, Math.min(600, Math.round(Number(durationSec) || 180)));
   const canonicalYouTubeUri = normalizeYouTubeWatchUri(youtubeId || youtubeUrl);
   const warnings = [];
-  let analysisModelUsed = configuredAnalysisModel;
+  let activeModel = configuredModel;
   let usedDirectYouTubeAudio = false;
 
   const directListeningPrompt = [
@@ -2517,18 +2342,15 @@ export async function generateChartFromYouTubeWithGemini(reqBody, config, fetchI
   try {
     const { parsed, modelUsed, usedYouTubeAudio } = await callGeminiWithFallback({
       apiKey,
-      configuredModel: analysisModelUsed,
-      stage: 'analysis',
+      configuredModel: activeModel,
       prompt: canonicalYouTubeUri ? directListeningPrompt : metadataFallbackPrompt,
       fallbackPromptWithoutYouTube: metadataFallbackPrompt,
       youtubeFileUri: canonicalYouTubeUri || undefined,
       schema: YOUTUBE_BLUEPRINT_SCHEMA,
       warnings,
-      thinkingMode: 'blueprint',
-      configuredThinkingLevel,
       fetchImpl,
     });
-    analysisModelUsed = modelUsed;
+    activeModel = modelUsed;
     blueprint = parsed;
     usedDirectYouTubeAudio = Boolean(usedYouTubeAudio);
   } catch (err) {
@@ -2575,7 +2397,6 @@ export async function generateChartFromYouTubeWithGemini(reqBody, config, fetchI
     directAudioListened: usedDirectYouTubeAudio,
   });
 
-  // Stage 2: Fast parallel note chunk generation using the dedicated fast chart model (Hybrid Mode!)
   const result = await generateChartWithGemini(
     {
       title,
@@ -2585,22 +2406,9 @@ export async function generateChartFromYouTubeWithGemini(reqBody, config, fetchI
       difficulty,
       analysis: syntheticAnalysis,
     },
-    {
-      geminiApiKey: apiKey,
-      geminiModel: configuredAnalysisModel,
-      geminiChartModel: configuredChartModel,
-      geminiThinkingLevel: configuredThinkingLevel,
-    },
+    { geminiApiKey: apiKey, geminiModel: activeModel },
     fetchImpl
   );
-
-  const chartModelUsed = result.model || configuredChartModel;
-  result.analysisModel = analysisModelUsed;
-  result.chartModel = chartModelUsed;
-  result.model =
-    analysisModelUsed && chartModelUsed && analysisModelUsed !== chartModelUsed
-      ? `${analysisModelUsed} + ${chartModelUsed}`
-      : chartModelUsed;
 
   const firstBeatResolvedSec = Number((syntheticAnalysis.musicStartMs / 1000).toFixed(2));
   const musicEndResolvedSec = Number((syntheticAnalysis.musicEndMs / 1000).toFixed(2));
