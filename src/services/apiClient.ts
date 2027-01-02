@@ -124,6 +124,26 @@ export async function fetchBackendHealth(): Promise<BackendHealth> {
   }
 }
 
+export async function fetchAiModelStatus(
+  accessToken?: string | null
+): Promise<{ geminiConfigured: boolean; geminiModel: string } | null> {
+  try {
+    const headers: Record<string, string> = {};
+    if (accessToken) {
+      headers.Authorization = `Bearer ${accessToken}`;
+    }
+    const res = await fetchWithTimeout(`${API_BASE}/api/ai/status`, { headers }, 5000);
+    if (!res.ok) return null;
+    const data = await res.json();
+    return {
+      geminiConfigured: Boolean(data.geminiConfigured),
+      geminiModel: String(data.geminiModel || 'gemini-helium'),
+    };
+  } catch {
+    return null;
+  }
+}
+
 export async function requestGeminiChartGeneration(
   payload: AiChartGenerationRequest | YouTubeAiChartGenerationRequest,
   signal?: AbortSignal,

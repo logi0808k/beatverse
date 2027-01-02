@@ -13,7 +13,11 @@ import { generateChartFromAnalysis } from '../lib/chartGenerator';
 import { captureVideoPoster, probeLocalMediaElement, type LocalMediaAsset } from '../lib/localMedia';
 import { stripAudioExtension } from '../lib/songTitle';
 import { extractYouTubeId, fetchYouTubeMetadata, getYouTubeThumbnailUrl } from '../lib/youtube';
-import { fetchBackendHealth, requestGeminiChartGeneration } from '../services/apiClient';
+import {
+  fetchAiModelStatus,
+  fetchBackendHealth,
+  requestGeminiChartGeneration,
+} from '../services/apiClient';
 import type {
   AiChartGenerationResponse,
   AudioAnalysisSummary,
@@ -222,12 +226,29 @@ export function AiGenerationProvider({ children }: { children: ReactNode }) {
     setCheckingHealth(true);
     try {
       const h = await fetchBackendHealth();
+      let merged = h;
+      if (h.apiReachable && (session?.access_token || !isConfigured)) {
+        const aiStatus = await fetchAiModelStatus(session?.access_token);
+        if (aiStatus) {
+          merged = {
+            ...h,
+            geminiConfigured: aiStatus.geminiConfigured,
+            geminiModel: aiStatus.geminiModel,
+          };
+        }
+      }
       healthFetchedRef.current = true;
-      setHealth(h);
+      setHealth(merged);
     } finally {
       setCheckingHealth(false);
     }
-  }, []);
+  }, [isConfigured, session?.access_token]);
+
+  useEffect(() => {
+    if (session?.access_token && isAiTabVisibleRef.current) {
+      void refreshHealth();
+    }
+  }, [refreshHealth, session?.access_token]);
 
   const setAiTabVisible = useCallback((visible: boolean) => {
     isAiTabVisibleRef.current = visible;

@@ -328,6 +328,20 @@ function MiniChartPreview({
   );
 }
 
+const GEMINI_MODEL_LABELS: Record<string, string> = {
+  'gemini-helium': 'Gemini Helium',
+  'gemini-3.5-flash-lite': 'Gemini 3.5 Flash-Lite',
+  'gemini-3-flash-preview': 'Gemini 3 Flash',
+  'gemini-2.5-flash': 'Gemini 2.5 Flash',
+  'gemini-2.5-flash-lite': 'Gemini 2.5 Flash-Lite',
+};
+
+function formatGeminiModelName(modelId?: string | null): string {
+  const clean = String(modelId || '').trim().replace(/^models\//, '');
+  if (!clean) return 'Gemini Helium';
+  return GEMINI_MODEL_LABELS[clean.toLowerCase()] ?? clean;
+}
+
 const YOUTUBE_GEN_STEPS = [
   '오디오 스트림 및 템포 분석 중...',
   '구간별 박자 포인트 추출 중...',
@@ -524,6 +538,11 @@ export function AiGeneratorPanel({
   };
 
   const geminiReady = Boolean(health?.geminiConfigured);
+  const activeAiModelId =
+    (result?.provider === 'gemini' ? result.model : undefined) ||
+    health?.geminiModel ||
+    'gemini-helium';
+  const activeAiModelLabel = formatGeminiModelName(activeAiModelId);
   const canGenerateYoutube = geminiReady && Boolean(youtubeId);
   const canGenerateAudio = geminiReady && Boolean(analysis) && rightsConfirmed;
   const activeSteps = inputMode === 'youtube' ? YOUTUBE_GEN_STEPS : AUDIO_GEN_STEPS;
@@ -613,17 +632,32 @@ export function AiGeneratorPanel({
           </button>
         </div>
 
-        <div className="flex items-center gap-2 self-start rounded-xl border border-white/10 bg-[#11151E] px-3 py-1.5 text-xs sm:self-auto">
+        <div
+          className="flex items-center gap-2 self-start rounded-xl border border-white/10 bg-[#11151E] px-3 py-1.5 text-xs sm:self-auto"
+          title={`모델 ID: ${activeAiModelId}${
+            geminiReady
+              ? ' (연결됨)'
+              : health?.apiReachable
+                ? ' (API 키 미설정)'
+                : ' (서버 오프라인)'
+          }`}
+        >
           <Cpu
-            className={`h-3.5 w-3.5 shrink-0 ${geminiReady ? 'text-[#34D399]' : 'text-[#EAB308]'}`}
+            className={`h-3.5 w-3.5 shrink-0 ${
+              geminiReady
+                ? 'text-[#34D399]'
+                : health?.apiReachable
+                  ? 'text-[#EAB308]'
+                  : 'text-[#F43F5E]'
+            }`}
           />
-          <span className="font-medium text-white/80">AI 엔진</span>
+          <span className="font-medium text-white/85">{activeAiModelLabel}</span>
           {geminiReady ? (
             <Badge className="bg-[#34D399]/15 text-[#34D399]">연결됨</Badge>
           ) : health?.apiReachable ? (
-            <Badge className="bg-[#EAB308]/15 text-[#EAB308]">키 미설정</Badge>
+            <Badge className="bg-[#EAB308]/15 text-[#EAB308]">연결 안 됨</Badge>
           ) : (
-            <Badge className="bg-[#F43F5E]/15 text-[#FDA4AF]">오프라인</Badge>
+            <Badge className="bg-[#F43F5E]/15 text-[#FDA4AF]">연결 안 됨</Badge>
           )}
           <button
             type="button"

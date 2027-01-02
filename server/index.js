@@ -346,6 +346,42 @@ app.get('/api/health', (_req, res) => {
   res.json(buildPublicHealthPayload({ geminiConfigured: Boolean(GEMINI_API_KEY) }));
 });
 
+// Authenticated studio AI model status (returns active Gemini model & connection state without exposing it on public /api/health)
+app.get('/api/ai/status', async (req, res) => {
+  try {
+    const supabaseConfigured = Boolean(
+      (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL) &&
+        process.env.SUPABASE_SERVICE_ROLE_KEY
+    );
+    if (supabaseConfigured) {
+      const token = extractBearerToken(req);
+      if (!token) {
+        return res.status(401).json({
+          error: '로그인이 필요합니다.',
+          code: 'AUTH_REQUIRED',
+        });
+      }
+      const authUser = await verifyUserFromAccessToken(token);
+      if (!authUser) {
+        return res.status(401).json({
+          error: '로그인 세션이 만료되었습니다.',
+          code: 'INVALID_TOKEN',
+        });
+      }
+    }
+    return res.json({
+      ok: true,
+      geminiConfigured: Boolean(GEMINI_API_KEY),
+      geminiModel: getActiveGeminiModel(GEMINI_MODEL),
+    });
+  } catch (err) {
+    return res.status(500).json({
+      error: err instanceof Error ? err.message : 'AI 상태 확인 실패',
+      code: 'AI_STATUS_ERROR',
+    });
+  }
+});
+
 // Admin-only server-side Gemini API key & generateContent probe (never exposed anonymously)
 app.post('/api/ai/check-key', adminAuthLimiter, requireAdmin, aiLimiter, async (_req, res) => {
   const result = await verifyGeminiKeyAndModel({
