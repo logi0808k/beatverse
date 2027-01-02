@@ -10,6 +10,7 @@ import {
   RotateCcw,
   Save,
   ShieldCheck,
+  Shuffle,
   Sun,
   Volume2,
 } from 'lucide-react';
@@ -255,6 +256,78 @@ export function SettingsPage() {
                     {dir === 'down' ? '다운스크롤' : '업스크롤'}
                   </button>
                 ))}
+              </div>
+            </div>
+          </div>
+
+          {/* Play Mode & Lane Effector (moved from Pre-Start quick icon into Settings) */}
+          <div className="space-y-3 border-t border-[var(--bv-border)] pt-4 text-xs">
+            <div className="flex items-center gap-1.5 font-semibold text-[var(--bv-text)]">
+              <Shuffle className="h-3.5 w-3.5 text-[var(--bv-primary)]" />
+              <span>플레이 모드 & 레인 이펙터</span>
+            </div>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <span className="text-[var(--bv-text-muted)]">레인 배치 이펙터</span>
+                <div className="grid grid-cols-4 gap-1.5">
+                  {(
+                    [
+                      { id: 'none', label: 'NORMAL' },
+                      { id: 'mirror', label: 'MIRROR' },
+                      { id: 'random', label: 'RANDOM' },
+                      { id: 'half_random', label: 'HALF' },
+                    ] as const
+                  ).map((ef) => {
+                    const active = (settings.laneEffector ?? 'none') === ef.id;
+                    return (
+                      <button
+                        key={ef.id}
+                        type="button"
+                        onClick={() => updateSettings({ laneEffector: ef.id })}
+                        className={`rounded-xl border py-1.5 font-display text-[11px] font-bold transition ${
+                          active
+                            ? 'border-[var(--bv-primary)] bg-[var(--bv-primary-soft)] text-[var(--bv-text)]'
+                            : 'border-[var(--bv-border)] text-[var(--bv-text-muted)] hover:text-[var(--bv-text)]'
+                        }`}
+                      >
+                        {ef.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <span className="text-[var(--bv-text-muted)]">체력 게이지 모드</span>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {(
+                    [
+                      { id: 'standard', label: 'STANDARD' },
+                      { id: 'hard', label: 'HARD LIFE' },
+                      { id: 'no_fail', label: 'NO FAIL' },
+                    ] as const
+                  ).map((gm) => {
+                    const active = (settings.gaugeMode ?? 'standard') === gm.id;
+                    return (
+                      <button
+                        key={gm.id}
+                        type="button"
+                        onClick={() => updateSettings({ gaugeMode: gm.id })}
+                        className={`rounded-xl border py-1.5 font-display text-[11px] font-bold transition ${
+                          active
+                            ? gm.id === 'hard'
+                              ? 'border-[#F43F5E]/60 bg-[#F43F5E]/16 text-[#FDA4AF]'
+                              : gm.id === 'no_fail'
+                                ? 'border-[#34D399]/60 bg-[#34D399]/16 text-[#6EE7B7]'
+                                : 'border-[var(--bv-primary)] bg-[var(--bv-primary-soft)] text-[var(--bv-text)]'
+                            : 'border-[var(--bv-border)] text-[var(--bv-text-muted)] hover:text-[var(--bv-text)]'
+                        }`}
+                      >
+                        {gm.label}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
             </div>
           </div>
