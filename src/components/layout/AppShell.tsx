@@ -52,7 +52,7 @@ const PRIMARY_HUBS: {
 }[] = [
   { id: 'home', targetRoute: 'home', label: '홈', icon: Home },
   { id: 'play', targetRoute: 'play', label: '곡 선택', icon: Disc3 },
-  { id: 'studio', targetRoute: 'studio', label: '내 스튜디오', icon: Wrench },
+  { id: 'studio', targetRoute: 'studio', label: '스튜디오', icon: Wrench },
   { id: 'arena', targetRoute: 'pvp', label: '아레나', icon: Swords },
   { id: 'account', targetRoute: 'profile', label: '계정', icon: User },
 ];
