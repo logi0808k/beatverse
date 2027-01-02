@@ -105,6 +105,11 @@ export async function fetchBackendHealth(): Promise<BackendHealth> {
       betaAdminKeyConfigured: Boolean(data.betaAdminKeyConfigured),
       geminiConfigured: Boolean(data.geminiConfigured),
       geminiModel: String(data.geminiModel || 'gemini-helium'),
+      geminiChartModel: data.geminiChartModel
+        ? String(data.geminiChartModel)
+        : 'gemini-3.5-flash-lite',
+      hybridMode: data.hybridMode !== undefined ? Boolean(data.hybridMode) : true,
+      thinkingLevel: data.thinkingLevel ? String(data.thinkingLevel) : 'MINIMAL',
       supabaseServerConfigured: Boolean(data.supabaseServerConfigured),
       rateLimit: data.rateLimit ?? { max: 10, windowMs: 60000 },
     };
@@ -118,15 +123,22 @@ export async function fetchBackendHealth(): Promise<BackendHealth> {
       betaAdminKeyConfigured: false,
       geminiConfigured: false,
       geminiModel: 'gemini-helium',
+      geminiChartModel: 'gemini-3.5-flash-lite',
+      hybridMode: true,
+      thinkingLevel: 'MINIMAL',
       supabaseServerConfigured: false,
       rateLimit: { max: 10, windowMs: 60000 },
     };
   }
 }
 
-export async function fetchAiModelStatus(
-  accessToken?: string | null
-): Promise<{ geminiConfigured: boolean; geminiModel: string } | null> {
+export async function fetchAiModelStatus(accessToken?: string | null): Promise<{
+  geminiConfigured: boolean;
+  geminiModel: string;
+  geminiChartModel?: string;
+  hybridMode?: boolean;
+  thinkingLevel?: string | null;
+} | null> {
   try {
     const headers: Record<string, string> = {};
     if (accessToken) {
@@ -138,6 +150,9 @@ export async function fetchAiModelStatus(
     return {
       geminiConfigured: Boolean(data.geminiConfigured),
       geminiModel: String(data.geminiModel || 'gemini-helium'),
+      geminiChartModel: data.geminiChartModel ? String(data.geminiChartModel) : undefined,
+      hybridMode: Boolean(data.hybridMode),
+      thinkingLevel: data.thinkingLevel ? String(data.thinkingLevel) : null,
     };
   } catch {
     return null;

@@ -104,6 +104,9 @@ export interface BackendHealth {
   betaAdminKeyConfigured?: boolean;
   geminiConfigured: boolean;
   geminiModel: string;
+  geminiChartModel?: string;
+  hybridMode?: boolean;
+  thinkingLevel?: string | null;
   supabaseServerConfigured: boolean;
   rateLimit: { max: number; windowMs: number };
 }

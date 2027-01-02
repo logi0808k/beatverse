@@ -330,15 +330,31 @@ function MiniChartPreview({
 
 const GEMINI_MODEL_LABELS: Record<string, string> = {
   'gemini-helium': 'Gemini Helium',
+  'gemini-3.8-flash': 'Gemini 3.8 Flash',
   'gemini-3.5-flash-lite': 'Gemini 3.5 Flash-Lite',
   'gemini-3-flash-preview': 'Gemini 3 Flash',
   'gemini-2.5-flash': 'Gemini 2.5 Flash',
   'gemini-2.5-flash-lite': 'Gemini 2.5 Flash-Lite',
 };
 
+const GEMINI_MODEL_SHORT_LABELS: Record<string, string> = {
+  'gemini-helium': 'Helium',
+  'gemini-3.8-flash': '3.8 Flash',
+  'gemini-3.5-flash-lite': 'Flash-Lite',
+  'gemini-3-flash-preview': '3 Flash',
+  'gemini-2.5-flash': '2.5 Flash',
+  'gemini-2.5-flash-lite': '2.5 Flash-Lite',
+};
+
 function formatGeminiModelName(modelId?: string | null): string {
   const clean = String(modelId || '').trim().replace(/^models\//, '');
   if (!clean) return 'Gemini Helium';
+  if (clean.includes(' + ')) {
+    const [a, b] = clean.split(' + ').map((s) => s.trim());
+    const aLabel = GEMINI_MODEL_LABELS[a.toLowerCase()] ?? a;
+    const bShort = GEMINI_MODEL_SHORT_LABELS[b.toLowerCase()] ?? b;
+    return `${aLabel} + ${bShort}`;
+  }
   return GEMINI_MODEL_LABELS[clean.toLowerCase()] ?? clean;
 }
 
@@ -538,11 +554,22 @@ export function AiGeneratorPanel({
   };
 
   const geminiReady = Boolean(health?.geminiConfigured);
+  const analysisModelId = health?.geminiModel || 'gemini-helium';
+  const chartModelId = health?.geminiChartModel || analysisModelId;
+  const isHybridPipeline =
+    Boolean(health?.hybridMode) ||
+    (Boolean(health?.geminiChartModel) && health?.geminiChartModel !== analysisModelId);
   const activeAiModelId =
     (result?.provider === 'gemini' ? result.model : undefined) ||
-    health?.geminiModel ||
-    'gemini-helium';
+    (isHybridPipeline ? `${analysisModelId} + ${chartModelId}` : analysisModelId);
   const activeAiModelLabel = formatGeminiModelName(activeAiModelId);
+  const aiStatusTooltip = isHybridPipeline
+    ? `곡 분석: ${analysisModelId}${health?.thinkingLevel ? ` (${health.thinkingLevel})` : ''} · 채보 생성: ${chartModelId} (${
+        geminiReady ? '연결됨' : health?.apiReachable ? 'API 키 미설정' : '서버 오프라인'
+      })`
+    : `모델 ID: ${activeAiModelId} (${
+        geminiReady ? '연결됨' : health?.apiReachable ? 'API 키 미설정' : '서버 오프라인'
+      })`;
   const canGenerateYoutube = geminiReady && Boolean(youtubeId);
   const canGenerateAudio = geminiReady && Boolean(analysis) && rightsConfirmed;
   const activeSteps = inputMode === 'youtube' ? YOUTUBE_GEN_STEPS : AUDIO_GEN_STEPS;
@@ -634,13 +661,7 @@ export function AiGeneratorPanel({
 
         <div
           className="flex items-center gap-2 self-start rounded-xl border border-white/10 bg-[#11151E] px-3 py-1.5 text-xs sm:self-auto"
-          title={`모델 ID: ${activeAiModelId}${
-            geminiReady
-              ? ' (연결됨)'
-              : health?.apiReachable
-                ? ' (API 키 미설정)'
-                : ' (서버 오프라인)'
-          }`}
+          title={aiStatusTooltip}
         >
           <Cpu
             className={`h-3.5 w-3.5 shrink-0 ${
